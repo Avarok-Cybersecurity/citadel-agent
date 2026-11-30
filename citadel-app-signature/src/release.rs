@@ -86,10 +86,26 @@ pub fn verify_release(
     recorded_author_key: Option<&str>,
     release: &FetchedRelease<'_>,
 ) -> Result<(), ReleaseRefusal> {
-    let authored = &release.authored;
-    let countersignature = release
-        .countersignature
-        .ok_or(ReleaseRefusal::NoCountersignature)?;
+    verify_signed_release(
+        authority_key,
+        recorded_author_key,
+        &release.authored,
+        release.countersignature,
+        release.entry_sha256,
+    )?;
+    verify_artefacts(release.entry_sha256, release.artefacts)
+}
+
+/// Steps 1 and 2 alone: what the kernel checks at install, before any file is downloaded.
+/// `entry_sha256` is the manifest's `artifact.sha256`.
+pub fn verify_signed_release(
+    authority_key: &str,
+    recorded_author_key: Option<&str>,
+    authored: &AuthoredRelease<'_>,
+    countersignature: Option<&str>,
+    entry_sha256: [u8; 32],
+) -> Result<(), ReleaseRefusal> {
+    let countersignature = countersignature.ok_or(ReleaseRefusal::NoCountersignature)?;
     verify_countersignature(authority_key, authored, countersignature)
         .map_err(ReleaseRefusal::Countersignature)?;
 
@@ -101,7 +117,7 @@ pub fn verify_release(
     }
     let digests = ArtifactDigests {
         manifest: sha256(authored.manifest),
-        wasm: release.entry_sha256,
+        wasm: entry_sha256,
     };
     verify(
         recorded,
@@ -110,17 +126,22 @@ pub fn verify_release(
         &digests,
         authored.author_signature,
     )
-    .map_err(ReleaseRefusal::AuthorSignature)?;
+    .map_err(ReleaseRefusal::AuthorSignature)
+}
 
-    if !release
-        .artefacts
+/// Step 3 alone: what the page and the agent check once the files are downloaded, after steps 1
+/// and 2 accepted the manifest that lists them.
+pub fn verify_artefacts(
+    entry_sha256: [u8; 32],
+    artefacts: &[Artefact<'_>],
+) -> Result<(), ReleaseRefusal> {
+    if !artefacts
         .iter()
-        .any(|artefact| artefact.sha256 == release.entry_sha256)
+        .any(|artefact| artefact.sha256 == entry_sha256)
     {
         return Err(ReleaseRefusal::EntryNotListed);
     }
-    match release
-        .artefacts
+    match artefacts
         .iter()
         .find(|artefact| sha256(artefact.bytes) != artefact.sha256)
     {

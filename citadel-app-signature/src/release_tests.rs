@@ -196,3 +196,23 @@ fn an_app_the_list_records_no_author_for_is_refused() {
     assert_eq!(check(&valid(), None), Err(ReleaseRefusal::NoRecordedAuthor));
     assert_eq!(check(&valid(), Some(&key(&AUTHOR))), Ok(()));
 }
+
+#[test]
+fn the_signature_steps_alone_need_no_files_and_still_refuse_a_foreign_author() {
+    use crate::release::verify_signed_release;
+    let ok = valid();
+    let run = |f: &Fixture, recorded: &str| {
+        verify_signed_release(
+            &key(&AUTHORITY),
+            Some(recorded),
+            &authored(f),
+            f.countersignature.as_deref(),
+            sha256(WASM),
+        )
+    };
+    assert_eq!(run(&ok, &key(&AUTHOR)), Ok(()));
+    assert_eq!(
+        run(&release_by(&IMPOSTOR, &key(&IMPOSTOR)), &key(&AUTHOR)),
+        Err(ReleaseRefusal::AuthorNotRecordedForApp)
+    );
+}

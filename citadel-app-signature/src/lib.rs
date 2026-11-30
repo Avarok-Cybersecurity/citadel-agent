@@ -28,8 +28,7 @@
 
 use citadel_app_id::{validate_app_id, AppVersion};
 use ml_dsa::signature::{Signer, Verifier};
-use ml_dsa::VerifyingKey;
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Seed, Signature, SigningKey};
+use ml_dsa::{EncodedSignature, MlDsa65, Seed, Signature, SigningKey};
 use sha2::{Digest, Sha256};
 use std::fmt;
 use zeroize::{Zeroize, Zeroizing};
@@ -94,16 +93,23 @@ pub fn signed_message(
     version: &str,
     digests: &ArtifactDigests,
 ) -> Result<Vec<u8>, Refusal> {
+    let mut message = release_message(DOMAIN, id, version)?;
+    message.extend_from_slice(&digests.manifest);
+    message.extend_from_slice(&digests.wasm);
+    Ok(message)
+}
+
+/// `domain || id || 0 || version || 0`, the start of every message about one release. The id and
+/// version grammars admit no NUL, so the message is unambiguous.
+pub(crate) fn release_message(domain: &[u8], id: &str, version: &str) -> Result<Vec<u8>, Refusal> {
     validate_app_id(id).map_err(|why| Refusal::BadField(why.to_string()))?;
     AppVersion::parse(version).map_err(|why| Refusal::BadField(why.to_string()))?;
-    let mut message = Vec::with_capacity(DOMAIN.len() + id.len() + version.len() + 66);
-    message.extend_from_slice(DOMAIN);
+    let mut message = Vec::with_capacity(domain.len() + id.len() + version.len() + 98);
+    message.extend_from_slice(domain);
     message.extend_from_slice(id.as_bytes());
     message.push(0);
     message.extend_from_slice(version.as_bytes());
     message.push(0);
-    message.extend_from_slice(&digests.manifest);
-    message.extend_from_slice(&digests.wasm);
     Ok(message)
 }
 
@@ -151,9 +157,14 @@ impl AppSigningKey {
         version: &str,
         digests: &ArtifactDigests,
     ) -> Result<String, Refusal> {
-        let message = signed_message(id, version, digests)?;
-        let signature: Signature<MlDsa65> = self.0.sign(&message);
-        Ok(hex::encode(signature.encode().as_slice()))
+        Ok(self.sign_message(&signed_message(id, version, digests)?))
+    }
+
+    /// A deterministic signature over `message`, in hex. Every message this crate signs begins
+    /// with its own domain, so a signature made here is valid for one purpose only.
+    pub(crate) fn sign_message(&self, message: &[u8]) -> String {
+        let signature: Signature<MlDsa65> = self.0.sign(message);
+        hex::encode(signature.encode().as_slice())
     }
 }
 
@@ -166,52 +177,41 @@ pub fn verify(
     digests: &ArtifactDigests,
     signature: &str,
 ) -> Result<(), Refusal> {
+    verify_message(
+        public_key,
+        &signed_message(id, version, digests)?,
+        signature,
+    )
+}
+
+/// Accepts only a valid ML-DSA-65 signature (hex) by `public_key` (hex) over `message`.
+pub(crate) fn verify_message(
+    public_key: &str,
+    message: &[u8],
+    signature: &str,
+) -> Result<(), Refusal> {
     let key = parse_public_key(public_key)?;
-    let message = signed_message(id, version, digests)?;
-    let bytes =
-        decode_exact::<SIGNATURE_LEN>(signature.trim()).map_err(Refusal::MalformedSignature)?;
+    let bytes = signature_bytes(signature)?;
     let encoded = EncodedSignature::<MlDsa65>::try_from(&bytes[..])
         .map_err(|_| Refusal::MalformedSignature("not an ML-DSA-65 signature".to_string()))?;
     let signature = Signature::<MlDsa65>::decode(&encoded)
         .ok_or_else(|| Refusal::MalformedSignature("it does not decode".to_string()))?;
-    key.verify(&message, &signature)
+    key.verify(message, &signature)
         .map_err(|_| Refusal::Invalid)
 }
 
-/// A publisher key, refusing anything not 1952 bytes of hex.
-pub fn parse_public_key(text: &str) -> Result<VerifyingKey<MlDsa65>, Refusal> {
-    let bytes = decode_exact::<PUBLIC_KEY_LEN>(text.trim()).map_err(Refusal::MalformedKey)?;
-    let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(&bytes[..])
-        .map_err(|_| Refusal::MalformedKey("not an ML-DSA-65 key".to_string()))?;
-    Ok(VerifyingKey::<MlDsa65>::decode(&encoded))
-}
+pub mod authority;
+mod keys;
+pub mod release;
 
-/// What the consent screen shows for a publisher key: the first 16 hex characters of the
-/// sha256 of its 1952 bytes, in groups of four (`3f2a 9c01 77de b450`).
-pub fn fingerprint(public_key: &str) -> Result<String, Refusal> {
-    let bytes = decode_exact::<PUBLIC_KEY_LEN>(public_key.trim()).map_err(Refusal::MalformedKey)?;
-    let digest = hex::encode(sha256(&bytes));
-    let groups: Vec<&str> = (0..FINGERPRINT_HEX_CHARS)
-        .step_by(4)
-        .map(|at| &digest[at..at + 4])
-        .collect();
-    Ok(groups.join(" "))
-}
-
-fn decode_exact<const N: usize>(text: &str) -> Result<[u8; N], String> {
-    if text.len() != N * 2 {
-        return Err(format!(
-            "{} hex characters, not the {} of {N} bytes",
-            text.len(),
-            N * 2
-        ));
-    }
-    let mut out = [0u8; N];
-    hex::decode_to_slice(text, &mut out).map_err(|e| e.to_string())?;
-    Ok(out)
-}
+pub(crate) use keys::{decode_exact, public_key_bytes, signature_bytes};
+pub use keys::{fingerprint, parse_public_key};
 
 #[cfg(test)]
+mod authority_tests;
+#[cfg(test)]
 mod fixture_tests;
+#[cfg(test)]
+mod release_tests;
 #[cfg(test)]
 mod tests;

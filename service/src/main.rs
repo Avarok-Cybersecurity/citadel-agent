@@ -1,3 +1,6 @@
+mod backend_choice;
+
+use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
 use citadel_internal_service::kernel::{p2p_kex, revfs_seed, CitadelWorkspaceService};
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
 use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
@@ -60,7 +63,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // both peers run on `InMemory`, with the error
     //   "File transfer is not enabled for this p2p session.
     //    Both nodes must use a filesystem backend"
-    // Default stays `in-memory` for `tilt`-style ephemeral dev runs.
+    // There is no default: without an explicit choice the agent refuses to start.
     let backend = resolve_backend(&opts)?;
 
     // The in-memory backend is convenient for ephemeral dev runs but silently
@@ -74,8 +77,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             target: "citadel",
             "Internal service starting with the IN-MEMORY backend: account state is \
              ephemeral and P2P file transfer is DISABLED. Set \
-             INTERNAL_SERVICE_BACKEND=filesystem (with INTERNAL_SERVICE_DATA_DIR) to \
-             enable persistence and file transfer."
+             {BACKEND_ENV}=filesystem (with {DATA_DIR_ENV}) to enable persistence and \
+             file transfer."
         );
     }
 
@@ -105,44 +108,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The resolved backend decision, separated from any filesystem side effect
-/// so the precedence/alias/validation logic can be unit-tested in isolation.
-#[derive(Debug, PartialEq, Eq)]
-enum BackendChoice {
-    InMemory,
-    Filesystem(PathBuf),
-}
-
-/// Pure resolution of the backend choice from the env + CLI inputs. Env wins
-/// over CLI (so docker operators can flip backends without rebuilding). No
-/// I/O happens here — directory creation is the caller's job.
-fn choose_backend(
-    env_kind: Option<&str>,
-    env_dir: Option<PathBuf>,
-    opts_backend: Option<&str>,
-    opts_data_dir: Option<PathBuf>,
-) -> Result<BackendChoice, String> {
-    let kind = env_kind.or(opts_backend).unwrap_or("in-memory");
-    let data_dir = env_dir.or(opts_data_dir);
-
-    match kind {
-        "in-memory" | "inmemory" => Ok(BackendChoice::InMemory),
-        "filesystem" | "fs" => {
-            Ok(BackendChoice::Filesystem(data_dir.unwrap_or_else(|| {
-                PathBuf::from("./internal-service-data")
-            })))
-        }
-        other => Err(format!(
-            "Unknown backend kind {other:?}; expected 'in-memory' or 'filesystem'"
-        )),
-    }
-}
-
 fn resolve_backend(opts: &Options) -> Result<BackendType, Box<dyn Error>> {
-    let env_kind = std::env::var("INTERNAL_SERVICE_BACKEND").ok();
-    let env_dir = std::env::var("INTERNAL_SERVICE_DATA_DIR")
-        .ok()
-        .map(PathBuf::from);
+    let env_kind = std::env::var(BACKEND_ENV).ok();
+    let env_dir = std::env::var(DATA_DIR_ENV).ok().map(PathBuf::from);
     let data_dir_provided = env_dir.is_some() || opts.data_dir.is_some();
 
     match choose_backend(
@@ -160,7 +128,7 @@ fn resolve_backend(opts: &Options) -> Result<BackendType, Box<dyn Error>> {
                 citadel_sdk::logging::warn!(
                     target: "citadel",
                     "A data directory was configured but the backend is IN-MEMORY, so it is \
-                     IGNORED and all state is ephemeral. Set INTERNAL_SERVICE_BACKEND=filesystem \
+                     IGNORED and all state is ephemeral. Set {BACKEND_ENV}=filesystem \
                      to persist to the configured data directory."
                 );
             }
@@ -362,12 +330,12 @@ struct Options {
     bind: SocketAddr,
     #[structopt(short, long)]
     dangerous: Option<bool>,
-    /// Account storage backend: "in-memory" (default, ephemeral) or "filesystem".
-    /// `INTERNAL_SERVICE_BACKEND` env var overrides this.
+    /// Account storage backend: "filesystem" or "in-memory" (tests/dev only: ephemeral).
+    /// Required (no default); `INTERNAL_SERVICE_BACKEND` env var overrides this.
     #[structopt(long)]
     backend: Option<String>,
-    /// Directory used by the filesystem backend. Defaults to
-    /// `./internal-service-data`. Ignored when backend is "in-memory".
+    /// Directory used by the filesystem backend; required with it (no default).
+    /// Ignored when backend is "in-memory".
     /// `INTERNAL_SERVICE_DATA_DIR` env var overrides this.
     #[structopt(long, parse(from_os_str))]
     data_dir: Option<PathBuf>,
@@ -409,80 +377,6 @@ lazy_static::lazy_static! {
 
 #[cfg(test)]
 mod tests {
-    use super::{choose_backend, BackendChoice};
-    use std::path::PathBuf;
-
-    #[test]
-    fn defaults_to_in_memory() {
-        assert_eq!(
-            choose_backend(None, None, None, None).unwrap(),
-            BackendChoice::InMemory
-        );
-    }
-
-    #[test]
-    fn cli_filesystem_with_explicit_data_dir() {
-        assert_eq!(
-            choose_backend(
-                None,
-                None,
-                Some("filesystem"),
-                Some(PathBuf::from("/srv/data"))
-            )
-            .unwrap(),
-            BackendChoice::Filesystem(PathBuf::from("/srv/data"))
-        );
-    }
-
-    #[test]
-    fn filesystem_falls_back_to_default_dir() {
-        assert_eq!(
-            choose_backend(None, None, Some("filesystem"), None).unwrap(),
-            BackendChoice::Filesystem(PathBuf::from("./internal-service-data"))
-        );
-    }
-
-    #[test]
-    fn env_kind_overrides_cli_kind() {
-        // CLI asks for filesystem, env forces in-memory — env wins.
-        assert_eq!(
-            choose_backend(Some("in-memory"), None, Some("filesystem"), None).unwrap(),
-            BackendChoice::InMemory
-        );
-    }
-
-    #[test]
-    fn env_dir_overrides_cli_dir() {
-        assert_eq!(
-            choose_backend(
-                Some("filesystem"),
-                Some(PathBuf::from("/env/dir")),
-                Some("filesystem"),
-                Some(PathBuf::from("/cli/dir")),
-            )
-            .unwrap(),
-            BackendChoice::Filesystem(PathBuf::from("/env/dir"))
-        );
-    }
-
-    #[test]
-    fn accepts_short_aliases() {
-        assert_eq!(
-            choose_backend(Some("inmemory"), None, None, None).unwrap(),
-            BackendChoice::InMemory
-        );
-        assert_eq!(
-            choose_backend(Some("fs"), None, None, Some(PathBuf::from("/d"))).unwrap(),
-            BackendChoice::Filesystem(PathBuf::from("/d"))
-        );
-    }
-
-    #[test]
-    fn unknown_kind_is_an_error() {
-        let err = choose_backend(Some("sqlite"), None, None, None).unwrap_err();
-        assert!(err.contains("Unknown backend kind"), "got: {err}");
-    }
-
     #[cfg(unix)]
     #[test]
     fn create_private_data_dir_creates_a_0700_dir() {

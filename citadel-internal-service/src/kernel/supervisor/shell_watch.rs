@@ -1,10 +1,11 @@
 //! Keeping the network watch open for the shell: one that ended or would not open is opened
-//! again when `WatchRestarts` says, and a restart loop is alerted when it says.
+//! again when `WatchRestarts` says, and a restart loop is alerted when it says. Each reopen it
+//! schedules, and the open that ends them, is kept for the account's windows (`take_reports`).
 
 use super::policy::SupervisorPolicy;
 use super::ports::{NetworkWatch, NetworkWatchSource};
 use super::shell::LOG;
-use super::types::{Input, Millis};
+use super::types::{Input, Millis, SupervisorEvent};
 use super::watch_restarts::{RestartLoop, WatchRestarts};
 use citadel_sdk::logging::{error, warn};
 use futures::future::BoxFuture;
@@ -16,6 +17,9 @@ pub(super) struct Watch {
     current: Option<Box<dyn NetworkWatch>>,
     restarts: WatchRestarts,
     reopen_at: Option<Millis>,
+    /// Reopens scheduled since the watch was last open.
+    retries: u32,
+    reports: Vec<SupervisorEvent>,
 }
 
 impl Watch {
@@ -29,6 +33,8 @@ impl Watch {
             current: None,
             restarts: WatchRestarts::new(policy),
             reopen_at: None,
+            retries: 0,
+            reports: Vec::new(),
         };
         watch.try_open(now);
         watch
@@ -41,6 +47,11 @@ impl Watch {
             Ok(watch) => {
                 self.restarts.opened(now);
                 self.current = Some(watch);
+                if self.retries > 0 {
+                    let attempt = std::mem::take(&mut self.retries);
+                    self.reports
+                        .push(SupervisorEvent::WatchRestored { attempt });
+                }
                 true
             }
             Err(err) => {
@@ -67,6 +78,16 @@ impl Watch {
             );
         }
         self.reopen_at = Some(restart.at);
+        self.retries = self.retries.saturating_add(1);
+        self.reports.push(SupervisorEvent::WatchRetry {
+            attempt: self.retries,
+            next_in: restart.at.since(now),
+        });
+    }
+
+    /// What the windows have not yet been told, oldest first.
+    pub fn take_reports(&mut self) -> Vec<SupervisorEvent> {
+        std::mem::take(&mut self.reports)
     }
 
     pub fn reopen_at(&self) -> Option<Millis> {

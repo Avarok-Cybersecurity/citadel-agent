@@ -48,6 +48,14 @@ impl Core {
                     peer: cid,
                     restore_udp: true,
                 });
+                peer.rearms = peer.rearms.saturating_add(1);
+                peer.rearm_reported = true;
+                let next_at = peer.rearm_due(now).unwrap_or(peer.rearm_at);
+                commands.push(Command::Report(SupervisorEvent::PathRetry {
+                    peer_cid: cid,
+                    attempt: peer.rearms,
+                    next_in: next_at.since(now),
+                }));
             }
         }
         self.rng = rng;

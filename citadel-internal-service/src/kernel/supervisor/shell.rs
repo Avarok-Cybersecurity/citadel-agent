@@ -86,6 +86,9 @@ pub(crate) async fn run(
     let mut watch = Watch::open(ports.network.clone(), &policy, ports.clock.now());
     let mut shell = Shell::new(core, policy, ports, done_tx);
     loop {
+        for event in watch.take_reports() {
+            shell.ports.reporter.report(event);
+        }
         let clock = shell.ports.clock.clone();
         let tick = match shell.core.next_wake() {
             Some(at) => clock.sleep_until(at).boxed(),

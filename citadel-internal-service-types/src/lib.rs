@@ -110,7 +110,7 @@ pub use sign_in_ceremony::SecurityKeyCeremony;
 pub use sign_in_wire::{
     FactorKind, SignInCredential, SignInManagementOp, SignInManagementOutcome, SignInPolicy,
 };
-pub use supervisor::{SupervisorNotification, SupervisorState};
+pub use supervisor::{RetryReason, RetryTarget, SupervisorNotification, SupervisorState};
 pub use turn::{IceServer, P2pPathReport, PeerTurnConfig, TurnPolicy};
 pub use updates::{UpdateAvailable, UpdateInstall, UpdateStatus};
 

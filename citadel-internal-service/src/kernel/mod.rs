@@ -63,6 +63,7 @@ pub(crate) mod reconnect;
 pub(crate) mod recovery_domain;
 pub(crate) mod reminders;
 pub(crate) mod resume;
+pub(crate) mod retry_notice;
 pub mod supervisor;
 
 use reconnect::policy::ReconnectPolicy;

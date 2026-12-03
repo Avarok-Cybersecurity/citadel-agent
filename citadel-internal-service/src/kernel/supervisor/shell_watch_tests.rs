@@ -4,10 +4,12 @@
 
 use super::shell::{Signal, LOG};
 use super::shell_rig::*;
+use super::types::SupervisorEvent;
 use citadel_internal_service_types::P2pPathReport;
 use citadel_sdk::logging::tracing::{self, field, Event, Level, Subscriber};
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 /// The `error!` lines the supervisor logs, by message.
@@ -41,10 +43,23 @@ impl Alerts {
     }
 }
 
-/// Ends the open watch and waits out the restart: the reopen is a change.
+fn retry(attempt: u32, wait_millis: u64) -> Call {
+    Call::Report(SupervisorEvent::WatchRetry {
+        attempt,
+        next_in: Duration::from_millis(wait_millis),
+    })
+}
+
+/// Ends the open watch and waits out the restart: the windows are told the reopen is due, and
+/// the reopen is a change.
 async fn die_and_reopen(rig: &mut Rig, wait_millis: u64) {
     rig.end_watch();
     assert_eq!(rig.next().await, Call::WatchEnded);
+    assert_eq!(
+        rig.next().await,
+        retry(1, wait_millis),
+        "the reopen is announced"
+    );
     rig.advance(wait_millis);
     assert_eq!(
         rig.next().await,
@@ -52,6 +67,10 @@ async fn die_and_reopen(rig: &mut Rig, wait_millis: u64) {
         "reopened {wait_millis} ms on"
     );
     assert_eq!(rig.next().await, Call::Probe);
+    assert_eq!(
+        rig.next().await,
+        Call::Report(SupervisorEvent::WatchRestored { attempt: 1 })
+    );
 }
 
 #[tokio::test]
@@ -104,8 +123,14 @@ async fn a_watch_that_will_not_open_is_tried_again() {
     let mut rig = rig(POLICY);
     *rig.watches.failures.lock() = 2;
     assert_eq!(rig.next().await, Call::OpenFailed);
+    assert_eq!(rig.next().await, retry(1, 1000));
     rig.advance(1000);
     assert_eq!(rig.next().await, Call::OpenFailed);
+    assert_eq!(
+        rig.next().await,
+        retry(2, 2000),
+        "numbered, with the longer wait"
+    );
     rig.advance(2000);
     assert_eq!(
         rig.next().await,
@@ -113,5 +138,10 @@ async fn a_watch_that_will_not_open_is_tried_again() {
         "opened at last: a change may have been missed"
     );
     assert_eq!(rig.next().await, Call::Probe);
+    assert_eq!(
+        rig.next().await,
+        Call::Report(SupervisorEvent::WatchRestored { attempt: 2 }),
+        "the windows are told it is open again"
+    );
     rig.marker().await;
 }

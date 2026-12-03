@@ -40,6 +40,10 @@ pub(super) struct Peer {
     pub upgrade: Retry,
     /// When a peer on the relay is next re-armed whatever its use (`relay_rearm`).
     pub rearm_at: Millis,
+    /// Re-arms since the peer last went on the relay, reported as numbered attempts.
+    pub rearms: u32,
+    /// A re-arm was reported, so leaving the relay is reported too.
+    pub rearm_reported: bool,
     pub dialing_reported: bool,
     pub degraded_reported: bool,
 }
@@ -57,6 +61,8 @@ impl Peer {
             failed_dials: 0,
             upgrade: Retry::new(now),
             rearm_at: now,
+            rearms: 0,
+            rearm_reported: false,
             dialing_reported: false,
             degraded_reported: false,
         }

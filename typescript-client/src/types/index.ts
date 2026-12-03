@@ -202,6 +202,8 @@ export * from './RegisterFailure.js';
 export * from './RegisterSuccess.js';
 export * from './ResumeCredentialExpired.js';
 export * from './Retention.js';
+export * from './RetryReason.js';
+export * from './RetryTarget.js';
 export * from './SecurityKeyAnswerFailure.js';
 export * from './SecurityKeyAnswerSuccess.js';
 export * from './SecurityKeyCeremony.js';

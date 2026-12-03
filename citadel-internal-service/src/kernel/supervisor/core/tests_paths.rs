@@ -39,10 +39,19 @@ fn a_relayed_peer_in_use_is_upgraded_again_and_again_with_growing_backoff() {
 }
 
 #[test]
-fn a_relayed_peer_nobody_uses_is_left_to_the_sdk() {
-    let mut core = core(TEST_POLICY);
+fn a_relayed_peer_nobody_uses_is_re_armed_on_the_slow_timer() {
+    let mut core = core(QUIET);
     up(&mut core, 1, P2pPathReport::ServerRelay);
-    assert_eq!(upgrades(&tick(&mut core, 1000)), 0);
+    assert_eq!(
+        upgrades(&tick(&mut core, 900)),
+        0,
+        "the SDK's own campaign goes first"
+    );
+    assert_eq!(core.next_wake(), Some(secs(901)));
+    for due in [901, 1801, 2701] {
+        assert_eq!(upgrades(&tick(&mut core, due)), 1, "due at {due}");
+        assert_eq!(core.next_wake(), Some(secs(due + 900)), "the same pace");
+    }
 }
 
 #[test]

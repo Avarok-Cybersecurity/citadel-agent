@@ -26,6 +26,7 @@ pub(super) const TEST_POLICY: SupervisorPolicy = SupervisorPolicy {
         initial: Duration::from_secs(5),
         max: Duration::from_secs(300),
     },
+    relay_rearm: Duration::from_secs(900),
     stable_after: Duration::from_secs(60),
     redial_window: Duration::from_secs(600),
     interest_ceiling: Duration::from_secs(120),

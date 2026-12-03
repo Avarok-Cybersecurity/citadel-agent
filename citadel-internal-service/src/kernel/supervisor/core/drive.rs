@@ -34,13 +34,16 @@ impl Core {
                 }
                 commands.push(Command::DialPeer { peer: cid });
             }
-            if peer.on_relay() && peer.in_use(now) && peer.upgrade.next_at <= now {
-                peer.upgrade.attempts = peer.upgrade.attempts.saturating_add(1);
-                peer.upgrade.next_at = now.after(rng.delay(
-                    policy.upgrade_backoff,
-                    peer.upgrade.attempts,
-                    policy.jitter_permille,
-                ));
+            if peer.rearm_due(now).is_some_and(|at| at <= now) {
+                if peer.in_use(now) && peer.upgrade.next_at <= now {
+                    peer.upgrade.attempts = peer.upgrade.attempts.saturating_add(1);
+                    peer.upgrade.next_at = now.after(rng.delay(
+                        policy.upgrade_backoff,
+                        peer.upgrade.attempts,
+                        policy.jitter_permille,
+                    ));
+                }
+                peer.rearm_at = now.after(rng.shorten(policy.relay_rearm, policy.jitter_permille));
                 commands.push(Command::UpgradePath {
                     peer: cid,
                     restore_udp: true,
@@ -65,8 +68,7 @@ pub(super) fn next_wake(core: &Core) -> Option<Millis> {
             && !peer.dial.in_flight
             && peer.wanted(core.now, core.policy.redial_window))
         .then_some(peer.dial.next_at);
-        let upgrade = (peer.on_relay() && peer.in_use(core.now)).then_some(peer.upgrade.next_at);
-        [dial, upgrade]
+        [dial, peer.rearm_due(core.now)]
     });
     probe.into_iter().chain(peers.flatten()).min()
 }

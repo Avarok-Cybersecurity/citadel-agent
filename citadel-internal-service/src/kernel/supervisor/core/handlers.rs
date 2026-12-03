@@ -122,6 +122,7 @@ impl Core {
                 entry.upgrade.attempts,
                 policy.jitter_permille,
             ));
+            entry.rearm_at = now.after(rng.shorten(policy.relay_rearm, policy.jitter_permille));
         }
         self.rng = rng;
     }

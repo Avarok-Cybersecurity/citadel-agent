@@ -149,7 +149,7 @@ fn run(steps: Vec<Step>) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2048, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
     #[test]
     fn every_message_is_delivered_once_in_order_or_reported_expired(steps in proptest::collection::vec(step(), 1..80)) {
         run(steps);

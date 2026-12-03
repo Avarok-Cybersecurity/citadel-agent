@@ -2,7 +2,6 @@
 
 use super::core::Core;
 use super::policy::SupervisorPolicy;
-use super::ports::NetworkWatch;
 use super::shell::{self, Ports, Signal};
 use citadel_sdk::prelude::PathControl;
 use parking_lot::Mutex;
@@ -34,25 +33,13 @@ pub(crate) struct Supervisors {
 impl Supervisors {
     /// Start `cid`'s supervisor unless it is running. Returns whether this call started it,
     /// so the caller seeds it with what is already true of the account.
-    pub(crate) fn start(
-        &self,
-        cid: u64,
-        policy: SupervisorPolicy,
-        network: Box<dyn NetworkWatch>,
-        ports: Ports,
-    ) -> bool {
+    pub(crate) fn start(&self, cid: u64, policy: SupervisorPolicy, ports: Ports) -> bool {
         let mut slots = self.slots.lock();
         if slots.contains_key(&cid) {
             return false;
         }
         let (signals, rx) = unbounded_channel();
-        let task = tokio::spawn(shell::run(
-            Core::new(policy, cid),
-            policy,
-            network,
-            ports,
-            rx,
-        ));
+        let task = tokio::spawn(shell::run(Core::new(policy, cid), policy, ports, rx));
         slots.insert(cid, Slot { signals, task });
         true
     }

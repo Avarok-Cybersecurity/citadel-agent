@@ -31,6 +31,12 @@ pub(super) const TEST_POLICY: SupervisorPolicy = SupervisorPolicy {
     redial_window: Duration::from_secs(600),
     interest_ceiling: Duration::from_secs(120),
     backlog_poll: Duration::from_secs(2),
+    watch_restart: Backoff {
+        initial: Duration::from_secs(1),
+        max: Duration::from_secs(60),
+    },
+    watch_loop_restarts: 5,
+    watch_loop_window: Duration::from_secs(600),
     jitter_seed: 7,
     jitter_permille: 0,
     dial_peers: true,

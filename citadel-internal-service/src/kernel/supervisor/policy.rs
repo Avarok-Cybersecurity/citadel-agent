@@ -56,6 +56,14 @@ pub struct SupervisorPolicy {
     pub jitter_seed: u64,
     /// Fraction of a backoff (in thousandths) that jitter may remove.
     pub jitter_permille: u32,
+    /// How soon a network watch that ended, or could not be opened, is opened again. It
+    /// starts over from `initial` once a watch has stayed open longer than
+    /// `watch_loop_window`.
+    pub watch_restart: Backoff,
+    /// More than this many network-watch restarts within `watch_loop_window` is a restart
+    /// loop, alerted once until the restarts thin out again.
+    pub watch_loop_restarts: u32,
+    pub watch_loop_window: Duration,
     /// Whether this supervisor dials peers. When it does not, windows keep dialling, and the
     /// agent does not declare `supervises_p2p`.
     pub dial_peers: bool,
@@ -87,6 +95,15 @@ pub const AGENT_SUPERVISOR: SupervisorPolicy = SupervisorPolicy {
     redial_window: Duration::from_secs(600),
     interest_ceiling: Duration::from_secs(120),
     backlog_poll: Duration::from_secs(2),
+    // The watch-restart numbers are conservative choices pending the owner's call: a dead
+    // watch is retried within a second and never left more than a minute, and five restarts
+    // in ten minutes is well past anything an ordinary network switch causes.
+    watch_restart: Backoff {
+        initial: Duration::from_secs(1),
+        max: Duration::from_secs(60),
+    },
+    watch_loop_restarts: 5,
+    watch_loop_window: Duration::from_secs(600),
     jitter_seed: 0x9E37_79B9_7F4A_7C15,
     jitter_permille: 250,
     dial_peers: true,

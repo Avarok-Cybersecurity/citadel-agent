@@ -1,17 +1,21 @@
 use super::*;
 use citadel_identity::Identity;
+use citadel_sdk::prelude::AccountSigningKey;
 
-/// The identity crate signs under the domain the SDK verifies under. That the signatures
-/// themselves agree is proved end to end (tests/two_identities_sign_their_p2p_exchanges.rs):
-/// a signature the SDK did not accept would refuse every connection there.
+/// What the port signs with is what `GetPeerIdentity` names as the account's own fingerprint:
+/// one key, one fingerprint. That the SDK accepts the signature is proved end to end
+/// (tests/every_account_signs_its_p2p_exchanges.rs).
+/// Control: sign with another key in `KexIdentityPort::sign` → the end-to-end tests fail.
 #[test]
-fn the_identity_signer_signs_under_the_sdks_transcript_domain() {
+fn the_account_key_signs_as_the_fingerprint_it_is_shown_by() {
+    let key = AccountSigningKey::from_seed([5; 32]);
+    let auth = KexAuth::sign_with(&key, b"body");
+    assert_eq!(auth.identity_key, key.public_key());
     assert_eq!(
-        citadel_identity::P2P_KEX_DOMAIN,
-        citadel_sdk::prelude::KEX_TRANSCRIPT_DOMAIN
+        grouped_fingerprint_of(&auth.identity_key),
+        grouped_fingerprint_of(&key.public_key())
     );
-    let signer = Identity::from_seed(&[5; 32]).p2p_kex_signer();
-    assert_ne!(signer.sign(b"one body"), signer.sign(b"another body"));
+    assert!(grouped_fingerprint_of(&auth.identity_key).is_some());
 }
 
 #[test]

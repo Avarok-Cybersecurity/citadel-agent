@@ -5,7 +5,7 @@
  */
 export type PeerIdentityInfo = { cid: bigint, peer_cid: bigint, 
 /**
- * This account's identity fingerprint; `None` for an account with no identity key.
+ * The fingerprint of the key this account signs with; `None` when its agent could not read it.
  */
 own_fingerprint: string | null, 
 /**

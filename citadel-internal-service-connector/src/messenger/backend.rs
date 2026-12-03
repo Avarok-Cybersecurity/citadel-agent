@@ -1,17 +1,16 @@
 pub use crate::messenger::backend_channel::BackendChannel;
-use crate::messenger::backend_map::{mutate, MapStore, State};
-use crate::messenger::stored_map;
-use crate::messenger::{sleep_internal, WrappedMessage};
+pub use crate::messenger::queue_row::{INBOUND_MESSAGE_PREFIX, OUTBOUND_MESSAGE_PREFIX};
+use crate::messenger::WrappedMessage;
 use async_trait::async_trait;
 use citadel_internal_service_types::{
     BatchedResponseData, InternalServiceRequest, InternalServiceResponse, KEY_NOT_FOUND,
 };
 use citadel_io::tokio::sync::Mutex;
-use intersession_layer_messaging::{Backend, BackendError};
-use std::collections::HashMap;
+use intersession_layer_messaging::{Backend, BackendError, QueueKind, Queued};
 use std::sync::Arc;
-use std::time::Duration;
 use uuid::Uuid;
+
+mod rows;
 
 /// ILM's storage for one account, over the agent's LocalDB.
 ///
@@ -23,35 +22,17 @@ use uuid::Uuid;
 pub struct CitadelWorkspaceBackend<C: BackendChannel> {
     pub cid: u64,
     channel: C,
-    // Each map is one serialized blob under one key, so every mutation is a
-    // read-whole/modify/write-whole. Two of them interleaving lose one of the
-    // two changes -- and the lost one was reported `Ok`. Held across read AND
-    // write; see messenger/backend_map.rs for the interleave and its limits.
-    // Separate gates because the two maps are separate keys and never mutate
-    // together.
-    outbound_gate: Arc<Mutex<()>>,
-    inbound_gate: Arc<Mutex<()>>,
-}
-
-// Constants for storage prefixes
-pub const INBOUND_MESSAGE_PREFIX: &str = "inbound_messages";
-pub const OUTBOUND_MESSAGE_PREFIX: &str = "outbound_messages";
-
-/// A map prefix must name one of the two queues; any other prefix is a caller's bug.
-fn queue_prefix(prefix: &str) -> Result<(), BackendError<WrappedMessage>> {
-    match prefix {
-        OUTBOUND_MESSAGE_PREFIX | INBOUND_MESSAGE_PREFIX => Ok(()),
-        other => Err(BackendError::StorageError(format!(
-            "Not a message queue: {other}"
-        ))),
-    }
+    // Each message is its own row, so stores and clears never read-modify-
+    // write a shared value and need no gate. The one exception is migrating a
+    // legacy one-blob queue, which must happen once (backend/rows.rs).
+    migration_gate: Arc<Mutex<()>>,
 }
 
 /// Did that write actually happen?
 ///
 /// Separated from the socket so the decision can be tested exhaustively against
 /// real response values instead of a mocked agent, and so the three write paths
-/// share ONE answer. They did not: `update_map` and `store_value` asked
+/// share ONE answer. They did not: the old queue write and `store_value` asked
 /// `wait_for_response(..).is_some()` — the presence of a reply — while
 /// `store_values_batched` matched the variant and carried a comment saying all
 /// three "must agree". A `LocalDBSetKVFailure` is a reply, and the agent sends
@@ -76,7 +57,7 @@ pub(crate) fn write_outcome(
 /// error read as "no such key". `MessageTracker::new` then starts with an empty
 /// delivery frontier: already-received messages are re-delivered, ACK state is
 /// reset and the next-id counter restarts, on an error that should have failed
-/// initialisation. `get_map` draws this distinction and explains it; this is the
+/// initialisation. The old queue read drew this distinction; this is the
 /// same mechanism in the batched path, which it was never carried to.
 pub(crate) fn read_outcome(
     response: InternalServiceResponse,
@@ -104,8 +85,7 @@ impl<C: BackendChannel> CitadelWorkspaceBackend<C> {
         Self {
             cid,
             channel,
-            outbound_gate: Arc::new(Mutex::new(())),
-            inbound_gate: Arc::new(Mutex::new(())),
+            migration_gate: Arc::new(Mutex::new(())),
         }
     }
 
@@ -116,151 +96,6 @@ impl<C: BackendChannel> CitadelWorkspaceBackend<C> {
     ) -> Result<InternalServiceResponse, BackendError<WrappedMessage>> {
         self.channel.request(request, request_id).await
     }
-
-    /// Generic function to get a map (inbound or outbound)
-    pub async fn get_map(&self, prefix: &str) -> Result<State, BackendError<WrappedMessage>> {
-        let request_id = Uuid::new_v4();
-        let key = format!("{}-{}", prefix, self.cid);
-
-        let request = InternalServiceRequest::LocalDBGetKV {
-            request_id,
-            cid: self.cid,
-            peer_cid: None,
-            key,
-        };
-
-        match self.request(request, request_id).await? {
-            InternalServiceResponse::LocalDBGetKVSuccess(success_response) => {
-                citadel_logging::debug!(target: "citadel", "[GET_MAP] Got {} map successfully", prefix);
-                queue_prefix(prefix)?;
-                match stored_map::decode(&success_response.value) {
-                    stored_map::Decoded::Current(state) => Ok(state),
-                    stored_map::Decoded::Unreadable(why) => {
-                        self.quarantine(prefix, success_response.value, &why).await
-                    }
-                }
-            }
-            InternalServiceResponse::LocalDBGetKVFailure(failure_response) => {
-                let failure_message = failure_response.message;
-                if failure_message == KEY_NOT_FOUND {
-                    citadel_logging::debug!(target: "citadel", "[GET_MAP] {} map not found, initializing new one", prefix);
-                    self.initialize_map(prefix).await
-                } else {
-                    Err(BackendError::StorageError(format!(
-                        "Failed to get {prefix} map: {failure_message}"
-                    )))
-                }
-            }
-            _ => Err(BackendError::StorageError(format!(
-                "Unexpected response when getting {prefix} map"
-            ))),
-        }
-        // A read with no answer is NOT "the map is empty": `request` fails it,
-        // and the `?` above propagates that. Returning an empty map here once
-        // replaced a whole pending queue with one message on a slow read.
-        // Genuine absence is a different answer ("Key not found", handled
-        // above) and still initializes.
-    }
-
-    /// Generic function to initialize a map (inbound or outbound)
-    async fn initialize_map(&self, prefix: &str) -> Result<State, BackendError<WrappedMessage>> {
-        let request_id = Uuid::new_v4();
-        let key = format!("{}-{}", prefix, self.cid);
-        let new_state = State::new();
-
-        let value = stored_map::encode(&new_state).map_err(|err| {
-            BackendError::StorageError(format!("Failed to serialize {prefix} map: {err}"))
-        })?;
-
-        let request = InternalServiceRequest::LocalDBSetKV {
-            request_id,
-            cid: self.cid,
-            peer_cid: None,
-            key,
-            value,
-        };
-
-        let response = self.request(request, request_id).await?;
-
-        // Was correct on its own terms and worded differently from the other two;
-        // now literally the same decision, so they cannot drift apart again.
-        write_outcome(response, &format!("the initial {prefix} map"))?;
-        citadel_logging::debug!(target: "citadel", "[INITIALIZE_MAP] Initialized {} map successfully", prefix);
-        Ok(new_state)
-    }
-
-    /// Generic function to update a map (inbound or outbound)
-    pub async fn update_map(
-        &self,
-        prefix: &str,
-        request_id: Uuid,
-        state: State,
-    ) -> Result<(), BackendError<WrappedMessage>> {
-        let key = format!("{}-{}", prefix, self.cid);
-
-        let value = stored_map::encode(&state).map_err(|err| {
-            BackendError::StorageError(format!("Failed to serialize {prefix} map: {err}"))
-        })?;
-
-        let request = InternalServiceRequest::LocalDBSetKV {
-            request_id,
-            cid: self.cid,
-            peer_cid: None,
-            key,
-            value,
-        };
-
-        let response = self.request(request, request_id).await?;
-
-        write_outcome(
-            response,
-            &format!("the {prefix} map"),
-        )
-        .inspect(|_| {
-            citadel_logging::debug!(target: "citadel", "[UPDATE_MAP] Updated {} map successfully", prefix);
-        })
-    }
-
-    /// Keep an unreadable queue's bytes under `quarantine_{prefix}-{cid}` and start
-    /// the queue empty, so one blob in an older layout does not refuse every send
-    /// from then on. The bytes are appended (a list of blobs), never overwritten:
-    /// a second incident must not erase the first. If keeping them fails, the
-    /// queue is NOT reset, and the read fails as it did before.
-    async fn quarantine(
-        &self,
-        prefix: &str,
-        bytes: Vec<u8>,
-        why: &str,
-    ) -> Result<State, BackendError<WrappedMessage>> {
-        citadel_logging::error!(target: "citadel", "[GET_MAP] {prefix}-{} is unreadable ({why}); quarantining {} bytes and starting the queue empty", self.cid, bytes.len());
-        let key = format!("quarantine_{prefix}");
-        let mut kept: Vec<Vec<u8>> = match self.load_value(&key).await? {
-            Some(existing) => bincode2::deserialize(&existing)
-                .map_err(|err| BackendError::StorageError(format!("Unreadable {key}: {err}")))?,
-            None => Vec::new(),
-        };
-        kept.push(bytes);
-        let value = bincode2::serialize(&kept)
-            .map_err(|err| BackendError::StorageError(format!("Serialising {key}: {err}")))?;
-        self.store_value(&key, &value).await?;
-        self.initialize_map(prefix).await
-    }
-
-    // Convenience methods that use the generic functions
-    async fn get_inbound_map(&self) -> Result<State, BackendError<WrappedMessage>> {
-        self.get_map(INBOUND_MESSAGE_PREFIX).await
-    }
-
-    async fn get_outbound_map(&self) -> Result<State, BackendError<WrappedMessage>> {
-        self.get_map(OUTBOUND_MESSAGE_PREFIX).await
-    }
-
-    // There is deliberately no `update_inbound_map` / `update_outbound_map`
-    // convenience pair any more. They existed only to be called right after
-    // `get_*_map`, and that read-then-write with nothing between them holding
-    // the two halves together IS the lost-update bug. `backend_map::mutate` is
-    // now the only way to write either map, so a future caller cannot
-    // reconstruct the unsynchronised sequence without noticing.
 
     /// Sends multiple requests in a single batch and waits for all responses.
     /// This is more efficient than sequential requests as it:
@@ -354,82 +189,20 @@ impl<C: BackendChannel> CitadelWorkspaceBackend<C> {
     }
 }
 
-/// The two I/O halves `backend_map::mutate` drives. Thin wrappers over the
-/// existing generic map functions, named separately so the serialisation can be
-/// tested against a fake instead of a running agent.
-#[async_trait]
-impl<C: BackendChannel> MapStore for CitadelWorkspaceBackend<C> {
-    async fn read_map(&self, prefix: &str) -> Result<State, BackendError<WrappedMessage>> {
-        self.get_map(prefix).await
-    }
-
-    async fn write_map(
-        &self,
-        prefix: &str,
-        request_id: Uuid,
-        state: State,
-    ) -> Result<(), BackendError<WrappedMessage>> {
-        self.update_map(prefix, request_id, state).await
-    }
-}
-
 #[async_trait]
 impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
     async fn store_outbound(
         &self,
         message: WrappedMessage,
     ) -> Result<(), BackendError<WrappedMessage>> {
-        let message_id = message.message_id;
-        let peer_cid = message.destination_id;
-        // The storage request's own id, never the message's. The message's id
-        // is the application's (and nil when it has none), and a reused id
-        // collides in `expected_requests` with another write of the same id.
-        let request_id = Uuid::new_v4();
-
-        citadel_logging::debug!(target: "citadel", "[STORE_OUTBOUND] Storing outbound message: source_id={}, destination_id={}, message_id={}",
-            message.source_id, message.destination_id, message.message_id);
-
-        mutate(
-            self,
-            &self.outbound_gate,
-            OUTBOUND_MESSAGE_PREFIX,
-            request_id,
-            move |outbound| {
-                outbound
-                    .entry(peer_cid)
-                    .or_insert_with(HashMap::new)
-                    .insert(message_id, message);
-            },
-        )
-        .await
+        self.put_row(QueueKind::Outbound, message).await
     }
 
     async fn store_inbound(
         &self,
         message: WrappedMessage,
     ) -> Result<(), BackendError<WrappedMessage>> {
-        let message_id = message.message_id;
-        let peer_cid = message.source_id; // Use source_id for inbound messages
-
-        // The storage request's own id, never the message's (see store_outbound).
-        let request_id = Uuid::new_v4();
-
-        citadel_logging::debug!(target: "citadel", "[STORE_INBOUND] Storing inbound message: source_id={}, destination_id={}, message_id={}",
-            message.source_id, message.destination_id, message.message_id);
-
-        mutate(
-            self,
-            &self.inbound_gate,
-            INBOUND_MESSAGE_PREFIX,
-            request_id,
-            move |inbound| {
-                inbound
-                    .entry(peer_cid)
-                    .or_insert_with(HashMap::new)
-                    .insert(message_id, message);
-            },
-        )
-        .await
+        self.put_row(QueueKind::Inbound, message).await
     }
 
     async fn clear_message_inbound(
@@ -437,18 +210,8 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
         peer_id: u64,
         message_id: u64,
     ) -> Result<(), BackendError<WrappedMessage>> {
-        mutate(
-            self,
-            &self.inbound_gate,
-            INBOUND_MESSAGE_PREFIX,
-            Uuid::new_v4(),
-            move |inbound| {
-                if let Some(peer_messages) = inbound.get_mut(&peer_id) {
-                    peer_messages.remove(&message_id);
-                }
-            },
-        )
-        .await
+        self.delete_rows(QueueKind::Inbound, peer_id, &[message_id])
+            .await
     }
 
     async fn clear_message_outbound(
@@ -456,26 +219,11 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
         peer_id: u64,
         message_id: u64,
     ) -> Result<(), BackendError<WrappedMessage>> {
-        mutate(
-            self,
-            &self.outbound_gate,
-            OUTBOUND_MESSAGE_PREFIX,
-            Uuid::new_v4(),
-            move |outbound| {
-                if let Some(peer_messages) = outbound.get_mut(&peer_id) {
-                    peer_messages.remove(&message_id);
-                }
-            },
-        )
-        .await
+        self.delete_rows(QueueKind::Outbound, peer_id, &[message_id])
+            .await
     }
 
-    /// One read-modify-write for the whole set.
-    ///
-    /// Acknowledgement is cumulative, so a single ACK routinely retires a whole
-    /// send window. Clearing them one at a time meant a full queue read AND a
-    /// full queue write per covered id: O(window) round trips to the agent and
-    /// O(window^2) bytes serialised, for one ACK.
+    /// One batch of deletes: a cumulative ACK routinely retires a whole window.
     async fn clear_messages_outbound(
         &self,
         peer_id: u64,
@@ -484,77 +232,60 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
         if message_ids.is_empty() {
             return Ok(());
         }
-        let message_ids = message_ids.to_vec();
-        mutate(
-            self,
-            &self.outbound_gate,
-            OUTBOUND_MESSAGE_PREFIX,
-            Uuid::new_v4(),
-            move |outbound| {
-                if let Some(peer_messages) = outbound.get_mut(&peer_id) {
-                    for message_id in &message_ids {
-                        peer_messages.remove(message_id);
-                    }
-                }
-            },
-        )
-        .await
+        self.delete_rows(QueueKind::Outbound, peer_id, message_ids)
+            .await
     }
 
     async fn get_pending_outbound(
         &self,
     ) -> Result<Vec<WrappedMessage>, BackendError<WrappedMessage>> {
-        loop {
-            match self.get_outbound_map().await {
-                Ok(outbound) => {
-                    return Ok(outbound
-                        .values()
-                        .flat_map(|messages| messages.values().cloned())
-                        .collect())
-                }
-                Err(e) => {
-                    // If we get a delivery error, log it and return an empty vector
-                    let err_str = format!("{e:?}");
-                    if err_str.contains("Failed to deliver message")
-                        || err_str.contains("get_kv: Server connection not found")
-                    {
-                        citadel_logging::warn!(target: "citadel", "[GET_PENDING_OUTBOUND] Failed to get outbound map due to likely no connection up yet");
-                        sleep_internal(Duration::from_millis(5000)).await;
-                        continue;
-                    } else {
-                        return Err(e);
-                    }
-                }
-            }
-        }
+        Ok(self
+            .list(QueueKind::Outbound)
+            .await?
+            .into_iter()
+            .map(|row| row.message)
+            .collect())
     }
 
     async fn get_pending_inbound(
         &self,
     ) -> Result<Vec<WrappedMessage>, BackendError<WrappedMessage>> {
-        loop {
-            match self.get_inbound_map().await {
-                Ok(inbound) => {
-                    return Ok(inbound
-                        .values()
-                        .flat_map(|messages| messages.values().cloned())
-                        .collect())
-                }
-                Err(e) => {
-                    // If we get a delivery error, log it and return an empty vector
-                    let err_str = format!("{e:?}");
-                    if err_str.contains("Failed to deliver message")
-                        || err_str.contains("get_kv: Server connection not found")
-                    {
-                        citadel_logging::warn!(target: "citadel", "[GET_PENDING_INBOUND] Failed to get inbound map likely due to likely no connection up yet");
-                        sleep_internal(Duration::from_millis(5000)).await;
-                        continue;
-                    } else {
-                        return Err(e);
-                    }
-                }
-            }
+        Ok(self
+            .list(QueueKind::Inbound)
+            .await?
+            .into_iter()
+            .map(|row| row.message)
+            .collect())
+    }
+
+    async fn get_queued(
+        &self,
+        queue: QueueKind,
+    ) -> Result<Vec<Queued<WrappedMessage>>, BackendError<WrappedMessage>> {
+        self.list(queue).await
+    }
+
+    /// The tracker's values FIRST, then the rows' removal, as two requests.
+    ///
+    /// LocalDB has no transactions, and a `Batched` request is not one either:
+    /// the agent answers its own sequentially, but a batch through a window's
+    /// connection runs its commands concurrently. So the order is enforced by
+    /// waiting for the first. A crash between the two leaves rows at or below
+    /// the stored delivery frontier: on the next pass ILM finds them already
+    /// delivered (`safe_to_ack`), re-acknowledges and clears them -- never a
+    /// lost row and never a second delivery.
+    async fn commit_inbound(
+        &self,
+        peer_id: u64,
+        message_ids: &[u64],
+        values: &[(&str, Vec<u8>)],
+    ) -> Result<(), BackendError<WrappedMessage>> {
+        self.store_values_batched(values).await?;
+        if message_ids.is_empty() {
+            return Ok(());
         }
+        self.delete_rows(QueueKind::Inbound, peer_id, message_ids)
+            .await
     }
 
     async fn store_value(
@@ -648,7 +379,7 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
         let responses = self.send_batched(requests).await?;
 
         // A missing or failed acknowledgement is a failure, not a silence to
-        // step over: `update_map` and `store_value` both refuse to report an
+        // step over: the row writes and `store_value` both refuse to report an
         // unacknowledged write as success, and this must agree with them.
         for (index, response) in responses.iter().enumerate() {
             if !matches!(response, InternalServiceResponse::LocalDBSetKVSuccess(_)) {
@@ -670,119 +401,11 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
 }
 
 #[cfg(test)]
-mod response_classification {
-    //! What counts as a stored write, and what counts as an absent key.
-    //!
-    //! These two questions were answered four different ways across five call
-    //! sites in this file, and two of the answers were wrong in the direction
-    //! that loses data silently. Testing the decisions rather than the sockets
-    //! is why there is nothing mocked here: the functions are pure, so the whole
-    //! space of responses can be walked with real values.
-    use super::*;
-    use citadel_internal_service_types::{
-        LocalDBGetKVFailure, LocalDBGetKVSuccess, LocalDBSetKVFailure, LocalDBSetKVSuccess,
-    };
+mod response_classification;
 
-    fn set_ok() -> InternalServiceResponse {
-        InternalServiceResponse::LocalDBSetKVSuccess(LocalDBSetKVSuccess {
-            cid: 1,
-            peer_cid: None,
-            key: "k".into(),
-            request_id: None,
-        })
-    }
-
-    fn set_failed(message: &str) -> InternalServiceResponse {
-        InternalServiceResponse::LocalDBSetKVFailure(LocalDBSetKVFailure {
-            cid: 1,
-            peer_cid: None,
-            message: message.into(),
-            request_id: None,
-        })
-    }
-
-    fn get_ok(value: &[u8]) -> InternalServiceResponse {
-        InternalServiceResponse::LocalDBGetKVSuccess(LocalDBGetKVSuccess {
-            cid: 1,
-            peer_cid: None,
-            key: "k".into(),
-            value: value.to_vec(),
-            request_id: None,
-        })
-    }
-
-    fn get_failed(message: &str) -> InternalServiceResponse {
-        InternalServiceResponse::LocalDBGetKVFailure(LocalDBGetKVFailure {
-            cid: 1,
-            peer_cid: None,
-            message: message.into(),
-            request_id: None,
-        })
-    }
-
-    #[test]
-    fn an_acknowledged_write_is_a_write() {
-        assert!(write_outcome(set_ok(), "the outbound map").is_ok());
-    }
-
-    #[test]
-    fn a_refused_write_is_not_a_write() {
-        // The whole finding. `.is_some()` said yes to every one of these, so the
-        // sender saw a message as sent that nothing would ever retransmit.
-        for message in [
-            "Backend error",
-            "propose_target failed",
-            "This request is not permitted for this session",
-        ] {
-            let outcome = write_outcome(set_failed(message), "the outbound map");
-            assert!(
-                outcome.is_err(),
-                "a LocalDBSetKVFailure({message:?}) must not report a stored write"
-            );
-        }
-    }
-
-    #[test]
-    fn a_write_answered_by_the_wrong_variant_is_not_a_write() {
-        // A response addressed to this request that is not a set-KV answer at all
-        // is a protocol confusion, not a success.
-        assert!(write_outcome(get_ok(b"x"), "the outbound map").is_err());
-    }
-
-    #[test]
-    fn a_stored_value_reads_back() {
-        assert_eq!(
-            read_outcome(get_ok(b"hello"), "k").unwrap(),
-            Some(b"hello".to_vec())
-        );
-    }
-
-    #[test]
-    fn a_missing_key_is_absent_not_an_error() {
-        // The one case that legitimately maps to None -- and it is keyed to the
-        // constant the agent writes, not to a string retyped here.
-        assert_eq!(read_outcome(get_failed(KEY_NOT_FOUND), "k").unwrap(), None);
-    }
-
-    #[test]
-    fn a_failed_read_is_not_an_absent_key() {
-        // `_ => None` made these indistinguishable from the case above, which is
-        // how a backend error became an empty delivery frontier.
-        let outcome = read_outcome(get_failed("Backend error: disk failure"), "k");
-        assert!(
-            outcome.is_err(),
-            "a failed read must not read as an absent key"
-        );
-    }
-
-    #[test]
-    fn the_agent_and_this_module_agree_on_what_missing_means() {
-        // The two sides of KEY_NOT_FOUND live in different crates and are compared
-        // with `==`. If the agent reworded its message, every genuine miss would
-        // become a hard error; this asserts the exact value both sides share.
-        assert_eq!(KEY_NOT_FOUND, "Key not found");
-    }
-}
-
+#[cfg(test)]
+mod map_channel;
+#[cfg(test)]
+mod rows_tests;
 #[cfg(test)]
 mod through_any_channel;

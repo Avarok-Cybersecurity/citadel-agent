@@ -22,6 +22,7 @@ mod backlog;
 mod channel;
 mod delivery;
 mod io;
+mod queues;
 mod registry;
 mod transport;
 

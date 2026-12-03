@@ -4,82 +4,11 @@
 //! in-process. The keys and encodings are pinned here through a channel that
 //! is a plain map -- the shape of the agent's store, with no socket.
 
+use super::map_channel::MapChannel;
 use super::*;
-use citadel_internal_service_types::{
-    LocalDBGetKVFailure, LocalDBGetKVSuccess, LocalDBSetKVSuccess,
-};
-use parking_lot::Mutex as SyncMutex;
-
-/// A LocalDB as a map from the full key to its value.
-#[derive(Clone, Default)]
-pub(crate) struct MapChannel {
-    pub(crate) store: Arc<SyncMutex<HashMap<String, Vec<u8>>>>,
-}
-
-impl MapChannel {
-    fn answer(&self, request: InternalServiceRequest) -> InternalServiceResponse {
-        match request {
-            InternalServiceRequest::LocalDBGetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-            } => match self.store.lock().get(&key).cloned() {
-                Some(value) => InternalServiceResponse::LocalDBGetKVSuccess(LocalDBGetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    value,
-                    request_id: Some(request_id),
-                }),
-                None => InternalServiceResponse::LocalDBGetKVFailure(LocalDBGetKVFailure {
-                    cid,
-                    peer_cid,
-                    message: KEY_NOT_FOUND.to_string(),
-                    request_id: Some(request_id),
-                }),
-            },
-            InternalServiceRequest::LocalDBSetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-                value,
-            } => {
-                self.store.lock().insert(key.clone(), value);
-                InternalServiceResponse::LocalDBSetKVSuccess(LocalDBSetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    request_id: Some(request_id),
-                })
-            }
-            InternalServiceRequest::Batched {
-                request_id,
-                commands,
-            } => InternalServiceResponse::BatchedResponse(BatchedResponseData {
-                cid: 0,
-                request_id: Some(request_id),
-                results: commands.into_iter().map(|c| self.answer(c)).collect(),
-            }),
-            other => panic!("the backend sent a request it should not: {other:?}"),
-        }
-    }
-}
-
-#[async_trait]
-impl BackendChannel for MapChannel {
-    async fn request(
-        &self,
-        request: InternalServiceRequest,
-        _request_id: Uuid,
-    ) -> Result<InternalServiceResponse, BackendError<WrappedMessage>> {
-        Ok(self.answer(request))
-    }
-}
 
 /// What ILM queues outbound: a `Message` request from session 7.
-fn message(id: u64, to: u64) -> WrappedMessage {
+pub(super) fn message(id: u64, to: u64) -> WrappedMessage {
     WrappedMessage {
         source_id: 7,
         destination_id: to,
@@ -97,7 +26,7 @@ fn message(id: u64, to: u64) -> WrappedMessage {
 }
 
 /// What ILM queues inbound: a `MessageNotification` for session 7.
-fn notification(id: u64, from: u64) -> WrappedMessage {
+pub(super) fn notification(id: u64, from: u64) -> WrappedMessage {
     WrappedMessage {
         source_id: from,
         destination_id: 7,
@@ -115,10 +44,11 @@ fn notification(id: u64, from: u64) -> WrappedMessage {
     }
 }
 
-/// The keys are the agent's existing ones, `{name}-{cid}`: this is what lets an
-/// agent-hosted ILM adopt the state a browser's ILM persisted.
+/// Values keep the agent's existing keys, `{name}-{cid}`, so state persisted
+/// earlier is adopted; each queued message is its own row,
+/// `{queue}-{cid}-{peer}-{id}`.
 #[citadel_io::tokio::test]
-async fn values_and_maps_live_under_the_accounts_existing_keys() {
+async fn values_and_rows_live_under_the_accounts_keys() {
     let channel = MapChannel::default();
     let backend = CitadelWorkspaceBackend::with_channel(7, channel.clone());
 
@@ -130,7 +60,11 @@ async fn values_and_maps_live_under_the_accounts_existing_keys() {
     keys.sort();
     assert_eq!(
         keys,
-        vec!["inbound_messages-7", "last_sent-7", "outbound_messages-7"]
+        vec![
+            "inbound_messages-7-9-42",
+            "last_sent-7",
+            "outbound_messages-7-9-41"
+        ]
     );
 }
 
@@ -176,9 +110,9 @@ async fn two_accounts_do_not_share_a_key() {
     assert_eq!(other.load_value("last_sent").await.unwrap(), None);
 }
 
-/// A stored queue the agent cannot read (here, bytes with no ILMQ envelope) does
-/// not fail every send: the send succeeds, the unreadable bytes are kept under
-/// the quarantine key, and the queue holds only the new message.
+/// A legacy queue blob the agent cannot read (here, bytes with no ILMQ
+/// envelope) does not fail the queue: the bytes are kept under the quarantine
+/// key, the blob is removed, and the queue holds only the new message.
 #[citadel_io::tokio::test]
 async fn an_unreadable_queue_is_quarantined_and_the_send_goes_through() {
     const OLD: &[u8] = b"not an ILMQ queue";
@@ -199,12 +133,13 @@ async fn an_unreadable_queue_is_quarantined_and_the_send_goes_through() {
     }
     backend.store_outbound(sent).await.unwrap();
 
-    let kept: Vec<Vec<u8>> =
-        bincode2::deserialize(&channel.store.lock()["quarantine_outbound_messages-5"]).unwrap();
-    assert_eq!(kept, vec![OLD.to_vec()]);
     let pending = backend.get_pending_outbound().await.unwrap();
     assert_eq!(
         pending.iter().map(|m| m.message_id).collect::<Vec<_>>(),
         vec![41]
     );
+    let kept: Vec<Vec<u8>> =
+        bincode2::deserialize(&channel.store.lock()["quarantine_outbound_messages-5"]).unwrap();
+    assert_eq!(kept, vec![OLD.to_vec()]);
+    assert!(!channel.store.lock().contains_key("outbound_messages-5"));
 }

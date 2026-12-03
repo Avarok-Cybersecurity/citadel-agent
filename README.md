@@ -322,9 +322,14 @@ npm run build
 comma-separated `host:port` entries with no scheme; `INTERNAL_SERVICE_STUN_SERVERS`
 overrides it. There is no default: the agent refuses to start without a list.
 
+`--backend` is required too, and `filesystem` needs `--data-dir`
+(`INTERNAL_SERVICE_BACKEND` / `INTERNAL_SERVICE_DATA_DIR` override them). `in-memory` is for
+tests and development only: a restart loses accounts and every undelivered message.
+
 ```bash
 cargo run -p citadel_service_bin --bin internal-service -- \
   --bind 127.0.0.1:12345 \
+  --backend filesystem --data-dir ./internal-service-data \
   --stun-servers stun.cloudflare.com:3478,stun1.l.google.com:19302,stun4.l.google.com:19302
 ```
 

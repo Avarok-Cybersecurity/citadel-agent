@@ -19,12 +19,16 @@ fn unadvertised(make: fn() -> InternalMessage) -> Vec<u8> {
 #[test]
 fn an_advertised_ack_or_poll_is_read_back_with_its_advertisement() {
     for make in [ack as fn() -> InternalMessage, poll] {
-        let Decoded::Control { signal, evidence } =
-            decode_notification(&advertised(make)).expect("decode")
+        let Decoded::Control {
+            signal,
+            evidence,
+            expired_through,
+        } = decode_notification(&advertised(make)).expect("decode")
         else {
             panic!("not a control frame")
         };
         assert_eq!(evidence, CapabilityEvidence::Advertised(everything()));
+        assert_eq!(expired_through, None);
         assert_eq!(format!("{signal:?}"), format!("{:?}", make()));
     }
 }
@@ -79,5 +83,36 @@ fn raw_traffic_is_still_not_a_frame() {
     assert!(matches!(
         decode_notification(&[0xa2, 0x01, 0x02]),
         Err(DecodeError::NotAFrame(_))
+    ));
+}
+
+#[test]
+fn a_poll_carries_an_expiry_notice_and_an_ack_may_not() {
+    let skip = FrameExtensions::AdvertiseAndSkip {
+        capabilities: everything(),
+        expired_through: 77,
+    };
+    let bytes = frame_bytes(OutboundFrame {
+        payload: poll(),
+        extensions: skip,
+    });
+    let Decoded::Control {
+        evidence,
+        expired_through,
+        ..
+    } = decode_notification(&bytes).expect("decode")
+    else {
+        panic!("not a control frame")
+    };
+    assert_eq!(evidence, CapabilityEvidence::Advertised(everything()));
+    assert_eq!(expired_through, Some(77));
+
+    let ack_with_skip = OutboundFrame {
+        payload: ack(),
+        extensions: skip,
+    };
+    assert!(matches!(
+        to_request(ack_with_skip),
+        Err(EncodeError::Unencodable(_))
     ));
 }

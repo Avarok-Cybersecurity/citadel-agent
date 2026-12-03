@@ -136,3 +136,46 @@ impl PeerKeyStore for PinnedBefore {
         Ok(())
     }
 }
+
+/// A password account (no identity key) on `agent`, registered and signed in.
+pub async fn password_end(
+    agent: std::net::SocketAddr,
+    server: &ChallengeServer,
+    username: &str,
+) -> Result<End, Box<dyn Error>> {
+    let (mut sink, mut stream) = open(agent).await?;
+    let cid = crate::support::register(&mut sink, &mut stream, &server.addr, username).await??;
+    Ok(End { sink, stream, cid })
+}
+
+/// `GetPeerIdentity` at `end` for `peer_cid`.
+pub async fn peer_identity(
+    end: &mut End,
+    peer_cid: u64,
+) -> Result<citadel_internal_service_types::PeerIdentityInfo, Box<dyn Error>> {
+    let request_id = Uuid::new_v4();
+    common::send(
+        &mut end.sink,
+        InternalServiceRequest::GetPeerIdentity {
+            request_id,
+            cid: end.cid,
+            peer_cid,
+        },
+    )
+    .await?;
+    expect(&mut end.stream, |r| match r {
+        InternalServiceResponse::PeerIdentity(info) if info.request_id == Some(request_id) => {
+            Some(info)
+        }
+        _ => None,
+    })
+    .await
+}
+
+/// The fingerprint of the key `end`'s account signs with, as its own agent reports it.
+pub async fn own_fingerprint(end: &mut End, peer_cid: u64) -> Result<String, Box<dyn Error>> {
+    Ok(peer_identity(end, peer_cid)
+        .await?
+        .own_fingerprint
+        .ok_or("the agent reports no key for its own account")?)
+}

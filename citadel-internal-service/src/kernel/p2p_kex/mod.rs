@@ -2,14 +2,19 @@
 //! stage of every P2P key exchange with its identity key, and checks the peer's stage against the
 //! key it pinned for that peer.
 //!
-//! A session opened with the identity holds a signer for its whole life (`Connection`'s
-//! `p2p_kex_signer`, set by `ConnectIdentity`); a legacy account's session holds none, and its
-//! stages go unsigned. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
+//! The key is the account's own (the SDK's `AccountManager::p2p_signing_key`): every session
+//! holds it for its whole life (`Connection`'s `p2p_kex_signer`, read at Connect whatever the
+//! sign-in method), so a password account signs as an identity account does. It is per device:
+//! an account that connects from another device presents another key, which its peers see as a
+//! changed key. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
 //! key changed is refused until the person accepts the new key: the windows of the session hear
 //! `PeerIdentityKeyChangedNotification`, and only `AcceptPeerIdentityKey` re-pins.
 
+mod account_key;
 mod book;
 pub(crate) mod pins;
+
+pub(crate) use account_key::account_key;
 
 pub(crate) use book::grouped_fingerprint_of;
 pub use pins::{peer_key_store_for, FsPeerKeyStore, MemoryPeerKeyStore, PeerKeyStore};
@@ -35,16 +40,13 @@ pub(crate) struct KexIdentityPort<R: Ratchet> {
 
 impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
     fn sign(&self, local_cid: u64, body: &[u8]) -> Option<KexAuth> {
-        let signer = self
+        let key = self
             .sessions
             .read()
             .get(&local_cid)?
             .p2p_kex_signer
             .clone()?;
-        Some(KexAuth {
-            identity_key: signer.public_key().as_bytes().to_vec(),
-            signature: signer.sign(body),
-        })
+        Some(KexAuth::sign_with(&key, body))
     }
 
     fn pinned_key(&self, local_cid: u64, peer_cid: u64) -> Option<Vec<u8>> {

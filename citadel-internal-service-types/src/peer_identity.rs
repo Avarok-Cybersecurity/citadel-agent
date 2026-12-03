@@ -1,6 +1,7 @@
 //! What a P2P connection's key exchange proved about the peer, on the UI wire.
 //!
-//! Each end of a P2P key exchange signs its stage with its account's identity key, and the other
+//! Each end of a P2P key exchange signs its stage with its account's own signing key (one per
+//! account and device, kept by the SDK; whatever the account signed in with), and the other
 //! end checks it against the key it pinned for that peer the first time it saw one (the SDK's
 //! `proto::peer::kex_auth`). Only public data crosses this wire: fingerprints of identity keys
 //! (16 base32 characters, shown `abcd-efgh-ijkl-mnop`), never a key's secret half.
@@ -18,7 +19,7 @@ use ts_rs::TS;
 pub enum PeerIdentityMark {
     /// Signed by the peer's pinned identity key, whose fingerprint this is.
     Verified { fingerprint: String },
-    /// Not signed: the peer's account has no identity key.
+    /// Not signed: the peer's agent signs nothing (an older agent), or could not read its key.
     Unverified,
 }
 
@@ -31,7 +32,7 @@ pub struct PeerIdentityInfo {
     pub cid: u64,
     #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
     pub peer_cid: u64,
-    /// This account's identity fingerprint; `None` for an account with no identity key.
+    /// The fingerprint of the key this account signs with; `None` when its agent could not read it.
     pub own_fingerprint: Option<String>,
     /// The fingerprint pinned for the peer; `None` until the peer has signed an exchange.
     pub peer_fingerprint: Option<String>,

@@ -514,8 +514,9 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 None => None,
             };
 
+            let p2p_kex_signer = crate::kernel::p2p_kex::account_key(remote, cid).await;
             let subscribers = crate::kernel::session_subscribers::SessionSubscribers::new(uuid);
-            let connection_struct = Connection::new(
+            let mut connection_struct = Connection::new(
                 sink,
                 client_server_remote,
                 subscribers.clone(),
@@ -527,6 +528,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 SessionSignIn { handle, scope },
                 revfs_key,
             );
+            connection_struct.p2p_kex_signer = p2p_kex_signer;
             {
                 let mut map = this.server_connection_map.write();
                 map.insert(cid, connection_struct);

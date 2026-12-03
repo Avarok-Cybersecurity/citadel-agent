@@ -60,7 +60,7 @@ fn view<T, R: Ratchet>(
         .read()
         .get(&cid)
         .and_then(|session| session.p2p_kex_signer.clone())
-        .map(|signer| citadel_identity::fingerprint_grouped(signer.public_key()));
+        .and_then(|key| grouped_fingerprint_of(&key.public_key()));
     let (pinned, pending) = pins.view(cid, peer_cid);
     InternalServiceResponse::PeerIdentity(PeerIdentityInfo {
         cid,

@@ -111,6 +111,11 @@ fn a_committed_message_is_not_handed_up_again_after_a_restart() {
     let bob = w.nodes.get_mut(&dev(2, 0)).unwrap();
     let replay = block_on(bob.on_frame(PathId::Server, frame)).expect("on_frame");
     assert!(replay.received.is_empty(), "handed up twice: {replay:?}");
+    assert_eq!(
+        w.link(dev(1, 0), dev(2, 0)).in_flight(),
+        1,
+        "a replay of a committed message is acked again, not held"
+    );
 }
 
 #[test]

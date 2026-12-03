@@ -25,7 +25,7 @@ use std::time::Duration;
 
 pub mod backend;
 pub mod backend_channel;
-pub mod backend_map;
+pub mod queue_row;
 pub mod stored_map;
 pub mod wire;
 

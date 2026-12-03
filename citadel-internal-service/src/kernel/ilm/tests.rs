@@ -8,8 +8,8 @@
 use super::*;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
 use citadel_internal_service_types::{
-    BatchedResponseData, LocalDBGetKVFailure, LocalDBGetKVSuccess, LocalDBSetKVSuccess,
-    SecurityLevel, KEY_NOT_FOUND,
+    BatchedResponseData, LocalDBDeleteKVSuccess, LocalDBGetAllKVSuccess, LocalDBGetKVFailure,
+    LocalDBGetKVSuccess, LocalDBSetKVSuccess, SecurityLevel, KEY_NOT_FOUND,
 };
 use intersession_layer_messaging::Backend;
 use parking_lot::Mutex;
@@ -71,6 +71,30 @@ impl FakeAgent {
                     request_id: Some(request_id),
                 })
             }
+            InternalServiceRequest::LocalDBDeleteKV {
+                request_id,
+                cid,
+                peer_cid,
+                key,
+            } => {
+                self.store.lock().remove(&key);
+                InternalServiceResponse::LocalDBDeleteKVSuccess(LocalDBDeleteKVSuccess {
+                    cid,
+                    peer_cid,
+                    key,
+                    request_id: Some(request_id),
+                })
+            }
+            InternalServiceRequest::LocalDBGetAllKV {
+                request_id,
+                cid,
+                peer_cid,
+            } => InternalServiceResponse::LocalDBGetAllKVSuccess(LocalDBGetAllKVSuccess {
+                cid,
+                peer_cid,
+                map: self.store.lock().clone(),
+                request_id: Some(request_id),
+            }),
             InternalServiceRequest::Batched {
                 request_id,
                 commands,

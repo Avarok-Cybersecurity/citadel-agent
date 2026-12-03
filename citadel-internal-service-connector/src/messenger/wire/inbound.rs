@@ -16,10 +16,15 @@ pub fn into_inbound_frame(
     mut notification: MessageNotification,
 ) -> InboundFrame<WrappedMessage> {
     match decoded {
-        Decoded::Control { signal, evidence } => InboundFrame {
+        Decoded::Control {
+            signal,
+            evidence,
+            expired_through,
+        } => InboundFrame {
             payload: *signal,
             evidence,
             piggybacked_ack: None,
+            expired_through,
         },
         Decoded::Data {
             contents,
@@ -40,6 +45,7 @@ pub fn into_inbound_frame(
                 }),
                 evidence: CapabilityEvidence::Silent,
                 piggybacked_ack,
+                expired_through: None,
             }
         }
     }

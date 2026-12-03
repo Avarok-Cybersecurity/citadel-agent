@@ -529,8 +529,8 @@ pub struct Connection<R: Ratchet> {
     pub(crate) sign_in: sign_in::SessionSignIn<R>,
     /// The account's RE-VFS key, established at Connect (kernel/revfs_seed).
     pub(crate) revfs_key: citadel_sdk::prelude::RevfsKey,
-    /// The identity key's P2P key-exchange signer, for a session `ConnectIdentity` opened;
-    /// `None` for a legacy account, whose exchanges go unsigned (kernel/p2p_kex). Held for the
+    /// The account's P2P key-exchange signer (kernel/p2p_kex/account_signer.rs); `None` while the
+    /// agent's identity is locked or absent, and the exchanges go unsigned. Held for the
     /// session's whole life: an open session keeps signing after the identity's idle lock, which
     /// gates only new sign-ins, registrations and export -- otherwise every verified chat would
     /// fail after the idle period (owner's decision, 2026-11-20).

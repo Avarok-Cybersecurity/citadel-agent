@@ -2,8 +2,8 @@
 //! accept as the UI does (`PeerConnectAccept`), and what each end's connection says about the
 //! other's identity key.
 
-use super::{create_identity, register_identity, signed_in};
 use super::{expect, open, ChallengeServer, Sink, Stream};
+use super::{import_identity, register_identity, signed_in};
 use async_trait::async_trait;
 use citadel_internal_service::kernel::p2p_kex::PeerKeyStore;
 use citadel_internal_service_test_common as common;
@@ -20,25 +20,51 @@ pub struct End {
     pub cid: u64,
 }
 
+/// An identity account `handle` on `server`, in an agent holding the identity of `seed`; and the
+/// grouped fingerprint of the account's P2P key.
 pub async fn identity_end(
     agent: std::net::SocketAddr,
     server: &ChallengeServer,
     handle: &str,
+    seed: &[u8; 32],
 ) -> Result<(End, String), Box<dyn Error>> {
     let (mut sink, mut stream) = open(agent).await?;
-    let id_fp = create_identity(&mut sink, &mut stream).await?;
+    import_identity(&mut sink, &mut stream, seed).await?;
     let request_id = Uuid::new_v4();
     common::send(&mut sink, register_identity(request_id, server, handle)).await?;
     let cid = signed_in(&mut stream, request_id).await??.cid;
-    Ok((End { sink, stream, cid }, id_fp))
+    let username = format!("{handle}@{}", server.addr);
+    let fingerprint = account_fp(seed, &server.addr, &username);
+    Ok((End { sink, stream, cid }, fingerprint))
 }
 
-pub fn grouped(id_fp: &str) -> String {
-    let groups: Vec<&str> = (0..id_fp.len())
-        .step_by(4)
-        .map(|at| &id_fp[at..at + 4])
-        .collect();
-    groups.join("-")
+/// The grouped fingerprint of the P2P key the identity of `seed` derives for `username` on
+/// `server` (a dialled `host:port`, its own canonical domain).
+pub fn account_fp(seed: &[u8; 32], server: &str, username: &str) -> String {
+    let domain = citadel_identity::canonical_domain(server).expect("a canonical server");
+    let signer = citadel_identity::Identity::from_seed(seed).account_p2p_signer(&domain, username);
+    citadel_identity::fingerprint_grouped(signer.public_key())
+}
+
+/// What `GetPeerIdentity` says this end's own fingerprint is.
+pub async fn own_fingerprint(
+    end: &mut End,
+    peer_cid: u64,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let request_id = Uuid::new_v4();
+    let request = InternalServiceRequest::GetPeerIdentity {
+        request_id,
+        cid: end.cid,
+        peer_cid,
+    };
+    common::send(&mut end.sink, request).await?;
+    expect(&mut end.stream, |r| match r {
+        InternalServiceResponse::PeerIdentity(info) if info.request_id == Some(request_id) => {
+            Some(info.own_fingerprint)
+        }
+        _ => None,
+    })
+    .await
 }
 
 pub async fn peer_register(a: &mut End, b: &mut End) -> Result<(), Box<dyn Error>> {

@@ -7,10 +7,13 @@
 //!   which key changed, and connects only after `AcceptPeerIdentityKey` names the new key.
 //!   Control: pin the presented key in `PinBook::record_change` (auto-accept) → the window is
 //!   never told which key changed and this test fails (as do two `book_tests`).
-//!   Control: leave `p2p_kex_signer` unset in `ConnectIdentity` → both ends are unverified and
-//!   the first test fails.
-//! - A legacy account (typed password, no identity key) connects unverified, while it still
-//!   checks its identity peer's signature.
+//!   Control: return before setting `p2p_kex_signer` in `account_signer::attach` → both ends are
+//!   unverified and the first test fails.
+//! - An account on an agent without an identity connects unverified, while it still checks its
+//!   identity peer's signature.
+//!
+//! Each end's fingerprint is its account's P2P key (`Identity::account_p2p_signer`), computed
+//! here from the seed the agent imported.
 
 #[allow(dead_code)]
 #[path = "identity_support/mod.rs"]
@@ -37,12 +40,12 @@ async fn each_end_learns_the_others_identity_fingerprint() -> Result<(), Box<dyn
     let server = spawn_challenge_server(None, Arc::new(Mutex::new([31; 32]))).await?;
     let (agent_a, _a) = spawn_identity_agent(&support::temp_store()).await?;
     let (agent_b, _b) = spawn_identity_agent(&support::temp_store()).await?;
-    let (mut alice, alice_fp) = identity_end(agent_a, &server, "alice").await?;
-    let (mut bob, bob_fp) = identity_end(agent_b, &server, "bob").await?;
+    let (mut alice, alice_fp) = identity_end(agent_a, &server, "alice", &[41; 32]).await?;
+    let (mut bob, bob_fp) = identity_end(agent_b, &server, "bob", &[42; 32]).await?;
     peer_register(&mut alice, &mut bob).await?;
     let [at_alice, at_bob] = connect(&mut alice, &mut bob).await?;
-    assert_eq!(at_alice, verified(&grouped(&bob_fp)));
-    assert_eq!(at_bob, verified(&grouped(&alice_fp)));
+    assert_eq!(at_alice, verified(&bob_fp));
+    assert_eq!(at_bob, verified(&alice_fp));
 
     let request_id = Uuid::new_v4();
     common::send(
@@ -61,8 +64,8 @@ async fn each_end_learns_the_others_identity_fingerprint() -> Result<(), Box<dyn
         _ => None,
     })
     .await?;
-    assert_eq!(info.own_fingerprint, Some(grouped(&alice_fp)));
-    assert_eq!(info.peer_fingerprint, Some(grouped(&bob_fp)));
+    assert_eq!(info.own_fingerprint, Some(alice_fp));
+    assert_eq!(info.peer_fingerprint, Some(bob_fp));
     assert_eq!(info.pending_fingerprint, None);
     Ok(())
 }
@@ -84,8 +87,8 @@ async fn a_changed_key_is_refused_until_the_person_accepts_it() -> Result<(), Bo
     let pins = Arc::new(PinnedBefore(Mutex::new(Some(serde_json::to_vec(&book)?))));
     let (agent_a, _a) = spawn_identity_agent_pinning(&support::temp_store(), pins).await?;
     let (agent_b, _b) = spawn_identity_agent(&support::temp_store()).await?;
-    let (mut alice, _) = identity_end(agent_a, &server, "alice").await?;
-    let (mut bob, bob_fp) = identity_end(agent_b, &server, "bob").await?;
+    let (mut alice, _) = identity_end(agent_a, &server, "alice", &[41; 32]).await?;
+    let (mut bob, bob_fp) = identity_end(agent_b, &server, "bob", &[42; 32]).await?;
     assert_eq!(alice.cid, cid_of("alice"));
     peer_register(&mut alice, &mut bob).await?;
 
@@ -123,7 +126,7 @@ async fn a_changed_key_is_refused_until_the_person_accepts_it() -> Result<(), Bo
         changed.pinned_fingerprint,
         fingerprint_grouped(before.public_key())
     );
-    assert_eq!(changed.presented_fingerprint, grouped(&bob_fp));
+    assert_eq!(changed.presented_fingerprint, bob_fp);
 
     let request_id = Uuid::new_v4();
     let wrong = fingerprint_grouped(before.public_key());
@@ -157,10 +160,10 @@ async fn a_changed_key_is_refused_until_the_person_accepts_it() -> Result<(), Bo
         _ => None,
     })
     .await?;
-    assert_eq!(accepted.fingerprint, grouped(&bob_fp));
+    assert_eq!(accepted.fingerprint, bob_fp);
 
     let [at_alice, _] = connect(&mut alice, &mut bob).await?;
-    assert_eq!(at_alice, verified(&grouped(&bob_fp)));
+    assert_eq!(at_alice, verified(&bob_fp));
     Ok(())
 }
 
@@ -171,7 +174,7 @@ async fn a_legacy_account_connects_unverified_and_still_checks_its_peer(
     let server = spawn_challenge_server(None, Arc::new(Mutex::new([33; 32]))).await?;
     let (agent_a, _a) = spawn_identity_agent(&support::temp_store()).await?;
     let (agent_b, _b) = spawn_identity_agent(&support::temp_store()).await?;
-    let (mut alice, alice_fp) = identity_end(agent_a, &server, "alice").await?;
+    let (mut alice, alice_fp) = identity_end(agent_a, &server, "alice", &[41; 32]).await?;
     let (mut sink, mut stream) = open(agent_b).await?;
     let cid = support::register(&mut sink, &mut stream, &server.addr, "legacy_bob").await??;
     let mut bob = End { sink, stream, cid };
@@ -184,7 +187,7 @@ async fn a_legacy_account_connects_unverified_and_still_checks_its_peer(
     );
     assert_eq!(
         at_bob,
-        verified(&grouped(&alice_fp)),
+        verified(&alice_fp),
         "it still pins and checks its peer"
     );
     Ok(())

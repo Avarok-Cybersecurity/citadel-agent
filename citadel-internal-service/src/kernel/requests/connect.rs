@@ -534,6 +534,8 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 // lock, as the give-up records it (reconnect/report.rs).
                 this.signed_out.clear(cid);
             }
+            // Before the answer, so the window's first `GetPeerIdentity` sees the session's key.
+            crate::kernel::p2p_kex::account_signer::attach(this, cid).await;
 
             let response = InternalServiceResponse::ConnectSuccess(
                 citadel_internal_service_types::ConnectSuccess {

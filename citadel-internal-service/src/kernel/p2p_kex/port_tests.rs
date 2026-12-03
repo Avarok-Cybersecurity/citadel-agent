@@ -10,7 +10,8 @@ fn the_identity_signer_signs_under_the_sdks_transcript_domain() {
         citadel_identity::P2P_KEX_DOMAIN,
         citadel_sdk::prelude::KEX_TRANSCRIPT_DOMAIN
     );
-    let signer = Identity::from_seed(&[5; 32]).p2p_kex_signer();
+    let domain = citadel_identity::canonical_domain("acme.example").unwrap();
+    let signer = Identity::from_seed(&[5; 32]).account_p2p_signer(&domain, "alice");
     assert_ne!(signer.sign(b"one body"), signer.sign(b"another body"));
 }
 

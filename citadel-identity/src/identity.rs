@@ -1,14 +1,19 @@
 //! The identity key and the per-server password (identity doc §3.2, §3.3 rev b).
 //!
-//! Two sub-keys of the seed, each under its own HMAC label, so a leaked password key cannot sign
-//! and a leaked signing key cannot sign in:
+//! Three sub-keys of the seed, each under its own HMAC label, so a leaked password key cannot
+//! sign, a leaked signing key cannot sign in, and neither yields an account's P2P key:
 //!
 //! ```text
 //! xi       = HMAC-SHA3-256(seed, "citadel-identity-sign-v1")     -> ML-DSA-65 KeyGen(xi)
 //! k_pw     = HMAC-SHA3-256(seed, "citadel-identity-pw-v1")
 //! pw_bytes = HMAC-SHA3-256(k_pw, "citadel-server-pw-v2" ‖ 0x00 ‖ domain ‖ 0x00 ‖ username)
 //! password = base64url_nopad(pw_bytes)                            -> 43 characters
+//! k_p2p    = HMAC-SHA3-256(seed, "citadel-identity-p2p-v1")
+//! xi_acct  = HMAC-SHA3-256(k_p2p, "citadel-p2p-account-key-v1" ‖ 0x00 ‖ domain ‖ 0x00 ‖ username)
+//!                                                                 -> ML-DSA-65 KeyGen(xi_acct)
 //! ```
+//!
+//! The last is the account's P2P key-exchange key (`p2p_kex.rs`).
 
 use crate::binding::{binding_blob, BindingBlob};
 use crate::codec::{base64url_encode, hmac_sha3_256};
@@ -21,14 +26,16 @@ use zeroize::Zeroizing;
 pub const SIGN_SUBKEY_LABEL: &[u8] = b"citadel-identity-sign-v1";
 pub const PASSWORD_SUBKEY_LABEL: &[u8] = b"citadel-identity-pw-v1";
 pub const SERVER_PASSWORD_DOMAIN: &[u8] = b"citadel-server-pw-v2";
+pub const P2P_SUBKEY_LABEL: &[u8] = b"citadel-identity-p2p-v1";
 /// Characters of a derived password: base64url of 32 bytes, unpadded.
 pub const PASSWORD_LEN: usize = 43;
 
 /// A person's identity, expanded from the 32-byte seed the caller holds sealed. The seed itself
-/// is not kept; the signing key and the password key are wiped on drop.
+/// is not kept; the signing key, the password key and the P2P key are wiped on drop.
 pub struct Identity {
     pub(crate) signer: Signer,
     k_pw: Zeroizing<[u8; 32]>,
+    pub(crate) k_p2p: Zeroizing<[u8; 32]>,
 }
 
 impl fmt::Debug for Identity {
@@ -56,9 +63,11 @@ impl Identity {
     pub fn from_seed(seed: &[u8; SEED_LEN]) -> Identity {
         let xi = Zeroizing::new(hmac_sha3_256(seed, &[SIGN_SUBKEY_LABEL]));
         let k_pw = Zeroizing::new(hmac_sha3_256(seed, &[PASSWORD_SUBKEY_LABEL]));
+        let k_p2p = Zeroizing::new(hmac_sha3_256(seed, &[P2P_SUBKEY_LABEL]));
         Identity {
             signer: Signer::from_xi(&xi),
             k_pw,
+            k_p2p,
         }
     }
 

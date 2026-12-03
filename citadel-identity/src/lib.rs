@@ -60,8 +60,8 @@ pub use binding::{
 pub use codec::{base32_lower_nopad, base64url_decode, base64url_encode};
 pub use domain::{canonical_domain, CanonicalDomain, DomainError};
 pub use identity::{
-    Identity, Password, PASSWORD_LEN, PASSWORD_SUBKEY_LABEL, SERVER_PASSWORD_DOMAIN,
-    SIGN_SUBKEY_LABEL,
+    Identity, Password, P2P_SUBKEY_LABEL, PASSWORD_LEN, PASSWORD_SUBKEY_LABEL,
+    SERVER_PASSWORD_DOMAIN, SIGN_SUBKEY_LABEL,
 };
 pub use keys::{
     fingerprint, fingerprint_grouped, MlDsa65Pk, SignatureError, FINGERPRINT_BYTES,
@@ -70,7 +70,7 @@ pub use keys::{
 pub use names::{
     display_handle, make_username, parse_username, validate_handle, NameError, Username,
 };
-pub use p2p_kex::{P2pKexSigner, P2P_KEX_DOMAIN};
+pub use p2p_kex::{P2pKexSigner, ACCOUNT_P2P_KEY_DOMAIN, P2P_KEX_DOMAIN};
 pub use phrase::{
     match_phrase, phrase_decode, phrase_encode, PhraseError, MATCH_PHRASE_DOMAIN, PHRASE_WORDS,
 };

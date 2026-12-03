@@ -117,6 +117,15 @@ pub(crate) async fn lifecycle<T: IOInterface + Sync, R: Ratchet>(
             _ => unreachable!("dispatched by requests/mod.rs"),
         },
     };
+    if matches!(
+        result,
+        Ok(IdentityOutcome::Created { .. }
+            | IdentityOutcome::Imported { .. }
+            | IdentityOutcome::Unlocked { .. })
+    ) {
+        // Sessions that signed in while there was no unlocked identity get their keys now.
+        crate::kernel::p2p_kex::account_signer::attach_all(this).await;
+    }
     framed(uuid, request_id, cid, result)
 }
 

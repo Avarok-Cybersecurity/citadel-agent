@@ -13,21 +13,64 @@ pub async fn create_identity(
     sink: &mut Sink,
     stream: &mut Stream,
 ) -> Result<String, Box<dyn Error>> {
+    let create = |request_id| InternalServiceRequest::IdentityCreate {
+        request_id,
+        unlock_password: UNLOCK.as_bytes().to_vec().into(),
+    };
+    match identity_request(sink, stream, create).await? {
+        IdentityOutcome::Created { id_fp, .. } => Ok(id_fp),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// The identity whose recovery phrase encodes `seed`, imported and left unlocked.
+pub async fn import_identity(
+    sink: &mut Sink,
+    stream: &mut Stream,
+    seed: &[u8; 32],
+) -> Result<(), Box<dyn Error>> {
+    let phrase = citadel_identity::phrase_encode(seed).join(" ");
+    let import = |request_id| InternalServiceRequest::IdentityImport {
+        request_id,
+        phrase: phrase.as_bytes().to_vec().into(),
+        unlock_password: UNLOCK.as_bytes().to_vec().into(),
+    };
+    match identity_request(sink, stream, import).await? {
+        IdentityOutcome::Imported { .. } => Ok(()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+pub async fn lock_identity(sink: &mut Sink, stream: &mut Stream) -> Result<(), Box<dyn Error>> {
+    let lock = |request_id| InternalServiceRequest::IdentityLock { request_id };
+    match identity_request(sink, stream, lock).await? {
+        IdentityOutcome::Locked => Ok(()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+pub async fn unlock_identity(sink: &mut Sink, stream: &mut Stream) -> Result<(), Box<dyn Error>> {
+    let unlock = |request_id| InternalServiceRequest::IdentityUnlock {
+        request_id,
+        unlock_password: UNLOCK.as_bytes().to_vec().into(),
+    };
+    match identity_request(sink, stream, unlock).await? {
+        IdentityOutcome::Unlocked { .. } => Ok(()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// Sends the identity request `make` builds and waits for its outcome.
+async fn identity_request(
+    sink: &mut Sink,
+    stream: &mut Stream,
+    make: impl FnOnce(Uuid) -> InternalServiceRequest,
+) -> Result<IdentityOutcome, Box<dyn Error>> {
     let request_id = Uuid::new_v4();
-    common::send(
-        sink,
-        InternalServiceRequest::IdentityCreate {
-            request_id,
-            unlock_password: UNLOCK.as_bytes().to_vec().into(),
-        },
-    )
-    .await?;
+    common::send(sink, make(request_id)).await?;
     expect(stream, |r| match r {
         InternalServiceResponse::IdentitySuccess(s) if s.request_id == Some(request_id) => {
-            match s.outcome {
-                IdentityOutcome::Created { id_fp, .. } => Some(Ok(id_fp)),
-                other => Some(Err(format!("{other:?}"))),
-            }
+            Some(Ok(s.outcome))
         }
         InternalServiceResponse::IdentityFailure(f) if f.request_id == Some(request_id) => {
             Some(Err(f.message))

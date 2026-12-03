@@ -2,12 +2,13 @@
 //! stage of every P2P key exchange with its identity key, and checks the peer's stage against the
 //! key it pinned for that peer.
 //!
-//! A session opened with the identity holds a signer for its whole life (`Connection`'s
-//! `p2p_kex_signer`, set by `ConnectIdentity`); a legacy account's session holds none, and its
-//! stages go unsigned. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
+//! A session holds its account's signer for its whole life (`Connection`'s `p2p_kex_signer`,
+//! given by `account_signer` whenever the agent's identity is unlocked); a session of an agent
+//! without an unlocked identity holds none, and its stages go unsigned. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
 //! key changed is refused until the person accepts the new key: the windows of the session hear
 //! `PeerIdentityKeyChangedNotification`, and only `AcceptPeerIdentityKey` re-pins.
 
+pub(crate) mod account_signer;
 mod book;
 pub(crate) mod pins;
 

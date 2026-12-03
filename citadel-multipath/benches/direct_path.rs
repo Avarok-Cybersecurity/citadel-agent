@@ -26,7 +26,9 @@ use citadel_multipath::{Cid, DeviceId, Frame, FrameLink, PathId};
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use crypto::{key_of, TestCrypto};
 use futures::executor::block_on;
-use intersession_layer_messaging::testing::{InMemoryBackend, InMemoryNetwork, TestMessage};
+use intersession_layer_messaging::testing::{
+    test_queues, InMemoryBackend, InMemoryNetwork, TestMessage,
+};
 use intersession_layer_messaging::{IlmOptions, ILM};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -113,12 +115,19 @@ fn bench(c: &mut Criterion) {
             alice_tx,
             alice_wire,
             IlmOptions::LEGACY,
+            test_queues(),
         )
         .await
         .unwrap();
-        let bob = ILM::new(InMemoryBackend::new(), bob_tx, bob_wire, IlmOptions::LEGACY)
-            .await
-            .unwrap();
+        let bob = ILM::new(
+            InMemoryBackend::new(),
+            bob_tx,
+            bob_wire,
+            IlmOptions::LEGACY,
+            test_queues(),
+        )
+        .await
+        .unwrap();
         std::mem::forget(bob);
         (alice, bob_rx)
     });

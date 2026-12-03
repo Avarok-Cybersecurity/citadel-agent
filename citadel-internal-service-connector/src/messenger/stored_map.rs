@@ -1,4 +1,8 @@
-//! The on-disk format of ILM's two message queues, versioned.
+//! The LEGACY on-disk format of ILM's two message queues: one blob per queue.
+//!
+//! Queues are now one row per message (`queue_row.rs`). This format is read
+//! only to migrate a blob an older agent left behind, and its `StoredContents`
+//! is shared with the row format, so the two cannot drift.
 //!
 //! The queues were stored as bare `bincode2` of `State`, whose messages hold an
 //! `InternalServicePayload`. bincode writes an enum variant as its POSITION, and
@@ -23,7 +27,6 @@
 //! quarantines it (keeps the bytes under another key) instead of failing every
 //! send forever. Pure: no I/O here.
 
-use crate::messenger::backend_map::State;
 use crate::messenger::WrappedMessage;
 use citadel_internal_service_types::{
     InternalServicePayload, InternalServiceRequest, InternalServiceResponse, MessageNotification,
@@ -31,6 +34,9 @@ use citadel_internal_service_types::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
+
+/// `HashMap<peer_cid, HashMap<message_id, wrapped_message>>`
+pub type State = HashMap<u64, HashMap<u64, WrappedMessage>>;
 
 pub(crate) const MAGIC: [u8; 4] = *b"ILMQ";
 pub(crate) const FORMAT_V1: u8 = 1;
@@ -47,7 +53,7 @@ pub enum Decoded {
 /// APPEND-ONLY: a variant's position is its on-disk tag. Never reorder or
 /// insert; `stored_map_tests::the_tags_are_pinned` fails if one moves.
 #[derive(Serialize, Deserialize)]
-enum StoredContents {
+pub(crate) enum StoredContents {
     OutboundMessage {
         request_id: Uuid,
         message: Vec<u8>,
@@ -64,11 +70,31 @@ enum StoredContents {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoredMessage {
+pub(crate) struct StoredMessage {
     source_id: u64,
     destination_id: u64,
     message_id: u64,
     contents: StoredContents,
+}
+
+impl StoredMessage {
+    pub(crate) fn from_wrapped(m: &WrappedMessage) -> Result<Self, String> {
+        Ok(StoredMessage {
+            source_id: m.source_id,
+            destination_id: m.destination_id,
+            message_id: m.message_id,
+            contents: to_stored(&m.contents)?,
+        })
+    }
+
+    pub(crate) fn into_wrapped(self) -> WrappedMessage {
+        WrappedMessage {
+            source_id: self.source_id,
+            destination_id: self.destination_id,
+            message_id: self.message_id,
+            contents: from_stored(self.contents),
+        }
+    }
 }
 
 type StoredState = HashMap<u64, HashMap<u64, StoredMessage>>;
@@ -142,16 +168,7 @@ pub fn encode(state: &State) -> Result<Vec<u8>, String> {
     for (peer, messages) in state {
         let per_peer = stored.entry(*peer).or_default();
         for (id, m) in messages {
-            let contents = to_stored(&m.contents)?;
-            per_peer.insert(
-                *id,
-                StoredMessage {
-                    source_id: m.source_id,
-                    destination_id: m.destination_id,
-                    message_id: m.message_id,
-                    contents,
-                },
-            );
+            per_peer.insert(*id, StoredMessage::from_wrapped(m)?);
         }
     }
     let body = bincode2::serialize(&stored).map_err(|e| e.to_string())?;
@@ -178,7 +195,7 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     }
 }
 
-fn exactly<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+pub(crate) fn exactly<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     let mut rest = bytes;
     let value = bincode2::deserialize_from(&mut rest).map_err(|e| e.to_string())?;
     if rest.is_empty() {
@@ -194,16 +211,7 @@ fn decode_current(body: &[u8]) -> Result<State, String> {
     for (peer, messages) in stored {
         let per_peer = state.entry(peer).or_default();
         for (id, m) in messages {
-            let contents = from_stored(m.contents);
-            per_peer.insert(
-                id,
-                WrappedMessage {
-                    source_id: m.source_id,
-                    destination_id: m.destination_id,
-                    message_id: m.message_id,
-                    contents,
-                },
-            );
+            per_peer.insert(id, m.into_wrapped());
         }
     }
     Ok(state)

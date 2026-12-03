@@ -103,18 +103,21 @@ mod tests {
         assert!(!should_report_death(1, 3));
     }
 
+    fn without_comments(source: &str) -> String {
+        source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// The decisions above are worth nothing unless `lib.rs` asks them.
     ///
     /// A pure function passes its own tests whether or not anything calls it,
     /// and both defects here were the call site rather than the rule.
     #[test]
     fn lib_actually_asks_these_questions() {
-        let source = include_str!("lib.rs");
-        let code: String = source
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let code = without_comments(include_str!("lib.rs"));
 
         assert!(
             !code.contains("Not initialized. Call init() first."),
@@ -132,11 +135,13 @@ mod tests {
         );
 
         // The death report must be guarded. Checking the guard exists is not
-        // enough — it has to sit between the task ending and the callback.
-        let report = code
-            .find("on_websocket_disconnected(\"WebSocket communication task ended\")")
-            .expect("the communication task no longer reports a death at all");
-        let guard = code
+        // enough — it has to sit between the task ending and the callback. It
+        // lives in carrier/mod.rs, and every carrier must end through it.
+        let carrier = without_comments(include_str!("carrier/mod.rs"));
+        let report = carrier
+            .find("on_websocket_disconnected(reason)")
+            .expect("the carriers no longer report a death at all");
+        let guard = carrier
             .find("should_report_death(")
             .expect("nothing consults should_report_death");
         assert!(
@@ -144,6 +149,20 @@ mod tests {
             "the death callback is not behind should_report_death, so a \
              deliberate close still reports the connection as failed"
         );
+        for (name, source) in [
+            ("carrier/ws.rs", include_str!("carrier/ws.rs")),
+            ("carrier/port.rs", include_str!("carrier/port.rs")),
+        ] {
+            let pump = without_comments(source);
+            assert!(
+                pump.contains("report_end("),
+                "{name} ends without report_end"
+            );
+            assert!(
+                !pump.contains("on_websocket_disconnected("),
+                "{name} reports a death around the guard"
+            );
+        }
 
         assert!(
             code.contains("CONNECTION_GENERATION.fetch_add"),

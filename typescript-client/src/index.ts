@@ -5,6 +5,16 @@
 // Export the WASM-based client for browser environments
 export { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 export { loadWasmModule } from './wasm-module.js';
+export { createAgentTransport } from './transport/agent-transport.js';
+export type {
+    AgentTransport,
+    AgentTransportConfig,
+    AgentTransportKind,
+    AgentFramePort,
+    InPageAgentConfig,
+    WasmTransportBindings,
+    WorkerLike,
+} from './transport/agent-transport.js';
 export type {
     WasmClientConfig,
     WasmModule,

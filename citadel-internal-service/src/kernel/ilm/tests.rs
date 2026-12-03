@@ -205,7 +205,7 @@ async fn host(account: &Account) -> Arc<registry::IlmHost> {
 }
 
 async fn next(rx: &mut UnboundedReceiver<MessageNotification>) -> MessageNotification {
-    tokio::time::timeout(PATIENCE, rx.recv())
+    citadel_io::time::timeout(PATIENCE, rx.recv())
         .await
         .expect("nothing was delivered in time")
         .expect("delivery channel open")

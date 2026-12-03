@@ -6,9 +6,9 @@
 //! not get five fresh guesses. The interval is per connection, so one window's sign-in does
 //! not hold up another's.
 
+use citadel_io::time::Instant;
 use std::collections::HashMap;
 use std::time::Duration;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 /// How often signing may run. The agent runs at `PROTOCOL`; a test may state another rate.

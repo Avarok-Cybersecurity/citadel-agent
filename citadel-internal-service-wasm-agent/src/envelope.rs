@@ -1,0 +1,81 @@
+//! The postMessage envelope between the page and this worker. A frame's `data` is the
+//! InternalServicePayload JSON a loopback WebSocket carries as one text message, so the
+//! page's WASM client is the same over either carrier. The TypeScript mirror is
+//! typescript-client/src/transport/agent-envelope.ts.
+
+use crate::config::AgentConfig;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PageToAgent {
+    /// Exactly once, first.
+    Start {
+        config: AgentConfig,
+    },
+    Frame {
+        data: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentToPage {
+    /// The node is built and the agent is taking frames.
+    Ready,
+    Frame {
+        data: String,
+    },
+    /// The agent cannot continue; the page must start a new worker.
+    Fatal {
+        reason: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_wire_shapes_are_the_ones_the_page_expects() {
+        assert_eq!(
+            serde_json::to_value(AgentToPage::Ready).unwrap(),
+            json!({"kind": "ready"})
+        );
+        assert_eq!(
+            serde_json::to_value(AgentToPage::Frame { data: "{}".into() }).unwrap(),
+            json!({"kind": "frame", "data": "{}"})
+        );
+        assert_eq!(
+            serde_json::to_value(AgentToPage::Fatal { reason: "x".into() }).unwrap(),
+            json!({"kind": "fatal", "reason": "x"})
+        );
+    }
+
+    #[test]
+    fn a_page_frame_and_start_parse() {
+        let frame: PageToAgent =
+            serde_json::from_value(json!({"kind": "frame", "data": "a"})).unwrap();
+        assert_eq!(frame, PageToAgent::Frame { data: "a".into() });
+        let start: PageToAgent = serde_json::from_value(json!({"kind": "start", "config": {
+            "stun_servers": ["a:1", "b:2", "c:3"], "backend": "in_memory",
+            "server_certificate": "required"}}))
+        .unwrap();
+        assert!(matches!(start, PageToAgent::Start { .. }));
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for bad in [
+            json!({"kind": "frame", "data": 1}),
+            json!({"kind": "stop"}),
+            json!("frame"),
+        ] {
+            assert!(
+                serde_json::from_value::<PageToAgent>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+}

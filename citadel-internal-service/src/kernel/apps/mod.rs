@@ -38,6 +38,7 @@ pub(crate) struct AppsHost {
 }
 
 impl AppsHost {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn with_net(
         config: AppNetConfig,
         authority: Arc<dyn net::authority::HostNetAuthority>,

@@ -42,7 +42,7 @@ impl Reminders {
             return running.clone();
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::task::spawn(runner::run(cid, io, self.clock.clone(), rx));
+        crate::rt::spawn(runner::run(cid, io, self.clock.clone(), rx));
         runners.insert(cid, tx.clone());
         tx
     }

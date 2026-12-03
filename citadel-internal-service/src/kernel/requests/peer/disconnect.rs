@@ -8,6 +8,7 @@ use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
     DisconnectNotification, InternalServiceRequest, InternalServiceResponse, PeerDisconnectFailure,
 };
+use citadel_io::time::timeout;
 use citadel_sdk::prefabs::ClientServerRemote;
 use citadel_sdk::prelude::{
     NetworkError, NodeRemote, ProtocolRemoteExt, ProtocolRemoteTargetExt, Ratchet,
@@ -17,7 +18,6 @@ use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::timeout;
 
 use uuid::Uuid;
 

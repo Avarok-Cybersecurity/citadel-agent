@@ -33,7 +33,7 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    tokio::spawn(tracing::Instrument::in_current_span(task))
+    crate::rt::spawn(tracing::Instrument::in_current_span(task))
 }
 
 /// `tokio::spawn` under `span`, for a task whose session is known where it starts.
@@ -42,5 +42,5 @@ where
     F: std::future::Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    tokio::spawn(tracing::Instrument::instrument(task, span))
+    crate::rt::spawn(tracing::Instrument::instrument(task, span))
 }

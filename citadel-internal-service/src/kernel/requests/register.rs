@@ -128,6 +128,13 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     }
 
     let registered = match address {
+        #[cfg(target_arch = "wasm32")]
+        crate::kernel::server_address::ServerAddress::WebSocket(endpoint) => {
+            return refuse(crate::kernel::requests::in_page::no_endpoint_dial(
+                &endpoint,
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         crate::kernel::server_address::ServerAddress::WebSocket(endpoint) => {
             info!(target: "citadel", "About to register to {endpoint} for user {username}");
             remote
@@ -145,7 +152,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 .await
         }
         crate::kernel::server_address::ServerAddress::HostPort(host_port) => {
-            let server_addr = match tokio::net::lookup_host(&host_port).await {
+            let server_addr = match crate::rt::lookup_host(&host_port).await {
                 Ok(mut addrs) => match addrs.next() {
                     Some(addr) => addr,
                     None => return refuse(format!("{host_port} resolved to no addresses")),

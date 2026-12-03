@@ -18,7 +18,7 @@ async fn a_message_crosses_between_two_agent_hosted_ilms_once_and_in_order() {
     send(&b, ALICE, b"reply").await;
     assert_eq!(next(&mut alice.delivered).await.message, b"reply");
     assert!(
-        tokio::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
+        citadel_io::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
             .await
             .is_err(),
         "a message was delivered twice"
@@ -36,7 +36,7 @@ async fn a_message_nobody_can_take_yet_is_kept_not_lost() {
 
     send(&a, BOB, b"while away").await;
     assert!(
-        tokio::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
+        citadel_io::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
             .await
             .is_err(),
         "delivered although nobody could take it"
@@ -131,15 +131,15 @@ async fn agent_hosted_ilms_learn_that_each_other_carries_internal_http() {
         send(&b, ALICE, b"pong").await;
         next(&mut alice.delivered).await;
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let deadline = citadel_io::time::Instant::now() + Duration::from_secs(3);
     while !(a.peer_capabilities(BOB).carries_internal_http()
         && b.peer_capabilities(ALICE).carries_internal_http())
     {
         assert!(
-            tokio::time::Instant::now() < deadline,
+            citadel_io::time::Instant::now() < deadline,
             "the advertisement never arrived"
         );
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        citadel_io::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

@@ -285,7 +285,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 this.server_connection_map.write().remove(&cid);
                 this.prune_cid_scoped_state(cid, None);
                 // Allow SDK protocol layer to stabilize after stale session cleanup
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                citadel_io::time::sleep(std::time::Duration::from_millis(200)).await;
             }
         }
     }

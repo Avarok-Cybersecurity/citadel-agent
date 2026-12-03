@@ -4,6 +4,7 @@ mod clock;
 mod dialer;
 #[cfg(test)]
 mod dialer_tests;
+#[cfg(not(target_arch = "wasm32"))]
 mod network;
 mod paths;
 mod reporter;
@@ -86,6 +87,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn network_watch(&self, cid: u64) -> Box<dyn NetworkWatch> {
         match network::IfWatch::new() {
             Ok(watch) => Box::new(watch),
@@ -94,6 +96,15 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
                 Box::new(NoWatch)
             }
         }
+    }
+
+    /// A worker has no route socket. The browser's `online` event is the in-page agent's
+    /// equivalent; until the worker host forwards it (docs/IN-PAGE-AGENT.md), the supervisor
+    /// runs as it does natively when the OS watch cannot start: probing and dialling on its own.
+    #[cfg(target_arch = "wasm32")]
+    fn network_watch(&self, cid: u64) -> Box<dyn NetworkWatch> {
+        warn!(target: "citadel::supervisor", "{cid}: the in-page agent has no network watch yet; address changes will not be noticed");
+        Box::new(NoWatch)
     }
 
     /// What was already true when the supervisor started: a link that is mid-reconnect.

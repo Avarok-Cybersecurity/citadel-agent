@@ -158,7 +158,7 @@ fn a_file_replaced_since_the_pull_is_refused() {
 fn a_file_overwritten_in_place_is_refused() {
     let (_home, root, file) = home();
     let pulled = id(&file);
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let later = web_time::SystemTime::now() + web_time::Duration::from_secs(5);
     let rewritten = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
     std::io::Write::write_all(&mut &rewritten, b"HELLO, DOCS").unwrap();
     rewritten.set_modified(later).unwrap();

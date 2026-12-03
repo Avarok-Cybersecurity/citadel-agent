@@ -14,6 +14,7 @@ use citadel_internal_service_connector::io_interface::in_memory::{
 };
 #[cfg(feature = "websockets")]
 use citadel_internal_service_connector::io_interface::origin_policy::OriginPolicy;
+#[cfg(not(target_arch = "wasm32"))]
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;
 #[cfg(feature = "websockets")]
 use citadel_internal_service_connector::io_interface::websockets::WebSocketInterface;
@@ -27,13 +28,14 @@ use citadel_sdk::prelude::*;
 use futures::{Sink, SinkExt};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Receiver as OneshotReceiver;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub mod apps;
 mod apps_io;
@@ -89,7 +91,12 @@ pub(crate) mod sign_in;
 pub(crate) mod staged_uploads;
 pub(crate) mod store_keys;
 pub(crate) mod tick_updater;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod updates;
+#[cfg(target_arch = "wasm32")]
+#[path = "updates_in_page.rs"]
+pub mod updates;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod updates_handoff;
 pub(crate) use tick_updater::spawn_tick_updater;
 
@@ -152,7 +159,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     pub(crate) notices: Arc<notices::NoticeHub>,
     /// Apps' reminders, fired by the agent with no window open (kernel/reminders).
     pub(crate) reminders: Arc<reminders::Reminders>,
-    /// The agent's updater, when the shipped binary configured one (kernel/updates).
+    /// The agent's updater, when the shipped binary configured one (kernel/updates). The
+    /// in-page agent has none: the web deploy that serves the page updates it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) updates: Arc<updates::UpdatesSlot>,
     /// Security-key challenges waiting for a window's touch (kernel/sign_in/key_relay.rs).
     pub(crate) key_challenges: Arc<sign_in::key_relay::KeyChallenges>,
@@ -205,6 +214,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             control_origins: self.control_origins.clone(),
             notices: self.notices.clone(),
             reminders: self.reminders.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             updates: self.updates.clone(),
             key_challenges: self.key_challenges.clone(),
             browser_transfers: self.browser_transfers.clone(),
@@ -255,6 +265,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             conversations: Default::default(),
             client_capabilities: Default::default(),
             control_origins: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
             key_challenges: Default::default(),
             browser_transfers,
@@ -288,7 +299,8 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// Answer apps' host egress (`AppFetch`) under `config` (kernel/apps/net), asking each
     /// session's server what an install may reach in `authority`'s encoding. A service that
     /// never calls this, or calls it with no page origin, refuses every `AppFetch` as
-    /// `NotConfigured`.
+    /// `NotConfigured`. Native only: the in-page agent's egress is the page's own `fetch`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_app_net(
         mut self,
         config: apps::AppNetConfig,
@@ -353,6 +365,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
     pub async fn new_tcp(
         bind_address: SocketAddr,

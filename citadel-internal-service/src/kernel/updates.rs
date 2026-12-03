@@ -21,9 +21,7 @@ use citadel_sdk::prelude::Ratchet;
 use semver::Version;
 use std::sync::{Arc, OnceLock};
 
-/// In the agent's own bucket, under the name it shipped with; reserved from windows like every
-/// `agent:` key (requests/local_db), so only `UpdateSetSettings` changes it.
-pub const AUTO_INSTALL_KEY: &str = "agent_update_auto_install";
+pub use crate::kernel::store_keys::AUTO_INSTALL_KEY;
 
 /// The configuration the shipped binary gave, and the engine once the service has started.
 #[derive(Default)]
@@ -100,8 +98,8 @@ fn not_taken_recorder(slot: Arc<UpdatesSlot>, current: String) -> OnNotTaken {
 }
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }

@@ -252,7 +252,7 @@ mod tests {
         // AFTER inspecting the queue would lose a push landing in between, and
         // the lane would stall until the next frame happened to arrive.
         let (lane, mut rx) = media_lane(4);
-        let reader = tokio::spawn(async move { rx.recv().await });
+        let reader = crate::rt::spawn(async move { rx.recv().await });
 
         tokio::task::yield_now().await;
         lane.push(frame(7));
@@ -277,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn a_receiver_parked_on_an_empty_lane_observes_the_close() {
         let (lane, mut rx) = media_lane(4);
-        let reader = tokio::spawn(async move { rx.recv().await });
+        let reader = crate::rt::spawn(async move { rx.recv().await });
 
         tokio::task::yield_now().await;
         lane.close();

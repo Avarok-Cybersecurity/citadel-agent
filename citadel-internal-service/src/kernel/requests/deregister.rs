@@ -77,7 +77,7 @@ pub async fn handle<T: IOInterface, R: Ratchet>(
         Err(err) => return failure(format!("Failed to deregister: {err:?}")),
     };
 
-    let outcome = tokio::time::timeout(DEREGISTER_WAIT, async {
+    let outcome = citadel_io::time::timeout(DEREGISTER_WAIT, async {
         while let Some(event) = subscription.next().await {
             if let NodeResult::DeRegistration(dereg) = event {
                 return Some(dereg.success);

@@ -19,7 +19,7 @@ pub(crate) fn request_dir_of(payload: &Path) -> Option<PathBuf> {
 
 /// Removes `dir` and everything in it; already gone is fine.
 pub(crate) async fn remove_request_dir(dir: &Path) {
-    match tokio::fs::remove_dir_all(dir).await {
+    match crate::rt::fs::remove_dir_all(dir).await {
         Ok(()) => info!(target: "citadel", "Removed browser payload {:?}", dir),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => warn!(target: "citadel", "Failed to remove browser payload {:?}: {}", dir, e),
@@ -28,7 +28,7 @@ pub(crate) async fn remove_request_dir(dir: &Path) {
 
 /// Removes `dir` now, off the caller's path.
 pub(crate) fn remove_request_dir_soon(dir: PathBuf) {
-    tokio::spawn(async move { remove_request_dir(&dir).await });
+    crate::rt::spawn(async move { remove_request_dir(&dir).await });
 }
 
 #[cfg(test)]

@@ -105,7 +105,7 @@ impl PeerKeyPins {
             saving: tokio::sync::Mutex::new(()),
         });
         let weak = Arc::downgrade(&pins);
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             while seen.changed().await.is_ok() {
                 let Some(pins) = weak.upgrade() else { break };
                 let _one_save = pins.saving.lock().await;

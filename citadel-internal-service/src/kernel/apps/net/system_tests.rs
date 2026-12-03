@@ -32,7 +32,7 @@ async fn serve(reply: &'static str) -> Server {
     let address = listener.local_addr().expect("address");
     let heads = Arc::new(Mutex::new(Vec::new()));
     let recorded = heads.clone();
-    drop(tokio::spawn(async move {
+    drop(crate::rt::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut head = Vec::new();
             let mut buf = [0u8; 1024];

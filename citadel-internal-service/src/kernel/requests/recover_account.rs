@@ -112,6 +112,13 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         let certificate = this.server_certificate;
         info!(target: "citadel", "[Recover] Recovering {username} at {server_host}");
         let recovered = match address {
+            #[cfg(target_arch = "wasm32")]
+            ServerAddress::WebSocket(endpoint) => {
+                return refuse(crate::kernel::requests::in_page::no_endpoint_dial(
+                    &endpoint,
+                ))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             ServerAddress::WebSocket(endpoint) => {
                 remote
                     .recover_at_endpoint(
@@ -124,7 +131,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     .await
             }
             ServerAddress::HostPort(host_port) => {
-                let addr = match tokio::net::lookup_host(&host_port).await {
+                let addr = match crate::rt::lookup_host(&host_port).await {
                     Ok(mut addrs) => match addrs.next() {
                         Some(addr) => addr,
                         None => return refuse(format!("{host_port} resolved to no addresses")),

@@ -19,6 +19,7 @@ members = [
     "citadel-app-abi-inspect",
     "intersession-layer-messaging", 
     "citadel-internal-service-wasm-client",
+    "citadel-internal-service-wasm-agent",
     "citadel-multipath",
 ]
 
@@ -76,7 +77,10 @@ citadel-app-net-policy = { path = "citadel-app-net-policy", version = "0.1.0" }
 citadel-ihttp-types = { path = "citadel-ihttp-types", version = "0.1.0" }
 
 # Avarok deps
-citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "89c713bc" }
+# Without default features: a native member names "std" and "filesystem" itself; the in-page
+# agent (wasm32) must not have them, as the SDK's own browser build does not (argon2's
+# parallel mode, under "std", spawns threads a browser does not have).
+citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "89c713bc" }
 citadel_logging = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "89c713bc" }
 citadel_types = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "89c713bc" }
 citadel_crypt = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "89c713bc" }

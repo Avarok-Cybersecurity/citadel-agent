@@ -894,6 +894,7 @@ dependencies = [
  "citadel-internal-service-types",
  "citadel-multipath",
  "citadel-release-signature",
+ "citadel_crypt",
  "citadel_io",
  "citadel_proto",
  "citadel_sdk",
@@ -906,6 +907,7 @@ dependencies = [
  "if-watch",
  "intersession-layer-messaging",
  "libc",
+ "log",
  "parking_lot",
  "proptest",
  "regex",
@@ -925,7 +927,9 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "uuid",
+ "wasmtimer 0.4.3",
  "wayland-backend",
+ "web-time",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -1005,6 +1009,29 @@ dependencies = [
  "ts-rs",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "citadel-internal-service-wasm-agent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "citadel-internal-service",
+ "citadel-internal-service-connector",
+ "citadel-internal-service-test-common",
+ "citadel-internal-service-types",
+ "citadel_io",
+ "citadel_sdk",
+ "futures",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

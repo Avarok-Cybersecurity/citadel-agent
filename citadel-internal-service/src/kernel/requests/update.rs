@@ -78,7 +78,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
 /// Reconsider installing, off the request's path: it may restart the agent.
 fn reconsider(engine: &Arc<Engine>) {
     let engine = engine.clone();
-    drop(tokio::task::spawn(async move {
+    drop(crate::rt::spawn(async move {
         if let Err(e) = engine.consider(Trigger::Idle).await {
             warn!(target: "citadel::update", "{e}");
         }

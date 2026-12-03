@@ -30,7 +30,7 @@ citadel_logging = { workspace = true }
 # the WASM client installs only `console_log`, a `log`-facade logger, so a
 # browser sees only lines logged through the facade.
 log = { version = "0.4", default-features = false }
-citadel_sdk = { workspace = true, optional = true }
+citadel_sdk = { workspace = true, optional = true, features = ["std", "filesystem"] }
 
 # WebSocket dependencies
 tokio-tungstenite = { version = "0.21", optional = true }

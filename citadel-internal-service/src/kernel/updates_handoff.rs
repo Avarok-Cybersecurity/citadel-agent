@@ -79,8 +79,8 @@ impl Installer for MacAppHandoff {
         let (within, on_not_taken, version) =
             (self.within, self.on_not_taken.clone(), version.clone());
         // Taking it stops this process, and the timer with it: firing means it was not taken.
-        drop(tokio::spawn(async move {
-            tokio::time::sleep(within).await;
+        drop(crate::rt::spawn(async move {
+            citadel_io::time::sleep(within).await;
             on_not_taken(&version);
         }));
         Ok(())

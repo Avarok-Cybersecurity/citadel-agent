@@ -6,9 +6,9 @@ use crate::kernel::server_link::ServerLinks;
 use crate::kernel::CitadelWorkspaceService;
 use crate::telemetry::{KnownValue, RedactionKind, TelemetryError};
 use citadel_internal_service_connector::io_interface::IOInterface;
+use citadel_io::time::MissedTickBehavior;
 use citadel_sdk::logging::warn;
 use citadel_sdk::prelude::{P2pPathCell, Ratchet, SessionScope};
-use tokio::time::MissedTickBehavior;
 
 /// Flushes every `flush_interval` for the life of the service; never resolves without an
 /// uplink, so the kernel's `select!` keeps running.
@@ -17,7 +17,7 @@ pub(crate) async fn run<T, R: Ratchet>(this: CitadelWorkspaceService<T, R>) {
         return std::future::pending().await;
     };
     let links = ServerLinks::new(this.server_connection_map.clone());
-    let mut timer = tokio::time::interval(uplink.flush_interval());
+    let mut timer = citadel_io::time::interval(uplink.flush_interval());
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     timer.tick().await;
     loop {

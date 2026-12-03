@@ -1,11 +1,20 @@
+// The in-page agent (wasm32) compiles out the native-only callers of some
+// shared helpers (updater, OS network watch, host egress); those helpers are
+// dead there by design. Native builds keep the lint.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+pub mod agent_node;
 pub mod data_format;
 pub mod kernel;
 pub mod path_policy;
+pub(crate) mod rt;
 pub mod stun;
 pub mod telemetry;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod updater;
 
 pub use stun::StunServers;
+#[cfg(not(target_arch = "wasm32"))]
 pub use updater::UpdaterConfig;
 
 pub use kernel::reconnect::policy::{ReconnectPolicy, SERVER_RECONNECT};

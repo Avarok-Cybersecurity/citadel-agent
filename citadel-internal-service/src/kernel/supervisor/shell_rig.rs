@@ -178,7 +178,7 @@ pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
         backlog: doubles.clone(),
         reporter: doubles.clone(),
     };
-    let task = tokio::spawn(run(
+    let task = crate::rt::spawn(run(
         Core::new(policy, 1),
         policy,
         Box::new(ChannelWatch(network_rx)),
@@ -198,7 +198,7 @@ pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
 impl Rig {
     /// The next call. The bound only turns a hang into a failure; nothing waits on it.
     pub(super) async fn next(&mut self) -> Call {
-        tokio::time::timeout(Duration::from_secs(10), self.calls.recv())
+        citadel_io::time::timeout(Duration::from_secs(10), self.calls.recv())
             .await
             .expect("the shell made no further call")
             .expect("the shell stopped")

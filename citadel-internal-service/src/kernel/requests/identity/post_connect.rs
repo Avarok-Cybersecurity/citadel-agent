@@ -37,7 +37,7 @@ pub(crate) async fn challenge<T: IOInterface, R: Ratchet>(
         host.waiters.forget(cid);
         return Err(failed(format!("the challenge was not sent: {err}")));
     }
-    let answer = match tokio::time::timeout(host.challenge_timeout, answer).await {
+    let answer = match citadel_io::time::timeout(host.challenge_timeout, answer).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(_)) => {
             return Err(failed(

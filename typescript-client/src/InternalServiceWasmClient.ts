@@ -10,6 +10,7 @@ import type { ConnectionManagementSuccess } from './types/ConnectionManagementSu
 import type { ConnectionManagementFailure } from './types/ConnectionManagementFailure';
 import { isResponseType } from './type-guards.js';
 import { loadWasmModule } from './wasm-module.js';
+import type { AgentTransport, WasmTransportBindings } from './transport/agent-transport.js';
 
 // WASM module will be loaded dynamically
 
@@ -26,9 +27,7 @@ export type CompressionHint = 'opaque' | 'text' | 'json' | 'yjs-update' | 'cbor-
 // WASM-BOUNDARY: next_message/send_p2p_message/send_direct_to_internal_service use `any`
 // because wasm-bindgen generates untyped JS bindings. Typed wrappers in this class contain
 // the `any` at the boundary (sendDirectToInternalService, nextMessage, etc.)
-export interface WasmModule {
-    init(url: string): Promise<void>;
-    restart(url: string): Promise<void>;
+export interface WasmModule extends WasmTransportBindings {
     open_p2p_connection(cid: string): Promise<void>;
     next_message(): Promise<any>;
     send_p2p_message(cid: string, message: any): Promise<void>;
@@ -43,7 +42,8 @@ export interface WasmModule {
 }
 
 export interface WasmClientConfig {
-    websocketUrl: string;
+    /** How the page reaches its agent: loopback WebSocket or in-page worker (required, no default). */
+    transport: AgentTransport;
     messageHandler?: (message: InternalServiceResponse) => void;
     errorHandler?: (error: Error) => void;
     /** Called when the message loop dies and cannot be recovered */
@@ -113,7 +113,7 @@ export class InternalServiceWasmClient {
      */
     async init(): Promise<void> {
         try {
-            console.log(`Initializing WASM client with URL: ${this.config.websocketUrl}`);
+            console.log(`Initializing WASM client over the ${this.config.transport.kind} transport`);
 
             // Reset stop flag and recovery tracking for new connection
             this.shouldStopProcessing = false;
@@ -125,10 +125,9 @@ export class InternalServiceWasmClient {
             const wasmModule = await loadWasmModule();
             this.wasmModule = wasmModule;
 
-            // Initialize the WASM client with WebSocket URL
-            console.log('Connecting to WebSocket...');
-            await this.wasmModule.init(this.config.websocketUrl);
-            console.log('WebSocket connected successfully');
+            console.log('Connecting to the agent...');
+            await this.config.transport.connect(this.wasmModule);
+            console.log('Connected to the agent');
 
             // Start background message processing
             this.startMessageProcessing();
@@ -163,7 +162,7 @@ export class InternalServiceWasmClient {
 
     async restart_ws_connection(): Promise<void> {
         //
-        await this.wasmModule!.restart(this.config.websocketUrl);
+        await this.config.transport.reconnect(this.wasmModule!);
         this.startMessageProcessing();
         this.initializationComplete = true;
     }

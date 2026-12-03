@@ -36,7 +36,7 @@ pub trait IOInterfaceExt: IOInterface {
         supervises_p2p: bool,
         browser_console: bool,
     ) {
-        tokio::task::spawn(async move {
+        crate::rt::spawn(async move {
             let write_task = async {
                 let response = ServiceConnectionAccepted::greeting(
                     conn_id,

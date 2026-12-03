@@ -16,11 +16,11 @@ The `InternalServiceWasmClient` provides a high-level TypeScript API that wraps 
 ## Quick Start
 
 ```typescript
-import { InternalServiceWasmClient } from 'citadel-websocket-client';
+import { InternalServiceWasmClient, createAgentTransport } from 'citadel-websocket-client';
 
 // Create and initialize the client
 const client = new InternalServiceWasmClient({
-    websocketUrl: 'ws://127.0.0.1:8080',
+    transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
     messageHandler: (message) => {
         console.log('Received:', message);
     },
@@ -54,7 +54,7 @@ new InternalServiceWasmClient(config: WasmClientConfig)
 ```
 
 **WasmClientConfig:**
-- `websocketUrl: string` - WebSocket URL for the internal service
+- `transport: AgentTransport` - how the client reaches its agent, from `createAgentTransport`: `{ kind: 'loopback-websocket', url }` for the installed agent, or `{ kind: 'worker', ... }` for the in-page agent (docs/IN-PAGE-AGENT.md). Required; there is no default
 - `messageHandler?: (message: InternalServiceResponse) => void` - Handler for incoming messages
 - `errorHandler?: (error: Error) => void` - Handler for errors
 - `timeout?: number` - Default timeout for operations (30s default)
@@ -162,10 +162,10 @@ Comprehensive error handling with:
 ### Basic P2P Communication
 
 ```typescript
-import { InternalServiceWasmClient } from 'citadel-websocket-client';
+import { InternalServiceWasmClient, createAgentTransport } from 'citadel-websocket-client';
 
 const client = new InternalServiceWasmClient({
-    websocketUrl: 'ws://127.0.0.1:8080',
+    transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
     messageHandler: (message) => {
         if ('MessageNotification' in message) {
             const notification = message.MessageNotification;
@@ -193,12 +193,12 @@ await client.sendP2PMessage(peerCid, 'Hello from TypeScript!');
 ```typescript
 // Create Alice and Bob clients
 const alice = new InternalServiceWasmClient({
-    websocketUrl: 'ws://127.0.0.1:8080',
+    transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
     messageHandler: (msg) => console.log('[Alice]', msg)
 });
 
 const bob = new InternalServiceWasmClient({
-    websocketUrl: 'ws://127.0.0.1:8080',
+    transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
     messageHandler: (msg) => console.log('[Bob]', msg)
 });
 
@@ -267,7 +267,7 @@ Enable debug logging by setting message and error handlers:
 
 ```typescript
 const client = new InternalServiceWasmClient({
-    websocketUrl: 'ws://127.0.0.1:8080',
+    transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
     messageHandler: (message) => {
         console.log('Message:', JSON.stringify(message, null, 2));
     },

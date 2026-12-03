@@ -47,7 +47,7 @@ pub(super) async fn await_join_outcome<R: Ratchet, S>(events: &mut S, wait: Dura
 where
     S: Stream<Item = NodeResult<R>> + Unpin,
 {
-    let outcome = tokio::time::timeout(wait, async {
+    let outcome = citadel_io::time::timeout(wait, async {
         while let Some(evt) = events.next().await {
             if let NodeResult::GroupEvent(GroupEvent { event, .. }) = evt {
                 match event {
@@ -111,7 +111,7 @@ mod tests {
     #[tokio::test]
     async fn an_unanswered_request_times_out_instead_of_hanging() {
         let mut events = futures::stream::pending::<NodeResult<StackedRatchet>>();
-        let outcome = tokio::time::timeout(
+        let outcome = citadel_io::time::timeout(
             Duration::from_secs(5),
             await_join_outcome(&mut events, Duration::from_millis(100)),
         )

@@ -17,9 +17,9 @@ use citadel_sdk::citadel_media::{
 use citadel_sdk::logging::{debug, info, warn};
 use citadel_sdk::prelude::SecBuffer;
 use futures::StreamExt;
-use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Receiver as ShutdownReceiver;
+use web_time::Instant;
 
 /// How many consecutive dropped frames, with none delivered, before the pump
 /// says so. Low enough to fire within a second of real media, high enough that

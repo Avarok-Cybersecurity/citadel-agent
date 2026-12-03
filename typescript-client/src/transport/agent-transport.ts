@@ -1,0 +1,96 @@
+/**
+ * How the page reaches its agent (docs/IN-PAGE-AGENT.md in citadel-internal-service).
+ *
+ * Desktop: the installed agent on a loopback WebSocket, the WASM client's original path.
+ * Mobile: the agent compiled to wasm32 in a dedicated Worker, reached by postMessage.
+ *
+ * Either way the WASM client speaks the same InternalServicePayload JSON frames; only the
+ * carrier differs. Selection is explicit: there is no default kind (PCND).
+ */
+import { LoopbackWebSocketTransport } from './loopback-websocket.js';
+import { WorkerAgentTransport } from './worker-agent.js';
+
+/**
+ * The page's half of the frame duplex the WASM client drives in port mode
+ * (citadel-internal-service-wasm-client `carrier_port.rs`). `attach` replaces any handlers
+ * attached before; frames that arrived with none attached are delivered first, in order.
+ * `detach` holds frames again, so a client restarting over the same agent loses none.
+ */
+export interface AgentFramePort {
+    send(frame: string): void;
+    attach(onFrame: (frame: string) => void, onClose: (reason: string) => void): void;
+    detach(): void;
+}
+
+/** The four WASM client entry points a transport binds through. */
+export interface WasmTransportBindings {
+    init(url: string): Promise<void>;
+    restart(url: string): Promise<void>;
+    init_with_port(port: AgentFramePort): Promise<void>;
+    restart_with_port(port: AgentFramePort): Promise<void>;
+}
+
+export type AgentTransportKind = 'loopback-websocket' | 'worker';
+
+export interface AgentTransport {
+    readonly kind: AgentTransportKind;
+    /** Bind the WASM client to the agent for the first time. */
+    connect(wasm: WasmTransportBindings): Promise<void>;
+    /** Bind it again after its link died (the UI's retry). */
+    reconnect(wasm: WasmTransportBindings): Promise<void>;
+}
+
+/**
+ * The in-page agent's start-up configuration, sent to the worker as the first message.
+ * Mirrors `AgentConfig` in citadel-internal-service-wasm-agent/src/config.rs; every field
+ * is required there too.
+ */
+export interface InPageAgentConfig {
+    /** Exactly three `host:port` STUN servers, as the installed agent's `--stun-servers`. */
+    stun_servers: [string, string, string];
+    /** Where the SDK keeps accounts. Only the in-memory store is ported so far. */
+    backend: 'in_memory';
+    /** What the agent demands of a server's certificate. */
+    server_certificate: 'required' | 'self_signed_accepted';
+}
+
+/** What the transport needs of a Worker; a `Worker` satisfies it. */
+export interface WorkerLike {
+    postMessage(message: unknown): void;
+    onmessage: ((event: { data: unknown }) => void) | null;
+    onerror: ((event: { message?: string }) => void) | null;
+    terminate(): void;
+}
+
+export type AgentTransportConfig =
+    | { kind: 'loopback-websocket'; url: string }
+    | {
+          kind: 'worker';
+          /** Constructs the dedicated worker that hosts the agent. */
+          createWorker: () => WorkerLike;
+          agent: InPageAgentConfig;
+          /** How long the agent may take to report ready before start-up is abandoned. */
+          readyTimeoutMs: number;
+      };
+
+export function createAgentTransport(config: AgentTransportConfig): AgentTransport {
+    const kind: unknown = (config as { kind?: unknown } | null)?.kind;
+    switch (kind) {
+        case 'loopback-websocket': {
+            const { url } = config as Extract<AgentTransportConfig, { kind: 'loopback-websocket' }>;
+            if (typeof url !== 'string' || url.length === 0) {
+                throw new Error('loopback-websocket transport needs a non-empty url');
+            }
+            return new LoopbackWebSocketTransport(url);
+        }
+        case 'worker': {
+            const worker = config as Extract<AgentTransportConfig, { kind: 'worker' }>;
+            if (!Number.isFinite(worker.readyTimeoutMs) || worker.readyTimeoutMs <= 0) {
+                throw new Error(`worker transport needs a positive, finite readyTimeoutMs (got ${worker.readyTimeoutMs})`);
+            }
+            return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs);
+        }
+        default:
+            throw new Error(`agent transport kind must be 'loopback-websocket' or 'worker' (got ${String(kind)})`);
+    }
+}

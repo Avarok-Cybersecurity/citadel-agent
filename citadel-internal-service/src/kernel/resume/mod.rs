@@ -21,7 +21,7 @@ mod watch_tests;
 
 /// This computer's clock, as Unix milliseconds. The one place the resume code reads it.
 pub(crate) fn wall_clock_ms() -> u64 {
-    let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since_epoch = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH);
     // A clock before 1970 reads as 1970: nothing has expired yet by it.
     since_epoch.map_or(0, |elapsed| {
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)

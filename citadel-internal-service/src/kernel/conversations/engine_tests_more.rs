@@ -16,12 +16,12 @@ async fn concurrent_writers_lose_nothing() {
     let mut tasks = Vec::new();
     for i in 0..20 {
         let (a, e) = (agent.clone(), engine.clone());
-        tasks.push(tokio::spawn(async move {
+        tasks.push(crate::rt::spawn(async move {
             e.delivered(&*a, from_peer(chat(&format!("in-{i}"), "x")))
                 .await;
         }));
         let (a, e) = (agent.clone(), engine.clone());
-        tasks.push(tokio::spawn(async move {
+        tasks.push(crate::rt::spawn(async move {
             e.send(&*a, ME, PEER, outgoing("y")).await.unwrap();
         }));
     }

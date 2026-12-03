@@ -80,7 +80,7 @@ impl KeyRelay {
         let (key, touches) = security_key_channel();
         let id = Uuid::new_v4();
         let asked = Arc::new(AtomicBool::new(false));
-        let task = tokio::spawn(serve(
+        let task = crate::rt::spawn(serve(
             challenges.clone(),
             clients.clone(),
             asker,

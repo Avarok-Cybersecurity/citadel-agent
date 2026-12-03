@@ -49,7 +49,7 @@ async fn await_delete_outcome<R: Ratchet, S>(events: &mut S, wait: Duration) -> 
 where
     S: Stream<Item = NodeResult<R>> + Unpin,
 {
-    let ack = tokio::time::timeout(wait, async {
+    let ack = citadel_io::time::timeout(wait, async {
         while let Some(evt) = events.next().await {
             if let NodeResult::ReVFS(result) = evt {
                 return Some(result.error_message);
@@ -243,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn missing_ack_times_out_as_failure() {
         let mut events = futures::stream::pending::<NodeResult<StackedRatchet>>();
-        let outcome = tokio::time::timeout(
+        let outcome = citadel_io::time::timeout(
             Duration::from_secs(5),
             await_delete_outcome(&mut events, Duration::from_millis(100)),
         )

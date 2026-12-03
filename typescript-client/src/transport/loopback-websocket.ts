@@ -1,0 +1,19 @@
+/**
+ * The installed agent on a loopback WebSocket: the WASM client opens the socket itself,
+ * exactly as it did before transports existed.
+ */
+import type { AgentTransport, WasmTransportBindings } from './agent-transport.js';
+
+export class LoopbackWebSocketTransport implements AgentTransport {
+    readonly kind = 'loopback-websocket' as const;
+
+    constructor(private readonly url: string) {}
+
+    connect(wasm: WasmTransportBindings): Promise<void> {
+        return wasm.init(this.url);
+    }
+
+    reconnect(wasm: WasmTransportBindings): Promise<void> {
+        return wasm.restart(this.url);
+    }
+}

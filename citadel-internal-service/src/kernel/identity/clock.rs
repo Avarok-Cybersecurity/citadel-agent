@@ -1,7 +1,7 @@
 //! The identity's monotonic time, as a port: the agent reads the runtime's clock, and a test
 //! states how much time has passed instead of depending on how fast the box runs Argon2id.
 
-use tokio::time::Instant;
+use citadel_io::time::Instant;
 
 pub trait IdentityClock: Send + Sync {
     fn now(&self) -> Instant;

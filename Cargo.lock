@@ -892,6 +892,7 @@ dependencies = [
  "citadel-internal-service-connector",
  "citadel-internal-service-test-common",
  "citadel-internal-service-types",
+ "citadel-multipath",
  "citadel-release-signature",
  "citadel_io",
  "citadel_proto",

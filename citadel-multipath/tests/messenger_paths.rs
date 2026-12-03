@@ -141,7 +141,11 @@ fn a_mailbox_item_is_not_acked_to_the_server_until_its_message_is_committed() {
     w.set_server(dev(2, 0), LinkHealth::Up { rtt_ms: 1 });
     w.fetch(dev(2, 0));
     assert_eq!(w.bodies(dev(2, 0)).len(), 1, "taken and handed up");
-    assert_eq!(w.server.mailbox_len(dev(2, 0)), 1, "but still in the mailbox");
+    assert_eq!(
+        w.server.mailbox_len(dev(2, 0)),
+        1,
+        "but still in the mailbox"
+    );
     let received = w.inbox[&dev(2, 0)].clone();
     let bob = w.nodes.get_mut(&dev(2, 0)).unwrap();
     block_on(bob.commit(&received)).expect("commit");

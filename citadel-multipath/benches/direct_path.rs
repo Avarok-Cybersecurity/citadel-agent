@@ -13,6 +13,7 @@
 //!   front of the transport on the sending side.
 
 #[path = "../tests/common/crypto.rs"]
+#[allow(dead_code)]
 mod crypto;
 
 use citadel_io::tokio;

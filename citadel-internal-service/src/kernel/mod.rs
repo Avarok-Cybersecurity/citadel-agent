@@ -49,6 +49,7 @@ pub mod identity;
 pub(crate) mod ilm;
 mod inbound_connect;
 pub(crate) mod media;
+pub mod multipath;
 pub(crate) mod peer_path;
 pub(crate) mod peer_paths;
 pub(crate) mod peer_session_passwords;

@@ -55,6 +55,7 @@ sha3 = "0.10"
 # The account ILM the agent hosts (kernel/ilm): the same crate the browser's
 # messenger runs, so frames and stored state are identical.
 intersession-layer-messaging = { workspace = true }
+citadel-multipath = { workspace = true }
 async-trait = { workspace = true }
 # The conversation store's on-disk format is the web UI's JSON (kernel/conversations/stored.rs).
 serde = { workspace = true }
@@ -119,6 +120,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 wayland-backend = { version = "0.3", features = ["dlopen"], optional = true }
 
 [dev-dependencies]
+citadel-multipath = { workspace = true, features = ["conformance"] }
 # Never-panic and round-trip properties over the envelope and CBOR decoders (kernel/apps/ihttp).
 proptest = "1"
 # Paused time, for the host-egress time-budget tests (kernel/apps/net/tests).

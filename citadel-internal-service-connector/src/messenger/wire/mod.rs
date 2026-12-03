@@ -155,7 +155,7 @@ fn data_request(
                 }
             }
         }
-        FrameExtensions::Advertise(_) => {
+        FrameExtensions::Advertise(_) | FrameExtensions::AdvertiseAndSkip { .. } => {
             return Err(EncodeError::Unencodable(format!(
                 "data frame {message_id} carries an advertisement; only Ack and Poll may"
             )))
@@ -176,8 +176,19 @@ fn control_request(
 ) -> Result<InternalServiceRequest, EncodeError> {
     let cid = control.source_id();
     let peer_cid = control.destination_id();
-    let capabilities = match extensions {
-        FrameExtensions::Advertise(capabilities) => capabilities,
+    let (capabilities, expired_through) = match extensions {
+        FrameExtensions::Advertise(capabilities) => (capabilities, None),
+        FrameExtensions::AdvertiseAndSkip {
+            capabilities,
+            expired_through,
+        } => {
+            if !matches!(control, InternalMessage::Poll { .. }) {
+                return Err(EncodeError::Unencodable(
+                    "an expiry notice rides only on a Poll".to_string(),
+                ));
+            }
+            (capabilities, Some(expired_through))
+        }
         // A peer refuses an Ack or Poll that does not advertise, so one is
         // never sent: an ILM configured to advertise nothing is a defect.
         FrameExtensions::None => {
@@ -194,7 +205,7 @@ fn control_request(
     let mut bytes = serialize(&WireWrapper::ISMAux {
         signal: Box::new(control),
     })?;
-    advertisement::append(&mut bytes, capabilities);
+    advertisement::append(&mut bytes, capabilities, expired_through);
     Ok(InternalServiceRequest::Message {
         request_id: Uuid::new_v4(),
         message: bytes,

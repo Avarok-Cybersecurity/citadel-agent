@@ -20,6 +20,8 @@ pub enum Decoded {
         /// Boxed as it arrives off the wire; a `Payload` dwarfs a data frame.
         signal: Box<InternalMessage>,
         evidence: CapabilityEvidence,
+        /// On a Poll: the sender expired everything it had for us at or below this.
+        expired_through: Option<u64>,
     },
 }
 
@@ -65,23 +67,33 @@ pub fn decode_notification(bytes: &[u8]) -> Result<Decoded, DecodeError> {
             piggybacked_ack: None,
         }),
         WireWrapper::ISMAux { signal } => {
+            let mut expired_through = None;
             let evidence = match &*signal {
                 // Every peer advertises on every Ack and Poll. One that does
                 // not is refused, never taken for a peer that offers less.
                 InternalMessage::Ack { .. } | InternalMessage::Poll { .. } => {
-                    let advertised = advertisement::read(rest).map_err(|reason| {
+                    let trailer = advertisement::read(rest).map_err(|reason| {
                         DecodeError::Unreadable(format!(
                             "an Ack or Poll from {}: {reason}",
                             signal.source_id()
                         ))
                     })?;
-                    CapabilityEvidence::Advertised(advertised)
+                    // Meaningful only on a Poll; an Ack carrying one is read
+                    // for its advertisement alone.
+                    if matches!(&*signal, InternalMessage::Poll { .. }) {
+                        expired_through = trailer.expired_through;
+                    }
+                    CapabilityEvidence::Advertised(trailer.capabilities)
                 }
                 // A loopback payload, not a peer's control frame: it says
                 // nothing about what the peer accepts.
                 InternalMessage::Message(_) => CapabilityEvidence::Silent,
             };
-            Ok(Decoded::Control { signal, evidence })
+            Ok(Decoded::Control {
+                signal,
+                evidence,
+                expired_through,
+            })
         }
         WireWrapper::MessageV2 {
             source,

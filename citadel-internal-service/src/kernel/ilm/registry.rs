@@ -44,7 +44,8 @@ impl IlmHost {
         let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
         let (transport, inbound) = AgentTransport::new(cid, io.clone());
         let delivery = AgentDelivery { cid, io };
-        let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS)
+        let queues = super::queues::agent_queues(cid).map_err(|err| format!("{err:?}"))?;
+        let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS, queues)
             .await
             .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;
         Ok(Self { cid, ilm, inbound })

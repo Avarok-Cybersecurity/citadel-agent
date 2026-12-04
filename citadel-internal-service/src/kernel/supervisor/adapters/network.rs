@@ -1,6 +1,6 @@
 //! The OS's word that an interface or address changed, from the `if-watch` crate.
 
-use crate::kernel::supervisor::ports::NetworkWatch;
+use crate::kernel::supervisor::ports::{NetworkWatch, NetworkWatchSource};
 use citadel_sdk::logging::warn;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
@@ -8,11 +8,16 @@ use if_watch::tokio::IfWatcher;
 use if_watch::IfEvent;
 use std::net::IpAddr;
 
-pub(super) struct IfWatch(IfWatcher);
+struct IfWatch(IfWatcher);
 
-impl IfWatch {
-    pub fn new() -> std::io::Result<Self> {
-        IfWatcher::new().map(Self)
+/// Opens an OS interface watch each time it is asked.
+pub(super) struct IfWatchSource;
+
+impl NetworkWatchSource for IfWatchSource {
+    fn open(&self) -> Result<Box<dyn NetworkWatch>, String> {
+        IfWatcher::new()
+            .map(|watcher| Box::new(IfWatch(watcher)) as Box<dyn NetworkWatch>)
+            .map_err(|err| err.to_string())
     }
 }
 

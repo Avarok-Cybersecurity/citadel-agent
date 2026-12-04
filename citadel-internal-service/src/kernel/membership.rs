@@ -25,6 +25,22 @@ pub(crate) fn subscribers_of<T, R: Ratchet>(
         .map(|conn| conn.subscribers.clone())
 }
 
+/// Sends `response` to every window attached to session `cid`. Nobody attached, or no such
+/// session, is not an error: the next window to attach asks for what it needs.
+pub(crate) fn tell_windows<T, R: Ratchet>(
+    this: &CitadelWorkspaceService<T, R>,
+    cid: u64,
+    response: citadel_internal_service_types::InternalServiceResponse,
+) {
+    if let Some(subscribers) = subscribers_of(this, cid) {
+        crate::kernel::session_route::SessionRoute::new(
+            subscribers,
+            this.tx_to_localhost_clients.clone(),
+        )
+        .send(response);
+    }
+}
+
 /// Make `caller` the only subscriber -- today's takeover and orphan claim --
 /// telling each displaced connection it is detached. A live `Connect` takes
 /// over this way, for UIs that predate `AttachSession`. A caller already attached

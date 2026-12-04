@@ -73,8 +73,14 @@ pub fn vault_for(backend: &BackendType) -> Result<Arc<dyn RevfsVaultStore>, Stri
         BackendType::Filesystem(dir) => Ok(Arc::new(FsRevfsVault::new(
             std::path::Path::new(dir).join("revfs-vault"),
         ))),
+        #[cfg(target_arch = "wasm32")]
+        BackendType::Opfs(_) | BackendType::IndexedDb(_) => Ok(Arc::new(
+            crate::kernel::browser_records::BrowserRecords::beside(backend)?.record(FILE_NAME),
+        )),
         #[allow(unreachable_patterns)]
-        _ => Err("a RE-VFS vault is kept only beside an in-memory or filesystem backend".into()),
+        _ => Err(
+            "a RE-VFS vault is kept only beside an in-memory, filesystem or browser backend".into(),
+        ),
     }
 }
 

@@ -50,6 +50,7 @@ pub(crate) mod group_sends;
 pub mod identity;
 pub(crate) mod ilm;
 mod inbound_connect;
+pub mod kept_sessions;
 pub(crate) mod media;
 pub mod multipath;
 pub(crate) mod peer_path;
@@ -71,6 +72,8 @@ pub mod supervisor;
 use reconnect::policy::ReconnectPolicy;
 pub(crate) mod account_server;
 pub(crate) mod attach_tokens;
+#[cfg(target_arch = "wasm32")]
+pub mod browser_records;
 mod hosted_records;
 pub(crate) mod membership;
 mod membership_hosting;
@@ -189,6 +192,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// The identity key each account pinned for each peer (kernel/p2p_kex), set with the node's
     /// key-exchange identity; unset, no peer has a pin and every exchange is unsigned.
     pub(crate) p2p_kex_pins: Arc<std::sync::OnceLock<Arc<p2p_kex::pins::PeerKeyPins>>>,
+    /// Sessions kept across a restart, when the binary gave a shelf (kernel/kept_sessions).
+    pub(crate) kept_sessions: Option<Arc<kept_sessions::KeptSessions>>,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -227,6 +232,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             revfs_vault: self.revfs_vault.clone(),
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
+            kept_sessions: self.kept_sessions.clone(),
             io: self.io.clone(),
         }
     }
@@ -278,6 +284,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             revfs_vault: Default::default(),
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
+            kept_sessions: None,
             io: Arc::new(RwLock::new(Some(io))),
         }
     }
@@ -927,6 +934,7 @@ impl<T: IOInterface + Sync, R: Ratchet> NetKernel<R> for CitadelWorkspaceService
         };
 
         let sweeper = conversations::retention::sweeper(self.clone());
+        kept_sessions::restore_kept_sessions(self);
 
         let res = tokio::select! {
             res0 = listener_task => res0,

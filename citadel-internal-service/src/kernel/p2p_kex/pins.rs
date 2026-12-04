@@ -1,5 +1,6 @@
 //! The pin book, shared with the node and kept where the binary says: a private file beside a
-//! filesystem backend's accounts, or memory beside an in-memory backend. There is no default.
+//! filesystem backend's accounts, a record beside a browser store's (kernel/browser_records.rs),
+//! or memory beside an in-memory backend. There is no default.
 //!
 //! Reads answer from memory. A first-sight pin is saved before it enters the book, so no exchange
 //! is reported verified on a pin a crash could lose; every other change is saved by a writer task
@@ -74,10 +75,15 @@ pub fn peer_key_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>
         BackendType::Filesystem(dir) => Ok(Arc::new(FsPeerKeyStore::new(
             std::path::Path::new(dir).join("peer-identity-keys"),
         ))),
+        #[cfg(target_arch = "wasm32")]
+        BackendType::Opfs(_) | BackendType::IndexedDb(_) => Ok(Arc::new(
+            crate::kernel::browser_records::BrowserRecords::beside(backend)?.record(FILE_NAME),
+        )),
         #[allow(unreachable_patterns)]
-        _ => {
-            Err("peer identity keys are kept only beside an in-memory or filesystem backend".into())
-        }
+        _ => Err(
+            "peer identity keys are kept only beside an in-memory, filesystem or browser backend"
+                .into(),
+        ),
     }
 }
 

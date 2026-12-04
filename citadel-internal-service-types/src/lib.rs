@@ -39,6 +39,8 @@ mod peer_identity;
 pub use peer_identity::*;
 mod account_devices;
 pub use account_devices::*;
+mod device_pairing;
+pub use device_pairing::*;
 mod apps_ihttp;
 mod apps_kv;
 mod apps_net;
@@ -1360,6 +1362,14 @@ pub enum InternalServiceResponse {
     AccountDevices(AccountDevicesInfo),
     AccountDeviceRevoked(AccountDeviceRevoked),
     AccountDevicesFailure(AccountDevicesFailure),
+    DeviceJoinOffer(DeviceJoinOffer),
+    DeviceJoinShortCode(DeviceJoinShortCode),
+    DeviceJoinConfirmed(DeviceJoinConfirmed),
+    DeviceJoined(DeviceJoined),
+    DeviceApproveShortCode(DeviceApproveShortCode),
+    DeviceApproveGrant(DeviceApproveGrant),
+    DeviceHandedOver(DeviceHandedOver),
+    DevicePairingFailure(DevicePairingFailure),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, RequestId)]
@@ -2394,6 +2404,65 @@ pub enum InternalServiceRequest {
         cid: u64,
         device_id_hex: String,
     },
+    /// On a device that holds no account yet: start a pairing (`DeviceJoinOffer`). `label` is
+    /// what to call this device (1 to 64 characters); `tenant_origin` is the page's origin, which
+    /// the QR code names so the approving page reads the same drop box.
+    DeviceJoinBegin {
+        request_id: Uuid,
+        label: String,
+        tenant_origin: String,
+    },
+    /// The approver's hello, from the drop box (`DeviceJoinShortCode`).
+    DeviceJoinHello {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        hello_b64: String,
+    },
+    /// Whether the person saw the same code on both screens (`DeviceJoinConfirmed`). `false`
+    /// ends the pairing.
+    DeviceJoinConfirm {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        codes_match: bool,
+    },
+    /// The sealed grant, from the drop box: open it, enrol this device, and sign in
+    /// (`DeviceJoined`, then `ConnectSuccess`). Refused unless the codes were confirmed here.
+    DeviceJoinGrant {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        grant_b64: String,
+        #[cfg_attr(feature = "typescript", ts(type = "SessionSecuritySettings"))]
+        session_security_settings: SessionSecuritySettings,
+        #[cfg_attr(feature = "typescript", ts(type = "PreSharedKey | null"))]
+        server_password: Option<PreSharedKey>,
+    },
+    /// On the primary: answer a new device's offer, scanned as `qr_text` and fetched as
+    /// `offer_b64` (`DeviceApproveShortCode`). `handover` hands the new device the identity root.
+    DeviceApproveBegin {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        qr_text: String,
+        offer_b64: String,
+        handover: bool,
+    },
+    /// Whether the person saw the same code on both screens. Only `true` seals a grant
+    /// (`DeviceApproveGrant`); `false` ends the pairing with nothing sealed.
+    DeviceApproveConfirm {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        pairing_id: Uuid,
+        codes_match: bool,
+    },
+    /// The new primary said `DeviceJoined { primary: true }`: this device deletes the root and
+    /// signs as a certified device from now on (`DeviceHandedOver`).
+    DeviceHandoverComplete {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        pairing_id: Uuid,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2623,6 +2692,9 @@ impl InternalServiceRequest {
             Self::GetDeviceStanding { cid, .. } => Some(*cid),
             Self::ListAccountDevices { cid, .. } => Some(*cid),
             Self::RevokeAccountDevice { cid, .. } => Some(*cid),
+            Self::DeviceApproveBegin { cid, .. } => Some(*cid),
+            Self::DeviceApproveConfirm { cid, .. } => Some(*cid),
+            Self::DeviceHandoverComplete { cid, .. } => Some(*cid),
             Self::Disconnect { cid, .. } => Some(*cid),
             Self::MediaOpen { cid, .. } => Some(*cid),
             Self::MediaSend { cid, .. } => Some(*cid),
@@ -2698,7 +2770,8 @@ impl InternalServiceRequest {
             //
             // These six legitimately precede or span a session:
             //   Connect / Register /
-            //   RecoverAccount         — there is no session yet.
+            //   RecoverAccount /
+            //   DeviceJoin*            — there is no session yet.
             //   Batched                — the inner requests are gated one by one.
             //   ConnectionManagement   — carries its target inside
             //                            `management_command`; gated in
@@ -2722,6 +2795,10 @@ impl InternalServiceRequest {
             Self::Connect { .. }
             | Self::Register { .. }
             | Self::RecoverAccount { .. }
+            | Self::DeviceJoinBegin { .. }
+            | Self::DeviceJoinHello { .. }
+            | Self::DeviceJoinConfirm { .. }
+            | Self::DeviceJoinGrant { .. }
             | Self::IdentityStatus { .. }
             | Self::IdentityCreate { .. }
             | Self::IdentityUnlock { .. }

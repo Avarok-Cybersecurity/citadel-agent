@@ -20,7 +20,7 @@ fn approved(id: u8) -> ApprovedDevice {
 fn identity_with(ids: &[u8]) -> IdentityStanding {
     IdentityStanding {
         devices: ids.iter().map(|&id| approved(id)).collect(),
-        ..IdentityStanding::first_device()
+        ..IdentityStanding::first_device([0xAA; 16])
     }
 }
 
@@ -104,8 +104,27 @@ fn the_book_round_trips_and_garbage_is_an_error() {
     let mut book = StandingBook::default();
     book.set(5, Standing::Identity(identity_with(&[3])));
     book.set(6, Standing::Certified(certified()));
-    let back = StandingBook::decode(&book.encode()).unwrap();
+    let back = StandingBook::decode(&book.encode().unwrap()).unwrap();
     assert_eq!(back, book);
     assert_eq!(back.get(7), None);
     assert!(StandingBook::decode(b"{not json").is_err());
+}
+
+/// The answered offers survive the book's encoding: they are what refuses a replayed offer
+/// after a restart. Control: encode the book as JSON → nonce-keyed maps do not encode.
+#[test]
+fn answered_offers_survive_the_encoding() {
+    use citadel_sdk::prelude::device_pairing::JoiningDevice;
+    let mut identity = identity_with(&[]);
+    let joining = JoiningDevice::new(device_key(), 100).unwrap();
+    identity.used_offers.claim(joining.offer(), 100).unwrap();
+    let mut book = StandingBook::default();
+    book.set(5, Standing::Identity(identity));
+    book.set_sign_in(5, DeviceSignInSecret(vec![7; 80]));
+    let back = StandingBook::decode(&book.encode().unwrap()).unwrap();
+    assert_eq!(back, book);
+    let Some(Standing::Identity(mut kept)) = back.get(5).cloned() else {
+        panic!("kept")
+    };
+    assert!(kept.used_offers.claim(joining.offer(), 101).is_err());
 }

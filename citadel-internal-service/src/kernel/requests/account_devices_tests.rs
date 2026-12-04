@@ -2,7 +2,7 @@
 //! refused by its peers is proved end to end (tests/a_device_joins_by_pairing.rs).
 
 use super::*;
-use crate::kernel::p2p_kex::standing::{ApprovedDevice, CertifiedStanding};
+use crate::kernel::p2p_kex::standing::{ApprovedDevice, CertifiedStanding, IdentityStanding};
 use citadel_sdk::prelude::device_cert::DeviceCertificate;
 
 fn root() -> AccountSigningKey {
@@ -20,7 +20,7 @@ fn approved(id: u8) -> ApprovedDevice {
 fn primary_with(ids: &[u8]) -> Standing {
     Standing::Identity(IdentityStanding {
         devices: ids.iter().map(|&id| approved(id)).collect(),
-        ..IdentityStanding::first_device()
+        ..IdentityStanding::first_device([0xAA; 16])
     })
 }
 
@@ -51,7 +51,8 @@ fn a_first_device_is_the_primary_and_the_last_device() {
 fn a_primary_is_the_last_device_once_every_other_is_revoked() {
     let standing = primary_with(&[3]);
     assert!(!standing_info(7, Some(&standing), &root(), Uuid::nil()).is_last_device);
-    let (revoked, list) = revoke(Some(&standing), &root(), [3; 16]).unwrap();
+    let (revoked, (list, identity_key)) = revoke(Some(&standing), &root(), [3; 16]).unwrap();
+    assert_eq!(identity_key, root().public_key());
     assert_eq!(list.epoch, 1);
     let info = standing_info(7, Some(&revoked), &root(), Uuid::nil());
     assert!(info.is_last_device);
@@ -76,7 +77,7 @@ fn a_certified_device_names_its_identity_and_sees_its_own_revocation() {
     assert_eq!(info.role, DeviceRole::Certified);
     assert_eq!(info.device_id_hex, Some(hex::encode([3u8; 16])));
     assert!(!info.is_last_device);
-    let (_, list) = revoke(Some(&primary_with(&[3])), &root(), [3; 16]).unwrap();
+    let (_, (list, _)) = revoke(Some(&primary_with(&[3])), &root(), [3; 16]).unwrap();
     let revoked = certified(Some(list));
     assert_eq!(
         standing_info(7, Some(&revoked), &root(), Uuid::nil()).role,
@@ -96,6 +97,6 @@ fn a_device_id_is_32_hex_characters() {
 }
 
 #[test]
-fn a_first_device_revoking_a_stranger_is_refused_and_signs_nothing() {
+fn a_device_that_approved_nothing_has_nothing_to_revoke() {
     assert!(revoke(None, &root(), [4; 16]).is_err());
 }

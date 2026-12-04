@@ -77,6 +77,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
             recovery_phrase: None,
             admission: None,
             resume_lifetime_s: None,
+            device: None,
         },
     );
     // The resume credential this session holds goes with the change, so the server hands it

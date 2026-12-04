@@ -24,3 +24,7 @@ opaque WrappedMessage
 # Each account's index of the RE-VFS objects it stored, in its byte map, read back by every
 # later build to re-key them after a phrase regeneration (kernel/revfs_seed/index.rs).
 root RevfsIndex citadel-internal-service/src/kernel/revfs_seed/index.rs INDEX_FORMAT_V
+
+# Each account's standing on this device and its device sign-in, read back by every later build
+# (kernel/p2p_kex/standing.rs). The SDK's certificate, list and offer record inside are its own.
+root StandingBook citadel-internal-service/src/kernel/p2p_kex/standing.rs BOOK_FORMAT_V

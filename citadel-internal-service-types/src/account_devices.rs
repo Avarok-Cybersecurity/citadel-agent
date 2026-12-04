@@ -32,7 +32,8 @@ pub struct DeviceStandingInfo {
     #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
     pub cid: u64,
     pub role: DeviceRole,
-    /// This device's id; `None` on the primary, whose key is the identity itself.
+    /// This device's id among the account's devices; `None` on a first device that has not yet
+    /// approved one (its bundle is the account's only one, and has no id).
     pub device_id_hex: Option<String>,
     pub identity_fingerprint: String,
     /// The primary approved no device that is still live: losing this device loses the identity.

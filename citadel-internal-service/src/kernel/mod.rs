@@ -76,6 +76,7 @@ pub(crate) mod membership;
 mod membership_hosting;
 pub mod notices;
 pub mod p2p_kex;
+pub(crate) mod pairing;
 pub(crate) mod private_file;
 pub(crate) mod requests;
 pub(crate) mod responses;
@@ -192,6 +193,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// What each account is on this device, set with the pins (kernel/p2p_kex/standing.rs).
     pub(crate) p2p_kex_standings:
         Arc<std::sync::OnceLock<Arc<p2p_kex::standings::DeviceStandings>>>,
+    /// The device pairings under way (kernel/pairing).
+    pub(crate) pairings: Arc<pairing::pending::Pairings>,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -231,6 +234,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
             p2p_kex_standings: self.p2p_kex_standings.clone(),
+            pairings: self.pairings.clone(),
             io: self.io.clone(),
         }
     }
@@ -283,6 +287,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
             p2p_kex_standings: Default::default(),
+            pairings: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
     }

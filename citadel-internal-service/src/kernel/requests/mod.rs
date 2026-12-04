@@ -29,6 +29,7 @@ mod connect;
 pub(crate) mod connect_mode;
 mod conversation;
 mod deregister;
+mod device_pairing;
 mod disconnect;
 mod get_account_information;
 mod get_sessions;
@@ -36,7 +37,7 @@ mod identity;
 mod media;
 pub(crate) mod message;
 mod notices;
-mod recover_account;
+pub(crate) mod recover_account;
 mod register;
 mod security_key;
 mod send_reliable;
@@ -312,6 +313,16 @@ where
         | InternalServiceRequest::ListAccountDevices { .. }
         | InternalServiceRequest::RevokeAccountDevice { .. } => {
             account_devices::handle(this, uuid, command).await
+        }
+
+        InternalServiceRequest::DeviceJoinBegin { .. }
+        | InternalServiceRequest::DeviceJoinHello { .. }
+        | InternalServiceRequest::DeviceJoinConfirm { .. }
+        | InternalServiceRequest::DeviceJoinGrant { .. }
+        | InternalServiceRequest::DeviceApproveBegin { .. }
+        | InternalServiceRequest::DeviceApproveConfirm { .. }
+        | InternalServiceRequest::DeviceHandoverComplete { .. } => {
+            device_pairing::handle(this, uuid, command).await
         }
 
         InternalServiceRequest::ListAllPeers { .. } => {
@@ -855,6 +866,18 @@ fn refusal_response(
             message: message.to_string(),
             request_id: Some(*request_id),
         }),
+        InternalServiceRequest::DeviceApproveBegin { .. }
+        | InternalServiceRequest::DeviceApproveConfirm { .. }
+        | InternalServiceRequest::DeviceHandoverComplete { .. } => {
+            let (cid, pairing_id, request_id) = device_pairing::names(command)
+                .unwrap_or_else(|| unreachable!("a device pairing request"));
+            InternalServiceResponse::DevicePairingFailure(DevicePairingFailure {
+                cid,
+                pairing_id,
+                message: message.to_string(),
+                request_id: Some(request_id),
+            })
+        }
         InternalServiceRequest::GetDeviceStanding { request_id, cid }
         | InternalServiceRequest::ListAccountDevices { request_id, cid }
         | InternalServiceRequest::RevokeAccountDevice {

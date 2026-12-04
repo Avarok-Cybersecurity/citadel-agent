@@ -6,7 +6,8 @@
 //! - no record: the account's first device, whose own key is the identity. This is the rule for
 //!   every account from before devices, stated here rather than defaulted: `sign` takes
 //!   `Option<&Standing>` and names the case;
-//! - `Identity`: the same, plus what the root has issued: the revocation list, the devices it
+//! - `Identity`: the same (a handover installs the root it hands as the new primary's account
+//!   key), plus what the root has issued: the revocation list, the devices it
 //!   approved, and the pairing offers it answered;
 //! - `Certified`: the key is a device key; it signs as a device of `identity_key` under
 //!   `certificate` (kex v2), carrying the freshest list it knows.
@@ -32,6 +33,9 @@ pub(crate) struct ApprovedDevice {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct IdentityStanding {
+    /// This device's id among the account's devices on the server (the bundle it signs in
+    /// with), drawn when the root first acts.
+    pub(crate) device_id: DeviceId,
     /// The list the root last signed; `None` until it revoked anything.
     pub(crate) revocations: Option<RevocationList>,
     pub(crate) devices: Vec<ApprovedDevice>,
@@ -55,8 +59,9 @@ pub(crate) enum Standing {
 
 impl IdentityStanding {
     /// What a first device becomes when it first acts as the root.
-    pub(crate) fn first_device() -> Self {
+    pub(crate) fn first_device(device_id: DeviceId) -> Self {
         Self {
+            device_id,
             revocations: None,
             devices: Vec::new(),
             used_offers: UsedOffers::none(),
@@ -152,13 +157,43 @@ pub(crate) fn sign(standing: Option<&Standing>, key: &AccountSigningKey, body: &
     }
 }
 
-/// Every account's standing on this device, by CID.
+/// The key an enrolled device signs in to its account with (the SDK's `DeviceSignIn` bytes):
+/// no password, no phrase. Secret; never printed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DeviceSignInSecret(pub(crate) Vec<u8>);
+
+impl std::fmt::Debug for DeviceSignInSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceSignInSecret(<redacted>)")
+    }
+}
+
+impl Drop for DeviceSignInSecret {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+/// The standing book's layout (bincode is positional: a change to it is a new version).
+pub(crate) const BOOK_FORMAT_V1: u8 = 1;
+
+/// Every account's standing on this device, by CID, and the device sign-in of each account
+/// this device enrolled in.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StandingBook {
     accounts: BTreeMap<u64, Standing>,
+    sign_ins: BTreeMap<u64, DeviceSignInSecret>,
 }
 
 impl StandingBook {
+    pub(crate) fn sign_in(&self, cid: u64) -> Option<&DeviceSignInSecret> {
+        self.sign_ins.get(&cid)
+    }
+
+    pub(crate) fn set_sign_in(&mut self, cid: u64, secret: DeviceSignInSecret) {
+        let _ = self.sign_ins.insert(cid, secret);
+    }
+
     pub(crate) fn get(&self, cid: u64) -> Option<&Standing> {
         self.accounts.get(&cid)
     }
@@ -167,12 +202,19 @@ impl StandingBook {
         let _ = self.accounts.insert(cid, standing);
     }
 
-    pub(crate) fn encode(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_else(|_| unreachable!("standings always encode"))
+    /// `BOOK_FORMAT_V1 ‖ bincode`. Not JSON: the answered offers are keyed by 32-byte nonces,
+    /// which are no JSON object key.
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        let body = bincode2::serialize(self)
+            .map_err(|err| format!("the device standings do not encode: {err}"))?;
+        Ok([&[BOOK_FORMAT_V1][..], &body].concat())
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
-        serde_json::from_slice(bytes)
-            .map_err(|err| format!("the stored device standings do not parse: {err}"))
+        match bytes {
+            [BOOK_FORMAT_V1, body @ ..] => bincode2::deserialize(body)
+                .map_err(|err| format!("the stored device standings do not parse: {err}")),
+            _ => Err("the stored device standings are not a format this agent reads".into()),
+        }
     }
 }

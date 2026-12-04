@@ -3,9 +3,31 @@
 //! standing a crash could lose. One change runs at a time.
 
 use super::pins::PeerKeyStore;
-use super::standing::{Standing, StandingBook};
+use super::standing::{DeviceSignInSecret, Standing, StandingBook};
 use parking_lot::Mutex;
 use std::sync::Arc;
+
+impl<T, R: citadel_sdk::prelude::Ratchet> crate::kernel::CitadelWorkspaceService<T, R> {
+    /// This agent's device standings, set with its P2P key-exchange identity.
+    pub(crate) fn device_standings(&self) -> Result<&Arc<DeviceStandings>, String> {
+        self.p2p_kex_standings.get().ok_or_else(|| {
+            "this agent keeps no device standings (CitadelWorkspaceService::p2p_kex_identity)"
+                .to_string()
+        })
+    }
+
+    /// The key session `cid`'s account record holds (`Connection::p2p_kex_signer`).
+    pub(crate) fn account_key(
+        &self,
+        cid: u64,
+    ) -> Result<citadel_sdk::prelude::AccountSigningKey, String> {
+        self.server_connection_map
+            .read()
+            .get(&cid)
+            .and_then(|session| session.p2p_kex_signer.clone())
+            .ok_or_else(|| "this session holds no account key".to_string())
+    }
+}
 
 pub(crate) struct DeviceStandings {
     book: Mutex<StandingBook>,
@@ -33,6 +55,28 @@ impl DeviceStandings {
         self.book.lock().get(cid).cloned()
     }
 
+    /// The sign-in of an account this device enrolled in.
+    pub(crate) fn sign_in(&self, cid: u64) -> Option<DeviceSignInSecret> {
+        self.book.lock().sign_in(cid).cloned()
+    }
+
+    /// Records an enrolled account's standing and its device sign-in together, saved before
+    /// either takes effect.
+    pub(crate) async fn enrolled(
+        &self,
+        cid: u64,
+        standing: Standing,
+        sign_in: DeviceSignInSecret,
+    ) -> Result<(), String> {
+        let _one = self.changing.lock().await;
+        let mut next = self.book.lock().clone();
+        next.set(cid, standing);
+        next.set_sign_in(cid, sign_in);
+        self.store.save(next.encode()?).await?;
+        *self.book.lock() = next;
+        Ok(())
+    }
+
     /// Applies `change` to `cid`'s standing and saves the result before it takes effect.
     /// `change` sees the current standing and returns the next one with what to answer, or an
     /// error that leaves everything as it was.
@@ -45,7 +89,7 @@ impl DeviceStandings {
         let mut next = self.book.lock().clone();
         let (standing, answer) = change(next.get(cid))?;
         next.set(cid, standing);
-        self.store.save(next.encode()).await?;
+        self.store.save(next.encode()?).await?;
         *self.book.lock() = next;
         Ok(answer)
     }

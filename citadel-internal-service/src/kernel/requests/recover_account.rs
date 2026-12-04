@@ -203,7 +203,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
 }
 
 /// The device's label, trimmed: 1 to 64 characters.
-fn label(typed: &str) -> Result<String, String> {
+pub(crate) fn label(typed: &str) -> Result<String, String> {
     let trimmed = typed.trim();
     match trimmed.chars().count() {
         0 => Err("Name this device so its sign-ins can be told apart".to_string()),

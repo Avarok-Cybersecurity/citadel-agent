@@ -23,7 +23,10 @@ impl PeerKeyStore for RefusingStore {
 }
 
 fn become_identity(_: Option<&Standing>) -> Result<(Standing, ()), String> {
-    Ok((Standing::Identity(IdentityStanding::first_device()), ()))
+    Ok((
+        Standing::Identity(IdentityStanding::first_device([0xAA; 16])),
+        (),
+    ))
 }
 
 #[tokio::test]

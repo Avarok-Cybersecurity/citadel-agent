@@ -122,6 +122,38 @@ pub(crate) async fn rotate<R: Ratchet>(
     account::key_of(seed, &domain.to_string(), cid)
 }
 
+/// Every root `cid` holds here (`Roots::encode`), for a grant sealed to a new device of the
+/// account the person confirmed (kernel/pairing): the one way a root leaves this agent.
+pub(crate) async fn export_roots<R: Ratchet>(
+    vault: Option<&Vault>,
+    remote: &NodeRemote<R>,
+    cid: u64,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    let vault = vault_of(vault)?;
+    let vault_key = vault.key().await?;
+    let _records = vault.accounts.records.lock().await;
+    let held = account::load(remote, &vault_key, cid)
+        .await?
+        .ok_or_else(|| NO_ROOT.to_string())?;
+    Ok(held.encode())
+}
+
+/// Takes the roots a pairing grant carried (`export_roots`) as `cid`'s, on the device that just
+/// enrolled in the account.
+pub(crate) async fn import_roots<R: Ratchet>(
+    vault: Option<&Vault>,
+    remote: &NodeRemote<R>,
+    cid: u64,
+    encoded: &[u8],
+) -> Result<(), String> {
+    let roots = roots::Roots::decode(encoded)
+        .ok_or_else(|| "the grant's RE-VFS roots are malformed".to_string())?;
+    let vault = vault_of(vault)?;
+    let vault_key = vault.key().await?;
+    let _records = vault.accounts.records.lock().await;
+    account::save(remote, &vault_key, cid, &roots).await
+}
+
 /// A store of `cid`'s completed: `entry` names it in the account's index.
 pub(crate) async fn record_store<R: Ratchet>(
     vault: Option<&Vault>,

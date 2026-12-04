@@ -2,7 +2,7 @@
 //! what this device is to the account, the devices its root approved, and the root revoking one.
 
 use crate::kernel::p2p_kex::grouped_fingerprint_of;
-use crate::kernel::p2p_kex::standing::{CertifiedStanding, IdentityStanding, Standing};
+use crate::kernel::p2p_kex::standing::{CertifiedStanding, RevokeRefused, Standing};
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_types::{
@@ -10,7 +10,7 @@ use citadel_internal_service_types::{
     DeviceStandingInfo, InternalServiceRequest, InternalServiceResponse,
 };
 use citadel_sdk::prelude::device_cert::{DeviceId, RevocationList};
-use citadel_sdk::prelude::{AccountSigningKey, Ratchet};
+use citadel_sdk::prelude::{AccountSigningKey, DeviceManagementExt, Ratchet};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -45,15 +45,8 @@ async fn answer<T, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
     request: InternalServiceRequest,
 ) -> Result<InternalServiceResponse, String> {
-    let standings = this.p2p_kex_standings.get().ok_or(
-        "this agent keeps no device standings (CitadelWorkspaceService::p2p_kex_identity)",
-    )?;
-    let key = this
-        .server_connection_map
-        .read()
-        .get(&request_cid(&request))
-        .and_then(|session| session.p2p_kex_signer.clone())
-        .ok_or("this session holds no account key")?;
+    let standings = this.device_standings()?;
+    let key = this.account_key(request_cid(&request))?;
     match request {
         InternalServiceRequest::GetDeviceStanding { request_id, cid } => {
             let standing = standings.get(cid);
@@ -78,11 +71,13 @@ async fn answer<T, R: Ratchet>(
             device_id_hex,
         } => {
             let device_id = parse_device_id(&device_id_hex)?;
-            let list = standings
+            let (list, identity_key) = standings
                 .change(cid, |standing| revoke(standing, &key, device_id))
                 .await?;
             citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: revoked device {device_id_hex} at epoch {}", list.epoch);
-            let not_published = publish_revocations(cid, &list).err();
+            let not_published = publish_revocations(this, cid, identity_key, &list)
+                .await
+                .err();
             Ok(InternalServiceResponse::AccountDeviceRevoked(
                 AccountDeviceRevoked {
                     cid,
@@ -104,13 +99,33 @@ fn request_cid(request: &InternalServiceRequest) -> u64 {
         .unwrap_or_else(|| unreachable!("every device request names its session"))
 }
 
-/// The server's copy of the list, which refuses a revoked device's sign-in and reaches peers
-/// that never meet the primary. The SDK this agent is built on (rev 574e80a1) has no
-/// `SignInManagementOp::PublishRevocations` yet (mob-dev-contract.md): until it does, the list
-/// reaches peers only in this device's own key exchanges, and the answer says so.
-fn publish_revocations(cid: u64, list: &RevocationList) -> Result<(), String> {
-    citadel_sdk::logging::warn!(target: "citadel", "[Devices] {cid}: revocation list epoch {} is not published: the SDK has no PublishRevocations", list.epoch);
-    Err("the server does not hold revocation lists yet; peers learn this one from this device's next connection to them".into())
+/// Gives the server the list: it refuses the revoked device's sign-in from now on (its bundle
+/// is removed) and keeps the list for peers that never meet this device. The list is saved
+/// here first, so a refusal (a server that is unreachable, or holds a newer list) leaves it in
+/// force on this device and in its key exchanges, and the answer says why.
+async fn publish_revocations<T, R: Ratchet>(
+    this: &CitadelWorkspaceService<T, R>,
+    cid: u64,
+    identity_key: Vec<u8>,
+    list: &RevocationList,
+) -> Result<(), String> {
+    let handle = this
+        .server_connection_map
+        .read()
+        .get(&cid)
+        .map(|session| session.sign_in.handle.clone())
+        .ok_or("this session is gone")?;
+    match handle.publish_revocations(identity_key, list.clone()).await {
+        Ok(removed) => {
+            citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: the server holds revocation list epoch {}; it removed {} device(s)", list.epoch, removed.len());
+            Ok(())
+        }
+        Err(err) => {
+            let why = err.into_string();
+            citadel_sdk::logging::warn!(target: "citadel", "[Devices] {cid}: revocation list epoch {} was not published: {why}", list.epoch);
+            Err(why)
+        }
+    }
 }
 
 pub(crate) fn parse_device_id(hex_id: &str) -> Result<DeviceId, String> {
@@ -120,25 +135,27 @@ pub(crate) fn parse_device_id(hex_id: &str) -> Result<DeviceId, String> {
         .map_err(|_| format!("{hex_id:?} is not a device id (16 bytes)"))
 }
 
-/// The root's next standing after revoking `device_id`, and the list it signed. An account
-/// with no standing is its first device, and so the root.
+/// The root's next standing after revoking `device_id`, the list it signed, and the root's
+/// public key, which the list is published under. An account
+/// with no standing here approved no device, so there is nothing it could revoke.
 pub(crate) fn revoke(
     standing: Option<&Standing>,
-    root: &AccountSigningKey,
+    key: &AccountSigningKey,
     device_id: DeviceId,
-) -> Result<(Standing, RevocationList), String> {
+) -> Result<(Standing, (RevocationList, Vec<u8>)), String> {
     let mut identity = match standing {
-        None => IdentityStanding::first_device(),
+        None => return Err(RevokeRefused::NotApproved.to_string()),
         Some(Standing::Identity(identity)) => identity.clone(),
         Some(Standing::Certified(_)) => {
             return Err("only the primary device, which holds the identity, can revoke".into())
         }
     };
     let list = identity
-        .revoke(root, device_id)
+        .revoke(key, device_id)
         .map_err(|refused| refused.to_string())?;
     identity.revocations = Some(list.clone());
-    Ok((Standing::Identity(identity), list))
+    let identity_key = key.public_key();
+    Ok((Standing::Identity(identity), (list, identity_key)))
 }
 
 fn certified_role(device: &CertifiedStanding) -> DeviceRole {
@@ -155,18 +172,11 @@ pub(crate) fn standing_info(
     key: &AccountSigningKey,
     request_id: Uuid,
 ) -> DeviceStandingInfo {
-    let first = IdentityStanding::first_device();
     let (role, device_id_hex, identity_key, is_last_device, revocation_epoch) = match standing {
-        None => (
-            DeviceRole::Primary,
-            None,
-            key.public_key(),
-            true,
-            first.epoch(),
-        ),
+        None => (DeviceRole::Primary, None, key.public_key(), true, 0),
         Some(Standing::Identity(identity)) => (
             DeviceRole::Primary,
-            None,
+            Some(hex::encode(identity.device_id)),
             key.public_key(),
             identity.live_devices().next().is_none(),
             identity.epoch(),

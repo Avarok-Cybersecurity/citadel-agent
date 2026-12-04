@@ -6,13 +6,12 @@
  * uses, so the real objects satisfy them and tests can stand in for them.
  */
 
+import type { IceServer } from '../types/IceServer.js';
+
 export type WireChannel = 'reliable' | 'unreliable';
 
-export interface WireIceServer {
-    urls: string[];
-    username: string | null;
-    credential: string | null;
-}
+/** `rtc_wire.rs`'s WireIceServer carries the generated IceServer's fields, field for field. */
+export type WireIceServer = IceServer;
 
 export interface WireCandidate {
     candidate: string;

@@ -73,6 +73,21 @@ pub fn test_transfers() -> citadel_internal_service::BrowserTransferRoot {
     root
 }
 
+/// A launcher that never starts an application: no integration test may open a window on the
+/// machine running it. Every call is refused.
+pub fn test_launcher() -> std::sync::Arc<dyn citadel_internal_service::OsLauncher> {
+    struct NeverLaunches;
+    impl citadel_internal_service::OsLauncher for NeverLaunches {
+        fn open(&self, path: &std::path::Path) -> Result<(), String> {
+            Err(format!("a test does not open {}", path.display()))
+        }
+        fn reveal(&self, path: &std::path::Path) -> Result<(), String> {
+            Err(format!("a test does not show {}", path.display()))
+        }
+    }
+    std::sync::Arc::new(NeverLaunches)
+}
+
 pub fn setup_log() {
     citadel_sdk::logging::setup_log();
     std::panic::set_hook(Box::new(|info| {
@@ -292,6 +307,7 @@ pub async fn services_connected_to_server_at<R: Ratchet, I: BindableInterface>(
             I::bind(bind_address_internal_service).await?,
             citadel_internal_service::SERVER_RECONNECT,
             crate::test_transfers(),
+            crate::test_launcher(),
             crate::TEST_SERVER_CERTIFICATE,
         )
         .with_notice_token(test_notice_token());
@@ -1272,6 +1288,7 @@ pub async fn sessions_on_one_service_reaching(
         service_addr,
         citadel_internal_service::SERVER_RECONNECT,
         crate::test_transfers(),
+        crate::test_launcher(),
         crate::TEST_SERVER_CERTIFICATE,
     )
     .await?;

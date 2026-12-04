@@ -3,7 +3,9 @@ mod backend_choice;
 use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
 use citadel_internal_service::kernel::{p2p_kex, revfs_seed, CitadelWorkspaceService};
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
-use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
+use citadel_internal_service::{
+    sweep_stale_browser_transfers, BrowserTransferRoot, SystemLauncher,
+};
 use citadel_sdk::prelude::{
     BackendType, CertVerification, LinkManagerMode, MaxSecurityLevel, NodeBuilder, NodeType,
     SecurityLevel, StackedRatchet,
@@ -52,6 +54,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         opts.bind,
         citadel_internal_service::SERVER_RECONNECT,
         browser_transfers,
+        SystemLauncher::shared(),
         SERVER_CERTIFICATE,
     )
     .await?

@@ -73,6 +73,7 @@ export * from './DeregisterFailure.js';
 export * from './DeregisterSuccess.js';
 export * from './DeviceApproveGrant.js';
 export * from './DeviceApproveShortCode.js';
+export * from './DeviceCertificateInfo.js';
 export * from './DeviceHandedOver.js';
 export * from './DeviceJoinConfirmed.js';
 export * from './DeviceJoinOffer.js';

@@ -25,7 +25,7 @@ pub struct Expiry {
     /// Every item removed: envelopes and receipts.
     pub removed: Vec<(DeviceId, Cursor)>,
     /// The receipts left in senders' boxes, at the cursors they were given.
-    pub receipts: Vec<(DeviceId, Cursor, Held, Instant)>,
+    pub receipts: Vec<(DeviceId, Cursor, Expired, Instant)>,
 }
 
 struct Box {
@@ -198,9 +198,9 @@ impl MailboxCore {
             };
             out.expired.push(receipt);
             let held = Held::Expired(receipt);
-            if let Some(at) = self.hold(receipt.from_device, held.clone(), receipts_until) {
+            if let Some(at) = self.hold(receipt.from_device, held, receipts_until) {
                 out.receipts
-                    .push((receipt.from_device, at, held, receipts_until));
+                    .push((receipt.from_device, at, receipt, receipts_until));
             }
         }
         out

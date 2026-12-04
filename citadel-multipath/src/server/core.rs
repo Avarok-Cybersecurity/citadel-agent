@@ -131,13 +131,55 @@ impl MailboxCore {
         )
     }
 
-    pub fn ack(&mut self, dev: DeviceId, up_to: Cursor) {
+    /// Removes `dev`'s items through `up_to`; returns their cursors, so a
+    /// persistent store deletes exactly what the rule removed.
+    pub fn ack(&mut self, dev: DeviceId, up_to: Cursor) -> Vec<Cursor> {
         let gone: Vec<Cursor> = match self.boxes.get(&dev) {
             Some(b) => b.items.range(..=up_to).map(|(c, _)| *c).collect(),
-            None => return,
+            None => return Vec::new(),
         };
-        for cursor in gone {
-            self.remove(dev, cursor);
+        for cursor in &gone {
+            self.remove(dev, *cursor);
+        }
+        gone
+    }
+
+    /// The last cursor handed out to `dev`, for a store that persists it.
+    pub fn last(&self, dev: DeviceId) -> Option<Cursor> {
+        self.boxes.get(&dev).map(|b| Cursor(b.last))
+    }
+
+    /// Rebuilds a device's box as a persistent store saved it: its key and
+    /// last cursor, then each item it still holds. A restore is not a
+    /// deposit: the items were admitted when they were deposited, so no quota
+    /// is checked, and a store whose quota was since lowered holds them until
+    /// they are acked or expire.
+    pub fn restore(
+        &mut self,
+        dev: DeviceId,
+        key: DeviceKey,
+        last: Cursor,
+        items: Vec<(Cursor, SealedEnvelope, Instant)>,
+    ) {
+        self.publish(dev, key);
+        let b = self.boxes.get_mut(&dev).expect("published above");
+        b.last = b.last.max(last.0);
+        for (cursor, env, expires_at) in items {
+            let bytes = item_bytes(&env);
+            b.last = b.last.max(cursor.0);
+            b.by_id.insert(env.header.id, cursor);
+            b.bytes += bytes;
+            b.items.insert(
+                cursor,
+                Item {
+                    env,
+                    expires_at,
+                    bytes,
+                },
+            );
+            self.by_expiry.insert((expires_at, dev, cursor));
+            self.total_items += 1;
+            self.total_bytes += bytes;
         }
     }
 

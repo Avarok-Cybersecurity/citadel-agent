@@ -109,6 +109,9 @@ pub enum Refusal {
     /// This server hosts no mailbox.
     #[n(4)]
     Unavailable,
+    /// The session sent more than its server's rate limit allows; try later.
+    #[n(5)]
+    RateLimited,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]

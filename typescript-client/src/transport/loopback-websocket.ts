@@ -16,4 +16,7 @@ export class LoopbackWebSocketTransport implements AgentTransport {
     reconnect(wasm: WasmTransportBindings): Promise<void> {
         return wasm.restart(this.url);
     }
+
+    /** The WASM client closed the socket; the installed agent is not this page's to end. */
+    async close(): Promise<void> {}
 }

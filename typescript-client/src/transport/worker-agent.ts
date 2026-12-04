@@ -95,6 +95,11 @@ export class WorkerAgentTransport implements AgentTransport {
         await wasm.restart_with_port(this.port);
     }
 
+    /** Ends the worker; a later `reconnect` starts a fresh agent. */
+    async close(): Promise<void> {
+        this.port?.close('the page closed the in-page agent');
+    }
+
     private start(): Promise<WorkerFramePort> {
         const worker = this.createWorker();
         const port = new WorkerFramePort(worker);

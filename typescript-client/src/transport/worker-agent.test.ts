@@ -183,6 +183,37 @@ describe('worker agent transport', () => {
         assert.match(closed[0], /outside the envelope/);
     });
 
+    it('ends the worker on close, so the store it holds is free for the next leader', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const closed: string[] = [];
+        wasm.ports[0].attach(() => {}, (why) => closed.push(why));
+        await transport.close();
+        assert.equal(worker.terminated, true);
+        assert.equal(closed.length, 1);
+        assert.throws(() => wasm.ports[0].send('x'), /closed/);
+    });
+
+    it('starts a fresh agent on reconnect after close, never re-binding the ended one', async () => {
+        let created = 0;
+        const transport = createAgentTransport({
+            kind: 'worker',
+            createWorker: () => { created += 1; const c = channel(); queueMicrotask(() => c.agent.postMessage({ kind: 'ready' })); return c.worker; },
+            agent: AGENT,
+            readyTimeoutMs: READY_TIMEOUT_MS,
+        });
+        const wasm = wasmRecorder();
+        await transport.connect(wasm);
+        await transport.close();
+        await transport.reconnect(wasm);
+        assert.equal(created, 2);
+        assert.notEqual(wasm.ports[0], wasm.ports[1]);
+    });
+
     it('re-binds the same live agent on reconnect instead of starting a second one', async () => {
         let created = 0;
         const { worker, agent } = channel();

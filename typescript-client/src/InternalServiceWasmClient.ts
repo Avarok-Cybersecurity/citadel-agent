@@ -243,6 +243,7 @@ export class InternalServiceWasmClient {
         if (this.wasmModule) {
             await this.wasmModule.close_connection();
         }
+        await this.config.transport.close();
 
         this.isConnected = false;
         this.currentCid = null;

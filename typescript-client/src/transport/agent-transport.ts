@@ -38,6 +38,12 @@ export interface AgentTransport {
     connect(wasm: WasmTransportBindings): Promise<void>;
     /** Bind it again after its link died (the UI's retry). */
     reconnect(wasm: WasmTransportBindings): Promise<void>;
+    /**
+     * Let the agent go, once the WASM client has closed its connection. An in-page agent ends
+     * with its worker, and the store lock with it, so the tab that leads next can start its own;
+     * the installed agent outlives every page, so there is nothing more to end.
+     */
+    close(): Promise<void>;
 }
 
 /**

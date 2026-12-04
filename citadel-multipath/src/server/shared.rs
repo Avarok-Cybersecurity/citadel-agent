@@ -50,8 +50,8 @@ impl MailboxStore for SharedMailbox {
         Ok(())
     }
 
-    async fn expire(&self, now: Instant) -> Result<Vec<Expired>, StoreError> {
-        Ok(self.core()?.expire(now))
+    async fn expire(&self, now: Instant, until: Instant) -> Result<Vec<Expired>, StoreError> {
+        Ok(self.core()?.expire(now, until).expired)
     }
 
     async fn publish(&self, dev: DeviceId, key: DeviceKey) -> Result<(), StoreError> {

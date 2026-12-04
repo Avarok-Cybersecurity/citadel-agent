@@ -2,17 +2,30 @@
 //! sharing. The in-memory stores wrap it; a SQL store enforces the same rules
 //! inside one transaction and is held to them by the same cases.
 
-use super::mailbox::{item_bytes, Expired, Quota, QuotaKind, StoreError};
+use super::mailbox::{Expired, Quota, QuotaKind, StoreError};
 use crate::ids::{Cid, Cursor, DeviceId, Instant, MessageId, Pointer};
-use crate::path::{Batch, Deposit, DeviceKey};
+use crate::path::{Batch, Deposit, DeviceKey, Held};
 use crate::wire::SealedEnvelope;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+mod persist;
+
 struct Item {
-    env: SealedEnvelope,
+    held: Held,
     expires_at: Instant,
     bytes: u64,
+}
+
+/// What one `expire` changed, so a persistent store writes exactly that.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Expiry {
+    /// A receipt per expired envelope, whether or not its sender has a box.
+    pub expired: Vec<Expired>,
+    /// Every item removed: envelopes and receipts.
+    pub removed: Vec<(DeviceId, Cursor)>,
+    /// The receipts left in senders' boxes, at the cursors they were given.
+    pub receipts: Vec<(DeviceId, Cursor, Held, Instant)>,
 }
 
 struct Box {
@@ -86,7 +99,8 @@ impl MailboxCore {
             let at = b.items[cursor].expires_at;
             return Ok(deposit(to, *cursor, at));
         }
-        let bytes = item_bytes(&env);
+        let held = Held::Envelope(env);
+        let bytes = held.bytes();
         let over = |which, cap| Err(StoreError::OverQuota { which, cap });
         if b.items.len() as u64 >= quota.device_items {
             return over(QuotaKind::DeviceItems, quota.device_items);
@@ -100,22 +114,37 @@ impl MailboxCore {
         if total_bytes.saturating_add(bytes) > quota.total_bytes {
             return over(QuotaKind::TotalBytes, quota.total_bytes);
         }
-        b.last += 1;
-        let cursor = Cursor(b.last);
-        b.by_id.insert(env.header.id, cursor);
+        let cursor = self.hold(to, held, expires_at).expect("the box exists");
+        Ok(deposit(to, cursor, expires_at))
+    }
+
+    /// Puts `held` in `dev`'s box at the next cursor, past any quota: the
+    /// caller decided it is admitted. `None` if `dev` has no box.
+    fn hold(&mut self, dev: DeviceId, held: Held, expires_at: Instant) -> Option<Cursor> {
+        let cursor = Cursor(self.boxes.get(&dev)?.last + 1);
+        self.insert(dev, cursor, held, expires_at);
+        Some(cursor)
+    }
+
+    fn insert(&mut self, dev: DeviceId, cursor: Cursor, held: Held, expires_at: Instant) {
+        let b = self.boxes.get_mut(&dev).expect("the box exists");
+        let bytes = held.bytes();
+        b.last = b.last.max(cursor.0);
+        if let Held::Envelope(env) = &held {
+            b.by_id.insert(env.header.id, cursor);
+        }
         b.bytes += bytes;
         b.items.insert(
             cursor,
             Item {
-                env,
+                held,
                 expires_at,
                 bytes,
             },
         );
-        self.by_expiry.insert((expires_at, to, cursor));
+        self.by_expiry.insert((expires_at, dev, cursor));
         self.total_items += 1;
         self.total_bytes += bytes;
-        Ok(deposit(to, cursor, expires_at))
     }
 
     pub fn take(&self, dev: DeviceId, after: Cursor, max: u32) -> Batch {
@@ -126,7 +155,7 @@ impl MailboxCore {
             b.items
                 .range(Cursor(after.0.saturating_add(1))..)
                 .take(max as usize)
-                .map(|(c, item)| (*c, item.env.clone()))
+                .map(|(c, item)| (*c, item.held.clone()))
                 .collect(),
         )
     }
@@ -144,60 +173,37 @@ impl MailboxCore {
         gone
     }
 
-    /// The last cursor handed out to `dev`, for a store that persists it.
-    pub fn last(&self, dev: DeviceId) -> Option<Cursor> {
-        self.boxes.get(&dev).map(|b| Cursor(b.last))
-    }
-
-    /// Rebuilds a device's box as a persistent store saved it: its key and
-    /// last cursor, then each item it still holds. A restore is not a
-    /// deposit: the items were admitted when they were deposited, so no quota
-    /// is checked, and a store whose quota was since lowered holds them until
-    /// they are acked or expire.
-    pub fn restore(
-        &mut self,
-        dev: DeviceId,
-        key: DeviceKey,
-        last: Cursor,
-        items: Vec<(Cursor, SealedEnvelope, Instant)>,
-    ) {
-        self.publish(dev, key);
-        let b = self.boxes.get_mut(&dev).expect("published above");
-        b.last = b.last.max(last.0);
-        for (cursor, env, expires_at) in items {
-            let bytes = item_bytes(&env);
-            b.last = b.last.max(cursor.0);
-            b.by_id.insert(env.header.id, cursor);
-            b.bytes += bytes;
-            b.items.insert(
-                cursor,
-                Item {
-                    env,
-                    expires_at,
-                    bytes,
-                },
-            );
-            self.by_expiry.insert((expires_at, dev, cursor));
-            self.total_items += 1;
-            self.total_bytes += bytes;
-        }
-    }
-
-    pub fn expire(&mut self, now: Instant) -> Vec<Expired> {
+    /// Removes everything due at `now`. Each expired envelope leaves a
+    /// receipt in its sender's box, held until `receipts_until` and admitted
+    /// past the quota: the envelope it stands for was counted, and is gone.
+    /// A receipt that expires leaves nothing.
+    pub fn expire(&mut self, now: Instant, receipts_until: Instant) -> Expiry {
         let due: Vec<(Instant, DeviceId, Cursor)> = self
             .by_expiry
             .iter()
             .take_while(|(at, _, _)| *at <= now)
             .copied()
             .collect();
-        due.into_iter()
-            .filter_map(|(_, dev, cursor)| self.remove(dev, cursor))
-            .map(|env| Expired {
+        let mut out = Expiry::default();
+        for (_, dev, cursor) in due {
+            let Some(held) = self.remove(dev, cursor) else {
+                continue;
+            };
+            out.removed.push((dev, cursor));
+            let Held::Envelope(env) = held else { continue };
+            let receipt = Expired {
                 id: env.header.id,
                 from_device: env.header.from_device,
                 to_device: env.header.to_device,
-            })
-            .collect()
+            };
+            out.expired.push(receipt);
+            let held = Held::Expired(receipt);
+            if let Some(at) = self.hold(receipt.from_device, held.clone(), receipts_until) {
+                out.receipts
+                    .push((receipt.from_device, at, held, receipts_until));
+            }
+        }
+        out
     }
 
     /// Items held for `dev`.
@@ -209,15 +215,17 @@ impl MailboxCore {
         self.total_items == 0
     }
 
-    fn remove(&mut self, dev: DeviceId, cursor: Cursor) -> Option<SealedEnvelope> {
+    fn remove(&mut self, dev: DeviceId, cursor: Cursor) -> Option<Held> {
         let b = self.boxes.get_mut(&dev)?;
         let item = b.items.remove(&cursor)?;
-        b.by_id.remove(&item.env.header.id);
+        if let Held::Envelope(env) = &item.held {
+            b.by_id.remove(&env.header.id);
+        }
         b.bytes -= item.bytes;
         self.by_expiry.remove(&(item.expires_at, dev, cursor));
         self.total_items -= 1;
         self.total_bytes -= item.bytes;
-        Some(item.env)
+        Some(item.held)
     }
 }
 

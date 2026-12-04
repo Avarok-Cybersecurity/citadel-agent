@@ -20,6 +20,9 @@ pub struct Inbound {
     pub received: Vec<Received>,
     /// Our envelopes the recipient device has now acknowledged.
     pub delivered: Vec<(DeviceId, MessageId)>,
+    /// Our envelopes the server's mailbox dropped unread when their TTL
+    /// passed: the sender's report for each turns into failed (part 3.3).
+    pub expired: Vec<(DeviceId, MessageId)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

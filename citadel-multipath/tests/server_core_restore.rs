@@ -4,7 +4,7 @@
 mod server;
 
 use citadel_multipath::memory::key_of;
-use citadel_multipath::server::MailboxCore;
+use citadel_multipath::server::{Expiry, MailboxCore};
 use citadel_multipath::{Cursor, Instant};
 use server::{dev, env, ROOMY};
 
@@ -43,7 +43,12 @@ fn a_restored_box_keeps_its_cursor_and_items_and_ack_names_what_it_removed() {
         restored.ack(dev(2), Cursor(9)),
         vec![Cursor(2), Cursor(3), Cursor(4)]
     );
-    assert_eq!(restored.expire(Instant(1_000)), vec![]);
+    let nothing = restored.expire(Instant(1_000), Instant(9_000));
+    assert_eq!(
+        nothing,
+        Expiry::default(),
+        "an ack leaves nothing to expire"
+    );
 }
 
 #[test]

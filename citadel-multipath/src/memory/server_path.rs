@@ -59,7 +59,8 @@ impl ServerPath for MemServerPath {
         self.up()?;
         let state = self.server.0.borrow();
         let mut core = state.mailbox.0.borrow_mut();
-        core.expire(state.clock.now());
+        let now = state.clock.now();
+        core.expire(now, now.plus(state.limits.max_ttl_ms));
         Ok(core.take(self.device, after, max))
     }
 

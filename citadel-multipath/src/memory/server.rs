@@ -106,7 +106,7 @@ impl MemServer {
         let state = self.0.borrow();
         let now = state.clock.now();
         let mut core = state.mailbox.0.borrow_mut();
-        core.expire(now);
+        core.expire(now, now.plus(state.limits.max_ttl_ms));
         core.deposit(to, env, expires_at(now, ttl, state.limits.max_ttl_ms))
     }
 }

@@ -3,7 +3,8 @@
 use crate::ids::{Cid, Cursor, DeviceId, Instant, Pointer, Ttl};
 use crate::link::{FrameLink, LinkError};
 use crate::plan::Presence;
-use crate::wire::SealedEnvelope;
+use crate::server::Expired;
+use crate::wire::{encode_versioned, SealedEnvelope};
 use alloc::vec::Vec;
 use minicbor::{Decode, Encode};
 
@@ -51,10 +52,32 @@ pub enum RelayOutcome {
     Stored(#[n(0)] Deposit),
 }
 
+/// One item a device's mailbox holds: an envelope sealed to it, or the
+/// server's receipt that one of this device's own deposits expired unread
+/// (part 3.3). Receipts are taken and acked like envelopes, so a crash
+/// between take and ack delivers them again.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum Held {
+    #[n(0)]
+    Envelope(#[n(0)] SealedEnvelope),
+    #[n(1)]
+    Expired(#[n(0)] Expired),
+}
+
+impl Held {
+    /// What the item counts against the mailbox's byte totals: its encoding.
+    pub fn bytes(&self) -> u64 {
+        match self {
+            Held::Envelope(env) => env.to_frame().0.len() as u64,
+            Held::Expired(receipt) => encode_versioned(receipt).len() as u64,
+        }
+    }
+}
+
 /// Items taken from this device's mailbox, in cursor order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
 #[cbor(transparent)]
-pub struct Batch(#[n(0)] pub Vec<(Cursor, SealedEnvelope)>);
+pub struct Batch(#[n(0)] pub Vec<(Cursor, Held)>);
 
 /// To the central server: relay, presence, device directory, mailbox.
 ///

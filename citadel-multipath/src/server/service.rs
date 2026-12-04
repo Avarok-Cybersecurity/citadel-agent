@@ -164,12 +164,14 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
         Ok(deposit)
     }
 
-    /// Purge what has expired, telling each live sender. A sender that is not
-    /// connected learns it from its own outbox's clock (`Event::Expired`).
+    /// Purge what has expired. Each expired envelope leaves a receipt in its
+    /// sender device's mailbox (part 3.3), held as long as the longest TTL;
+    /// a sender that is connected is also told at once.
     pub async fn expire(&self) -> Result<Vec<Expired>, Refusal> {
+        let now = self.clock.now();
         let expired = self
             .store
-            .expire(self.clock.now())
+            .expire(now, now.plus(self.limits.max_ttl_ms))
             .await
             .map_err(Refusal::Store)?;
         for receipt in &expired {

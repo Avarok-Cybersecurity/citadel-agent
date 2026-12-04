@@ -9,7 +9,7 @@ pub mod service;
 #[cfg(feature = "std")]
 mod shared;
 
-pub use self::core::MailboxCore;
+pub use self::core::{Expiry, MailboxCore};
 pub use mailbox::{
     expires_at, item_bytes, Expired, MailboxLimits, MailboxStore, Quota, QuotaKind, StoreError,
 };

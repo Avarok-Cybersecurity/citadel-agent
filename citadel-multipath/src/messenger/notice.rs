@@ -6,7 +6,7 @@ use super::{Clock, Entropy, Messenger};
 use crate::ids::{Cursor, Instant, MessageId};
 use crate::link::LinkError;
 use crate::outbox::OutboxStore;
-use crate::path::{PeerPath, SealedNotice, ServerPath};
+use crate::path::{Held, PeerPath, SealedNotice, ServerPath};
 use crate::state::{AccountState, DeviceCrypto};
 use crate::wire::decode_versioned;
 use alloc::vec::Vec;
@@ -92,9 +92,18 @@ where
             if batch.0.is_empty() {
                 break;
             }
-            for (cursor, env) in batch.0 {
+            for (cursor, held) in batch.0 {
                 after = after.max(cursor);
-                let waits_on = self.accept_envelope(&env, &mut inbound).await?;
+                let waits_on = match held {
+                    Held::Envelope(env) => self.accept_envelope(&env, &mut inbound).await?,
+                    Held::Expired(receipt) => {
+                        if receipt.from_device != self.me {
+                            return Err(RecvError::Misaddressed(receipt.from_device));
+                        }
+                        inbound.expired.push((receipt.to_device, receipt.id));
+                        None
+                    }
+                };
                 self.taken.insert(cursor, waits_on);
             }
         }

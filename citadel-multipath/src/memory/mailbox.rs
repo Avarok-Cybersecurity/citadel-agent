@@ -45,8 +45,8 @@ impl MailboxStore for MemMailbox {
         Ok(())
     }
 
-    async fn expire(&self, now: Instant) -> Result<Vec<Expired>, StoreError> {
-        Ok(self.0.borrow_mut().expire(now))
+    async fn expire(&self, now: Instant, until: Instant) -> Result<Vec<Expired>, StoreError> {
+        Ok(self.0.borrow_mut().expire(now, until).expired)
     }
 
     async fn publish(&self, dev: DeviceId, key: DeviceKey) -> Result<(), StoreError> {

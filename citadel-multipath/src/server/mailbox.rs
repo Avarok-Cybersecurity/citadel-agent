@@ -3,7 +3,7 @@
 //! the operator states (PCND: none of them has a default).
 
 use crate::ids::{Cid, Cursor, DeviceId, Instant, MessageId, Ttl};
-use crate::path::{Batch, Deposit, DeviceKey};
+use crate::path::{Batch, Deposit, DeviceKey, Held};
 use crate::wire::SealedEnvelope;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -83,7 +83,7 @@ pub fn expires_at(now: Instant, sender_ttl: Option<Ttl>, max_ttl_ms: u64) -> Ins
 /// The bytes a deposit counts against the quota: its encoded frame, which
 /// every store can measure the same way.
 pub fn item_bytes(env: &SealedEnvelope) -> u64 {
-    env.to_frame().0.len() as u64
+    Held::Envelope(env.clone()).bytes()
 }
 
 /// Where the mailbox and the device directory are kept. Each operation is
@@ -99,7 +99,15 @@ pub trait MailboxStore {
     async fn take(&self, dev: DeviceId, after: Cursor, max: u32) -> Result<Batch, StoreError>;
     /// Deletes everything at or below `up_to`, atomically.
     async fn ack(&self, dev: DeviceId, up_to: Cursor) -> Result<(), StoreError>;
-    async fn expire(&self, now: Instant) -> Result<Vec<Expired>, StoreError>;
+    /// Removes every item whose expiry is at or before `now`. Each expired
+    /// envelope leaves a receipt in its sender device's mailbox, if that
+    /// device has one, held until `receipts_until`; a receipt that expires
+    /// leaves nothing. Returns a receipt per expired envelope.
+    async fn expire(
+        &self,
+        now: Instant,
+        receipts_until: Instant,
+    ) -> Result<Vec<Expired>, StoreError>;
     /// Records `dev`'s published key, replacing an earlier one.
     async fn publish(&self, dev: DeviceId, key: DeviceKey) -> Result<(), StoreError>;
     /// Every device of `cid` that published a key.

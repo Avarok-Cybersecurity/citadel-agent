@@ -2,7 +2,7 @@
 //!
 //! Adapters, not yet wired into the session: a peer channel becomes a
 //! `PeerPath`, and the C2S channel a `ServerPath` that speaks the workspace
-//! server's relay, directory and mailbox operations (`C2sServerPath`). Device
+//! server's forwarding, directory and mailbox operations (`C2sServerPath`). Device
 //! identity is the CID with slot 0, because the SDK keeps one session per CID
 //! until device-keyed sessions land.
 

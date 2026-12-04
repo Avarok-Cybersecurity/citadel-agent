@@ -4,9 +4,9 @@
 use super::recv::{Inbound, RecvError};
 use super::{Clock, Entropy, Messenger};
 use crate::ids::{Cursor, Instant, MessageId};
-use crate::link::LinkError;
+use crate::link::{FrameLink, LinkError};
 use crate::outbox::OutboxStore;
-use crate::path::{Held, PeerPath, SealedNotice, ServerPath};
+use crate::path::{Held, Mailbox, PeerPath, SealedNotice, ServerPath};
 use crate::state::{AccountState, DeviceCrypto};
 use crate::wire::decode_versioned;
 use alloc::vec::Vec;
@@ -110,7 +110,17 @@ where
         self.ack_mailbox().await?;
         Ok(inbound)
     }
+}
 
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    S: FrameLink + Mailbox,
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
     /// Ack the mailbox up to the highest cursor below which nothing is still
     /// waiting for a commit. Take never deletes, so until then a crash means
     /// the same items are taken again and absorbed as duplicates.

@@ -15,7 +15,6 @@ pub enum AckError {
 
 impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
 where
-    S: ServerPath,
     P: PeerPath,
     A: AccountState,
     C: DeviceCrypto,
@@ -46,7 +45,17 @@ where
         }
         Err(StateError::Conflict)
     }
+}
 
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    S: ServerPath,
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
     /// Tell `to` that everything it sent us up to `up_to` is kept.
     ///
     /// An ack that cannot go out now is not queued: the sender retries the

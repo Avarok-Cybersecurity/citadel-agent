@@ -8,8 +8,8 @@ use super::store::MemClock;
 use crate::ids::{DeviceId, Instant, Ttl};
 use crate::link::{Frame, FrameLink, LinkHealth};
 use crate::messenger::Clock;
-use crate::path::{Deposit, DeviceKey, ServerPath};
-use crate::server::{expires_at, MailboxLimits, StoreError};
+use crate::path::{Deposit, DeviceKey, Forwarder};
+use crate::server::{MailboxLimits, StoreError};
 use crate::wire::SealedEnvelope;
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
@@ -105,9 +105,9 @@ impl MemServer {
     ) -> Result<Deposit, StoreError> {
         let state = self.0.borrow();
         let now = state.clock.now();
-        let mut core = state.mailbox.0.borrow_mut();
-        core.expire(now, now.plus(state.limits.max_ttl_ms));
-        core.deposit(to, env, expires_at(now, ttl, state.limits.max_ttl_ms))
+        state
+            .mailbox
+            .deposit_at(now, state.limits.max_ttl_ms, to, env, ttl)
     }
 }
 
@@ -132,10 +132,10 @@ impl MemServerPath {
 impl FrameLink for MemServerPath {
     type Error = MemError;
 
-    /// A raw frame to the server is a relay to whoever it is addressed to.
+    /// A raw frame to the server is forwarded to whoever it is addressed to.
     async fn send(&mut self, frame: Frame) -> Result<(), MemError> {
         let env = SealedEnvelope::from_frame(&frame).map_err(|_| MemError::Down)?;
-        self.relay(env.header.to_device, env).await.map(|_| ())
+        self.forward(env.header.to_device, env).await.map(|_| ())
     }
 
     async fn recv(&mut self) -> Result<Frame, MemError> {

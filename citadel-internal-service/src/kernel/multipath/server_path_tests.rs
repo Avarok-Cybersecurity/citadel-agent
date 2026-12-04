@@ -6,7 +6,7 @@ use super::tests::{linked, Link};
 use super::{C2sError, C2sServerPath};
 use citadel_multipath::memory::MemMailbox;
 use citadel_multipath::memory::{key_of, MemClock, MemCrypto};
-use citadel_multipath::path::{RelayOutcome, ServerPath};
+use citadel_multipath::path::{Directory, ForwardOutcome, Forwarder, Mailbox};
 use citadel_multipath::server::{
     MailboxLimits, NoDepositNotifier, Quota, QuotaKind, Refusal, Router, Service, StoreError,
 };
@@ -153,8 +153,8 @@ async fn an_envelope_relayed_during_a_call_waits_for_recv() {
         let mut bob = connect(&server, dev(2));
         bob.publish(key_of(dev(2))).await.expect("published");
         let mut alice = connect(&server, dev(1));
-        let outcome = alice.relay(dev(2), sealed(dev(1), dev(2), 1)).await;
-        assert_eq!(outcome, Ok(RelayOutcome::Forwarded));
+        let outcome = alice.forward(dev(2), sealed(dev(1), dev(2), 1)).await;
+        assert_eq!(outcome, Ok(ForwardOutcome::Forwarded));
         bob.devices(Cid(1))
             .await
             .expect("a call while the relay is in flight");
@@ -188,6 +188,30 @@ async fn a_reply_to_another_call_is_not_taken_for_this_one() {
     };
     let (asked, ()) = futures::join!(path.ack(Cursor(1)), answering);
     assert_eq!(asked, Err(C2sError::Refused(Refusal::Malformed)));
+}
+
+/// The adapter and the server service together are a conforming `Mailbox`.
+#[tokio::test]
+async fn the_c2s_path_is_a_conforming_mailbox() {
+    use citadel_multipath::conformance::mailbox::{full_suite, Fresh};
+    use citadel_multipath::server::MailboxStore;
+    local(full_suite(|| {
+        let server = service(8);
+        let published =
+            futures::FutureExt::now_or_never(server.store.publish(dev(2), key_of(dev(2))));
+        published.expect("in memory, at once").expect("publish");
+        let clock = server.clock.clone();
+        Fresh {
+            sender: connect(&server, dev(1)),
+            owner: connect(&server, dev(2)),
+            from: dev(1),
+            to: dev(2),
+            advance: Box::new(move |ms| clock.advance(ms)),
+            max_ttl_ms: server.limits.max_ttl_ms,
+            device_items: 8,
+        }
+    }))
+    .await;
 }
 
 pub(super) fn sealed(

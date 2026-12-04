@@ -42,10 +42,10 @@ pub struct Deposit {
     pub expires_at: Instant,
 }
 
-/// What the server did with a relay: forwarded it live, or decided the device
-/// is offline and deposited it (M5).
+/// What a forwarder did with an envelope: handed it to the device live, or
+/// decided the device is offline and deposited it (M5).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Encode, Decode)]
-pub enum RelayOutcome {
+pub enum ForwardOutcome {
     #[n(0)]
     Forwarded,
     #[n(1)]
@@ -88,16 +88,31 @@ impl Held {
 #[cbor(transparent)]
 pub struct Batch(#[n(0)] pub Vec<(Cursor, Held)>);
 
-/// To the central server: relay, presence, device directory, mailbox.
-///
-/// Frames the server relays TO this device arrive through `recv`.
-pub trait ServerPath: FrameLink {
-    async fn relay(
+/// Hands an envelope to its device now if the device is reachable, and
+/// deposits it in the device's mailbox if not (M5). "Relay" is kept for the
+/// SDK's transports (`P2pPath::Turn`, `P2pPath::ServerRelay`); this is not one.
+pub trait Forwarder {
+    type Error: LinkError;
+    async fn forward(
         &mut self,
         to: DeviceId,
         env: SealedEnvelope,
-    ) -> Result<RelayOutcome, Self::Error>;
+    ) -> Result<ForwardOutcome, Self::Error>;
+}
+
+/// The device directory: every device of an account, with keys and presence.
+pub trait Directory {
+    type Error: LinkError;
     async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, Self::Error>;
+}
+
+/// Store-and-forward for devices that are not reachable now. Deposits go to
+/// any device; `take` and `ack` act on the caller's own device's mailbox.
+///
+/// No link is required: the in-page agent's local store, a tenant's Durable
+/// Object, a self-hosted server or anything else can be a mailbox.
+pub trait Mailbox {
+    type Error: LinkError;
     /// Idempotent on the envelope's `MessageId`.
     async fn deposit(
         &mut self,
@@ -109,6 +124,13 @@ pub trait ServerPath: FrameLink {
     async fn take(&mut self, after: Cursor, max: u32) -> Result<Batch, Self::Error>;
     async fn ack(&mut self, up_to: Cursor) -> Result<(), Self::Error>;
 }
+
+/// A connection to a server that offers every capability: forwarding, the
+/// directory and the mailbox, plus the frames forwarded TO this device, which
+/// arrive through `recv`. Implemented for anything that has all four.
+pub trait ServerPath: FrameLink + Forwarder + Directory + Mailbox {}
+
+impl<T: FrameLink + Forwarder + Directory + Mailbox> ServerPath for T {}
 
 /// Where the notification subsystem reaches a device (Web Push, APNs, FCM).
 #[derive(Clone, Debug, PartialEq, Eq)]

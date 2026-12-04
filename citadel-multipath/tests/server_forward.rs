@@ -2,7 +2,7 @@
 
 mod server;
 
-use citadel_multipath::path::{DeviceKey, RelayOutcome};
+use citadel_multipath::path::{DeviceKey, ForwardOutcome};
 use citadel_multipath::plan::Presence;
 use citadel_multipath::server::{
     is_server_frame, refuse, Answer, Conversation, Op, Refusal, ServerFrame,
@@ -18,8 +18,8 @@ fn answer(frame: ServerFrame) -> Result<Answer, Refusal> {
     }
 }
 
-fn relay(s: &mut Server, n: u8) -> Result<Answer, Refusal> {
-    let op = Op::Relay {
+fn forward(s: &mut Server, n: u8) -> Result<Answer, Refusal> {
+    let op = Op::Forward {
         to: dev(2),
         env: env(dev(1), dev(2), n, None, 8),
         conversation: Conversation::Direct,
@@ -32,12 +32,12 @@ fn a_relay_to_a_live_device_is_forwarded_and_stores_nothing() {
     let mut s = Server::new(ROOMY);
     s.online(dev(2), true);
     assert_eq!(
-        relay(&mut s, 1),
-        Ok(Answer::Relayed(RelayOutcome::Forwarded))
+        forward(&mut s, 1),
+        Ok(Answer::Forwarded(ForwardOutcome::Forwarded))
     );
     let forwarded = s.service.router.forwarded.borrow();
     assert!(
-        matches!(forwarded[&dev(2)].as_slice(), [ServerFrame::Relayed(e)] if e.header.id.0 == [1; 16])
+        matches!(forwarded[&dev(2)].as_slice(), [ServerFrame::Forwarded(e)] if e.header.id.0 == [1; 16])
     );
     assert_eq!(s.service.store.len(dev(2)), 0);
     assert!(s.told().is_empty(), "a live device is not woken");
@@ -46,8 +46,8 @@ fn a_relay_to_a_live_device_is_forwarded_and_stores_nothing() {
 #[test]
 fn a_relay_to_an_offline_device_is_stored_and_wakes_it() {
     let mut s = Server::new(ROOMY);
-    match relay(&mut s, 1) {
-        Ok(Answer::Relayed(RelayOutcome::Stored(d))) => assert_eq!(d.pointer.cursor, Cursor(1)),
+    match forward(&mut s, 1) {
+        Ok(Answer::Forwarded(ForwardOutcome::Stored(d))) => assert_eq!(d.pointer.cursor, Cursor(1)),
         other => panic!("{other:?}"),
     }
     assert_eq!(s.service.store.len(dev(2)), 1);
@@ -60,7 +60,7 @@ fn a_relay_to_an_offline_device_is_stored_and_wakes_it() {
 fn every_deposit_for_an_offline_device_is_told_with_its_cursor() {
     let mut s = Server::new(ROOMY);
     for n in 1..=3 {
-        relay(&mut s, n).expect("stored");
+        forward(&mut s, n).expect("stored");
     }
     let cursors: Vec<u64> = s
         .told()
@@ -94,7 +94,7 @@ fn a_deposit_for_a_live_device_does_not_wake_it() {
 #[test]
 fn an_ack_is_told_to_the_notifier() {
     let mut s = Server::new(ROOMY);
-    relay(&mut s, 1).expect("stored");
+    forward(&mut s, 1).expect("stored");
     answer(s.call(dev(2), Op::Ack { up_to: Cursor(1) })).expect("acked");
     assert_eq!(s.told().last(), Some(&Told::Acked(dev(2), Cursor(1))));
 }
@@ -104,7 +104,7 @@ fn nobody_deposits_or_relays_in_another_devices_name() {
     let mut s = Server::new(ROOMY);
     let spoofed = env(dev(3), dev(2), 1, None, 8);
     for op in [
-        Op::Relay {
+        Op::Forward {
             to: dev(2),
             env: spoofed.clone(),
             conversation: Conversation::Direct,
@@ -131,7 +131,7 @@ fn nobody_deposits_or_relays_in_another_devices_name() {
 #[test]
 fn a_device_takes_and_acks_only_its_own_mailbox() {
     let mut s = Server::new(ROOMY);
-    relay(&mut s, 1).expect("stored for 2");
+    forward(&mut s, 1).expect("stored for 2");
     match answer(s.call(
         dev(3),
         Op::Take {
@@ -192,7 +192,7 @@ fn only_tagged_requests_are_answered() {
         "workspace JSON is not ours"
     );
     assert!(block_on(s.service.handle(dev(1), br#"{"Request":{}}"#)).is_none());
-    let relayed = ServerFrame::Relayed(env(dev(1), dev(2), 1, None, 8)).encode();
+    let relayed = ServerFrame::Forwarded(env(dev(1), dev(2), 1, None, 8)).encode();
     assert!(is_server_frame(&relayed));
     assert!(
         block_on(s.service.handle(dev(1), &relayed)).is_none(),
@@ -203,7 +203,7 @@ fn only_tagged_requests_are_answered() {
 #[test]
 fn the_notifier_is_told_whose_conversation_a_deposit_is() {
     let mut s = Server::new(ROOMY);
-    let op = Op::Relay {
+    let op = Op::Forward {
         to: dev(2),
         env: env(dev(1), dev(2), 1, None, 8),
         conversation: Conversation::Group,
@@ -230,6 +230,6 @@ fn a_server_without_a_mailbox_refuses_requests_and_nothing_else() {
             answer: Err(Refusal::Unavailable)
         })
     );
-    let relayed = ServerFrame::Relayed(env(dev(1), dev(2), 1, None, 8)).encode();
+    let relayed = ServerFrame::Forwarded(env(dev(1), dev(2), 1, None, 8)).encode();
     assert_eq!(refuse(&relayed, Refusal::Unavailable), None);
 }

@@ -1,16 +1,19 @@
-//! The C2S channel as a `ServerPath`: each operation is a tagged request the
+//! The C2S channel as a `ServerPath`, one capability at a time (`Forwarder`,
+//! `Directory`, `Mailbox`): each operation is a tagged request the
 //! workspace server answers on the same channel (citadel-multipath
 //! `server::proto`).
 //!
 //! One request is in flight at a time (`&mut self`). While it waits, the
-//! channel may also bring envelopes other devices relayed here and expiry
+//! channel may also bring envelopes other devices forwarded here and expiry
 //! receipts; those are kept, in order, for `recv` and `take_receipts`.
 //!
 //! The link must carry only server frames: whoever splits the C2S stream
 //! hands this path the frames `is_server_frame` accepts, and the rest to the
 //! workspace protocol. A foreign frame here is a wiring fault and is reported.
 
-use citadel_multipath::path::{Batch, Deposit, DeviceKey, DeviceSet, RelayOutcome, ServerPath};
+use citadel_multipath::path::{
+    Batch, Deposit, DeviceKey, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox,
+};
 use citadel_multipath::server::{Answer, Conversation, Expired, Op, Refusal, ServerFrame};
 use citadel_multipath::wire::SealedEnvelope;
 use citadel_multipath::{Cid, Cursor, DeviceId, Frame, FrameLink, LinkError, LinkHealth, Ttl};
@@ -42,7 +45,7 @@ impl<E: LinkError> LinkError for C2sError<E> {
 pub struct C2sServerPath<L> {
     link: L,
     next_id: u64,
-    relayed: VecDeque<Frame>,
+    forwarded: VecDeque<Frame>,
     receipts: Vec<Expired>,
 }
 
@@ -51,7 +54,7 @@ impl<L> C2sServerPath<L> {
         Self {
             link,
             next_id: 0,
-            relayed: VecDeque::new(),
+            forwarded: VecDeque::new(),
             receipts: Vec::new(),
         }
     }
@@ -81,8 +84,8 @@ impl<L: FrameLink> C2sServerPath<L> {
         let frame = self.link.recv().await.map_err(C2sError::Link)?;
         match ServerFrame::decode(&frame.0) {
             Ok(ServerFrame::Reply { id, answer }) => Ok(Read::Reply(id, answer)),
-            Ok(ServerFrame::Relayed(env)) => {
-                self.relayed.push_back(env.to_frame());
+            Ok(ServerFrame::Forwarded(env)) => {
+                self.forwarded.push_back(env.to_frame());
                 Ok(Read::Kept)
             }
             Ok(ServerFrame::Expired(receipt)) => {
@@ -121,17 +124,17 @@ fn unexpected<E>(answer: &Answer) -> C2sError<E> {
 impl<L: FrameLink> FrameLink for C2sServerPath<L> {
     type Error = C2sError<L::Error>;
 
-    /// A raw envelope sent to the server is a relay to its recipient.
-    async fn send(&mut self, frame: Frame) -> Result<(), Self::Error> {
+    /// A raw envelope sent to the server is forwarded to its recipient.
+    async fn send(&mut self, frame: Frame) -> Result<(), C2sError<L::Error>> {
         let env = SealedEnvelope::from_frame(&frame)
             .map_err(|e| C2sError::Protocol(format!("not an envelope: {e:?}")))?;
-        self.relay(env.header.to_device, env).await.map(|_| ())
+        self.forward(env.header.to_device, env).await.map(|_| ())
     }
 
-    /// The next envelope relayed to this device.
+    /// The next envelope forwarded to this device.
     async fn recv(&mut self) -> Result<Frame, Self::Error> {
         loop {
-            if let Some(frame) = self.relayed.pop_front() {
+            if let Some(frame) = self.forwarded.pop_front() {
                 return Ok(frame);
             }
             self.read().await?;
@@ -143,38 +146,48 @@ impl<L: FrameLink> FrameLink for C2sServerPath<L> {
     }
 }
 
-impl<L: FrameLink> ServerPath for C2sServerPath<L> {
-    async fn relay(
+impl<L: FrameLink> Forwarder for C2sServerPath<L> {
+    type Error = C2sError<L::Error>;
+
+    async fn forward(
         &mut self,
         to: DeviceId,
         env: SealedEnvelope,
-    ) -> Result<RelayOutcome, Self::Error> {
+    ) -> Result<ForwardOutcome, C2sError<L::Error>> {
         match self
-            .call(Op::Relay {
+            .call(Op::Forward {
                 to,
                 env,
                 conversation: MESSENGER_SENDS,
             })
             .await?
         {
-            Answer::Relayed(outcome) => Ok(outcome),
+            Answer::Forwarded(outcome) => Ok(outcome),
             other => Err(unexpected(&other)),
         }
     }
+}
 
-    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, Self::Error> {
+impl<L: FrameLink> Directory for C2sServerPath<L> {
+    type Error = C2sError<L::Error>;
+
+    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, C2sError<L::Error>> {
         match self.call(Op::Devices { cid }).await? {
             Answer::Devices(set) => Ok(set),
             other => Err(unexpected(&other)),
         }
     }
+}
+
+impl<L: FrameLink> Mailbox for C2sServerPath<L> {
+    type Error = C2sError<L::Error>;
 
     async fn deposit(
         &mut self,
         to: DeviceId,
         env: SealedEnvelope,
         ttl: Option<Ttl>,
-    ) -> Result<Deposit, Self::Error> {
+    ) -> Result<Deposit, C2sError<L::Error>> {
         match self
             .call(Op::Deposit {
                 to,
@@ -189,14 +202,14 @@ impl<L: FrameLink> ServerPath for C2sServerPath<L> {
         }
     }
 
-    async fn take(&mut self, after: Cursor, max: u32) -> Result<Batch, Self::Error> {
+    async fn take(&mut self, after: Cursor, max: u32) -> Result<Batch, C2sError<L::Error>> {
         match self.call(Op::Take { after, max }).await? {
             Answer::Taken(batch) => Ok(batch),
             other => Err(unexpected(&other)),
         }
     }
 
-    async fn ack(&mut self, up_to: Cursor) -> Result<(), Self::Error> {
+    async fn ack(&mut self, up_to: Cursor) -> Result<(), C2sError<L::Error>> {
         match self.call(Op::Ack { up_to }).await? {
             Answer::Acked => Ok(()),
             other => Err(unexpected(&other)),

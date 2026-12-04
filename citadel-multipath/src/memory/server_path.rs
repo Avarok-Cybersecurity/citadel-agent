@@ -1,15 +1,24 @@
-//! The in-memory server's side of `ServerPath`: relay, directory, mailbox.
+//! The in-memory server's capabilities, one trait at a time: forwarding, the
+//! directory, the mailbox.
 
 use super::link::{carries, MemError};
 use super::server::MemServerPath;
 use crate::ids::{Cid, Cursor, DeviceId, Ttl};
 use crate::messenger::Clock;
-use crate::path::{Batch, Deposit, DeviceEntry, DeviceSet, RelayOutcome, ServerPath};
+use crate::path::{
+    Batch, Deposit, DeviceEntry, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox,
+};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
 
-impl ServerPath for MemServerPath {
-    async fn relay(&mut self, to: DeviceId, env: SealedEnvelope) -> Result<RelayOutcome, MemError> {
+impl Forwarder for MemServerPath {
+    type Error = MemError;
+
+    async fn forward(
+        &mut self,
+        to: DeviceId,
+        env: SealedEnvelope,
+    ) -> Result<ForwardOutcome, MemError> {
         self.up()?;
         let live = self
             .server
@@ -21,14 +30,18 @@ impl ServerPath for MemServerPath {
             .map(|d| d.inbox.clone());
         if let Some(inbox) = live {
             inbox.borrow_mut().push(env.to_frame());
-            return Ok(RelayOutcome::Forwarded);
+            return Ok(ForwardOutcome::Forwarded);
         }
         let ttl = env.header.ttl;
         self.server
             .deposit(to, env, ttl)
-            .map(RelayOutcome::Stored)
+            .map(ForwardOutcome::Stored)
             .map_err(MemError::Refused)
     }
+}
+
+impl Directory for MemServerPath {
+    type Error = MemError;
 
     async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, MemError> {
         self.up()?;
@@ -44,6 +57,10 @@ impl ServerPath for MemServerPath {
         });
         Ok(DeviceSet(entries.collect()))
     }
+}
+
+impl Mailbox for MemServerPath {
+    type Error = MemError;
 
     async fn deposit(
         &mut self,
@@ -58,10 +75,10 @@ impl ServerPath for MemServerPath {
     async fn take(&mut self, after: Cursor, max: u32) -> Result<Batch, MemError> {
         self.up()?;
         let state = self.server.0.borrow();
-        let mut core = state.mailbox.0.borrow_mut();
         let now = state.clock.now();
-        core.expire(now, now.plus(state.limits.max_ttl_ms));
-        Ok(core.take(self.device, after, max))
+        Ok(state
+            .mailbox
+            .take_at(now, state.limits.max_ttl_ms, self.device, after, max))
     }
 
     async fn ack(&mut self, up_to: Cursor) -> Result<(), MemError> {

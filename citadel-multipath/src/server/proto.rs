@@ -1,5 +1,5 @@
 //! The server operations on the wire: what a device's C2S channel carries for
-//! relay, the device directory and the mailbox (part 2.3), beside whatever
+//! forwarding, the device directory and the mailbox (part 2.3), beside whatever
 //! else that channel carries.
 //!
 //! Every frame starts with `SERVER_FRAME_TAG`, then the versioned CBOR of
@@ -8,7 +8,7 @@
 
 use super::mailbox::{Expired, StoreError};
 use crate::ids::{Cid, Cursor, DeviceId, Ttl};
-use crate::path::{Batch, Deposit, DeviceKey, DeviceSet, RelayOutcome};
+use crate::path::{Batch, Deposit, DeviceKey, DeviceSet, ForwardOutcome};
 use crate::wire::{decode_versioned, encode_versioned, SealedEnvelope, WireError};
 use alloc::vec::Vec;
 use minicbor::{Decode, Encode};
@@ -29,7 +29,7 @@ pub enum Conversation {
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum Op {
     #[n(0)]
-    Relay {
+    Forward {
         #[n(0)]
         to: DeviceId,
         #[n(1)]
@@ -76,7 +76,7 @@ pub enum Op {
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum Answer {
     #[n(0)]
-    Relayed(#[n(0)] RelayOutcome),
+    Forwarded(#[n(0)] ForwardOutcome),
     #[n(1)]
     Devices(#[n(0)] DeviceSet),
     #[n(2)]
@@ -130,9 +130,9 @@ pub enum ServerFrame {
         #[n(1)]
         answer: Result<Answer, Refusal>,
     },
-    /// An envelope another device relayed to this one, live.
+    /// An envelope another device forwarded to this one, live.
     #[n(2)]
-    Relayed(#[n(0)] SealedEnvelope),
+    Forwarded(#[n(0)] SealedEnvelope),
     /// One of this device's deposits expired before its recipient acked it.
     #[n(3)]
     Expired(#[n(0)] Expired),

@@ -1,5 +1,5 @@
 //! The server's half of `ServerPath` (part 3): the mailbox, the device
-//! directory and relay, as a pure service over a store, the live sessions and
+//! directory and forwarding, as a pure service over a store, the live sessions and
 //! a notifier. A workspace server hosts it on each device's C2S channel.
 
 mod core;

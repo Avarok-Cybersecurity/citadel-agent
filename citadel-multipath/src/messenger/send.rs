@@ -21,7 +21,7 @@ pub struct SendOpts {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Direct,
-    Relay,
+    Forward,
 }
 
 /// Where one device's copy stands when `send` returns. Delivery itself is

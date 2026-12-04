@@ -6,7 +6,7 @@ use super::mailbox::{expires_at, Expired, MailboxLimits, MailboxStore};
 use super::proto::{Answer, Conversation, Op, Refusal, ServerFrame};
 use crate::ids::{Cursor, DeviceId, Instant};
 use crate::messenger::Clock;
-use crate::path::{DeviceEntry, DeviceSet, RelayOutcome};
+use crate::path::{DeviceEntry, DeviceSet, ForwardOutcome};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
 use alloc::vec::Vec;
@@ -66,13 +66,15 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
 
     async fn answer(&self, session: DeviceId, op: Op) -> Result<Answer, Refusal> {
         match op {
-            Op::Relay {
+            Op::Forward {
                 to,
                 env,
                 conversation,
             } => {
                 owned(session, to, &env)?;
-                self.relay(to, env, conversation).await.map(Answer::Relayed)
+                self.forward(to, env, conversation)
+                    .await
+                    .map(Answer::Forwarded)
             }
             Op::Deposit {
                 to,
@@ -123,23 +125,23 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
 
     /// Live if the device has a session that takes the frame; otherwise the
     /// server decides it is offline and deposits (M5).
-    async fn relay(
+    async fn forward(
         &self,
         to: DeviceId,
         env: SealedEnvelope,
         conversation: Conversation,
-    ) -> Result<RelayOutcome, Refusal> {
+    ) -> Result<ForwardOutcome, Refusal> {
         if self.router.online(to)
             && self
                 .router
-                .forward(to, ServerFrame::Relayed(env.clone()).encode())
+                .forward(to, ServerFrame::Forwarded(env.clone()).encode())
         {
-            return Ok(RelayOutcome::Forwarded);
+            return Ok(ForwardOutcome::Forwarded);
         }
         let ttl = env.header.ttl;
         self.store_for(to, env, ttl, conversation)
             .await
-            .map(RelayOutcome::Stored)
+            .map(ForwardOutcome::Stored)
     }
 
     async fn store_for(

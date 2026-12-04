@@ -6,13 +6,12 @@
  * uses, so the real objects satisfy them and tests can stand in for them.
  */
 
+import type { IceServer } from '../types/IceServer';
+
 export type WireChannel = 'reliable' | 'unreliable';
 
-export interface WireIceServer {
-    urls: string[];
-    username: string | null;
-    credential: string | null;
-}
+/** The bridge carries the agent's configured ICE servers as they are. */
+export type WireIceServer = IceServer;
 
 export interface WireCandidate {
     candidate: string;

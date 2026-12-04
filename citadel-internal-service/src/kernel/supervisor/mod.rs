@@ -16,8 +16,18 @@ mod shell_effects;
 #[cfg(test)]
 mod shell_rig;
 #[cfg(test)]
+mod shell_rig_clock;
+#[cfg(test)]
+mod shell_rig_watch;
+#[cfg(test)]
 mod shell_tests;
+mod shell_watch;
+#[cfg(test)]
+mod shell_watch_tests;
 mod types;
+mod watch_restarts;
+#[cfg(test)]
+mod watch_restarts_tests;
 
 pub use policy::{Backoff, SupervisorPolicy, AGENT_SUPERVISOR};
 pub(crate) use registry::Supervisors;

@@ -23,6 +23,10 @@ mod tests_peer_redial;
 #[cfg(test)]
 mod tests_peers;
 #[cfg(test)]
+mod tests_rearm_reports;
+#[cfg(test)]
+mod tests_relay_rearm;
+#[cfg(test)]
 mod tests_stale_drop;
 #[cfg(test)]
 mod tests_unreachable;

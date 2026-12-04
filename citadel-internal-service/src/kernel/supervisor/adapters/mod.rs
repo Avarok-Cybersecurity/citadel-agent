@@ -10,19 +10,37 @@ mod paths;
 mod reporter;
 mod server_link;
 
-use super::ports::{Backlog, NetworkWatch};
+use super::ports::{Backlog, NetworkWatchSource};
 use super::shell::{Ports, Signal};
 use super::types::{Cid, LinkStatus};
 use crate::kernel::ilm::{pending_by_peer, HostIo};
 use crate::kernel::reconnect::LinkState;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
-use citadel_sdk::logging::warn;
 use citadel_sdk::prelude::Ratchet;
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn network_source() -> Arc<dyn NetworkWatchSource> {
+    Arc::new(network::IfWatchSource)
+}
+
+/// A worker has no route socket. The browser's `online` event is the in-page agent's
+/// equivalent; until the worker host forwards it (docs/IN-PAGE-AGENT.md), every open is
+/// refused, and the supervisor runs as it does natively when the OS watch cannot start.
+#[cfg(target_arch = "wasm32")]
+fn network_source() -> Arc<dyn NetworkWatchSource> {
+    struct NoWatchSource;
+    impl NetworkWatchSource for NoWatchSource {
+        fn open(&self) -> Result<Box<dyn super::ports::NetworkWatch>, String> {
+            Err("the in-page agent has no network watch yet".into())
+        }
+    }
+    Arc::new(NoWatchSource)
+}
 
 struct IlmBacklog<T, R: Ratchet> {
     this: CitadelWorkspaceService<T, R>,
@@ -36,16 +54,6 @@ impl<T: IOInterface + Sync, R: Ratchet> Backlog for IlmBacklog<T, R> {
     }
 }
 
-/// With no network watch the supervisor still probes and dials; it only misses the OS's
-/// word of an address change.
-struct NoWatch;
-
-impl NetworkWatch for NoWatch {
-    fn next_change(&mut self) -> BoxFuture<'_, Option<()>> {
-        async { None }.boxed()
-    }
-}
-
 impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// Start `cid`'s supervisor, beside its ILM, if this service supervises and it has none.
     pub(crate) fn supervise(&self, cid: u64) {
@@ -55,7 +63,6 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         let started = self.supervisors.start(
             cid,
             policy,
-            self.network_watch(cid),
             Ports {
                 clock: Arc::new(clock::TokioClock::new()),
                 link: Arc::new(server_link::KernelLink {
@@ -80,31 +87,12 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
                     this: self.clone(),
                     cid,
                 }),
+                network: network_source(),
             },
         );
         if started {
             self.seed_supervisor(cid);
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn network_watch(&self, cid: u64) -> Box<dyn NetworkWatch> {
-        match network::IfWatch::new() {
-            Ok(watch) => Box::new(watch),
-            Err(err) => {
-                warn!(target: "citadel::supervisor", "{cid}: no network watch, address changes will not be noticed: {err}");
-                Box::new(NoWatch)
-            }
-        }
-    }
-
-    /// A worker has no route socket. The browser's `online` event is the in-page agent's
-    /// equivalent; until the worker host forwards it (docs/IN-PAGE-AGENT.md), the supervisor
-    /// runs as it does natively when the OS watch cannot start: probing and dialling on its own.
-    #[cfg(target_arch = "wasm32")]
-    fn network_watch(&self, cid: u64) -> Box<dyn NetworkWatch> {
-        warn!(target: "citadel::supervisor", "{cid}: the in-page agent has no network watch yet; address changes will not be noticed");
-        Box::new(NoWatch)
     }
 
     /// What was already true when the supervisor started: a link that is mid-reconnect.

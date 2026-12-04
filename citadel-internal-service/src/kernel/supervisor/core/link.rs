@@ -64,8 +64,8 @@ impl Core {
         }
     }
 
-    /// The server answered after a network change: its link survived, so the paths that fell
-    /// back to the relay may be able to climb off it from the new address.
+    /// The server answered after a network change: its link survived, so every path that fell
+    /// back to the relay, in use or not, may be able to climb off it from the new address.
     fn rearm_relayed(&mut self) -> Vec<Command> {
         if !std::mem::take(&mut self.after_change) {
             return Vec::new();
@@ -79,6 +79,7 @@ impl Core {
                 0,
                 policy.jitter_permille,
             ));
+            peer.rearm_at = now.after(self.rng.shorten(policy.relay_rearm, policy.jitter_permille));
             commands.push(Command::UpgradePath {
                 peer: *cid,
                 restore_udp: true,

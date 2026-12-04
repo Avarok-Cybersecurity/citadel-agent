@@ -3,11 +3,11 @@
 
 use super::core::Core;
 use super::policy::{Backoff, SupervisorPolicy};
-use super::ports::{
-    Backlog, Clock, NetworkWatch, PathError, Paths, PeerDialer, Reporter, ServerLink,
-};
+use super::ports::{Backlog, PathError, Paths, PeerDialer, Reporter, ServerLink};
 use super::shell::{run, Ports, Signal};
-use super::types::{Cid, DialOutcome, Millis, ProbeOutcome, SupervisorEvent};
+pub(super) use super::shell_rig_clock::ManualClock;
+use super::shell_rig_watch::{FakeWatches, WatchEvent};
+use super::types::{Cid, DialOutcome, ProbeOutcome, SupervisorEvent};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use parking_lot::Mutex;
@@ -39,10 +39,17 @@ pub(super) const POLICY: SupervisorPolicy = SupervisorPolicy {
         initial: Duration::from_secs(5),
         max: Duration::from_secs(300),
     },
+    relay_rearm: Duration::from_secs(900),
     stable_after: Duration::from_secs(60),
     redial_window: Duration::from_secs(600),
     interest_ceiling: Duration::from_secs(120),
     backlog_poll: Duration::from_secs(2),
+    watch_restart: Backoff {
+        initial: Duration::from_secs(1),
+        max: Duration::from_secs(4),
+    },
+    watch_loop_restarts: 3,
+    watch_loop_window: Duration::from_secs(60),
     jitter_seed: 7,
     jitter_permille: 0,
     dial_peers: true,
@@ -56,26 +63,10 @@ pub(super) enum Call {
     Dial(Cid),
     Upgrade(Cid, bool),
     Report(SupervisorEvent),
-}
-
-pub(super) struct ManualClock(watch::Sender<u64>);
-
-impl Clock for ManualClock {
-    fn now(&self) -> Millis {
-        Millis(*self.0.borrow())
-    }
-
-    fn sleep_until(&self, at: Millis) -> BoxFuture<'static, ()> {
-        let mut rx = self.0.subscribe();
-        async move {
-            while *rx.borrow_and_update() < at.0 {
-                if rx.changed().await.is_err() {
-                    return;
-                }
-            }
-        }
-        .boxed()
-    }
+    /// The open network watch ended.
+    WatchEnded,
+    /// A network watch could not be opened.
+    OpenFailed,
 }
 
 pub(super) struct Doubles {
@@ -140,25 +131,19 @@ impl Reporter for Doubles {
     }
 }
 
-struct ChannelWatch(mpsc::UnboundedReceiver<()>);
-
-impl NetworkWatch for ChannelWatch {
-    fn next_change(&mut self) -> BoxFuture<'_, Option<()>> {
-        self.0.recv().boxed()
-    }
-}
-
 pub(super) struct Rig {
     pub(super) clock: Arc<ManualClock>,
     pub(super) calls: mpsc::UnboundedReceiver<Call>,
     pub(super) signals: mpsc::UnboundedSender<Signal>,
-    pub(super) network: mpsc::UnboundedSender<()>,
+    network: mpsc::UnboundedSender<WatchEvent>,
+    pub(super) watches: Arc<FakeWatches>,
     pub(super) doubles: Arc<Doubles>,
     pub(super) task: tokio::task::JoinHandle<()>,
 }
 
 pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
     let (log, calls) = mpsc::unbounded_channel();
+    let (watches, network) = FakeWatches::new(log.clone());
     let doubles = Arc::new(Doubles {
         log,
         probes: Mutex::default(),
@@ -169,7 +154,6 @@ pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
     });
     let clock = Arc::new(ManualClock(watch::channel(0).0));
     let (signals, signals_rx) = mpsc::unbounded_channel();
-    let (network, network_rx) = mpsc::unbounded_channel();
     let ports = Ports {
         clock: clock.clone(),
         link: doubles.clone(),
@@ -177,19 +161,15 @@ pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
         paths: doubles.clone(),
         backlog: doubles.clone(),
         reporter: doubles.clone(),
+        network: watches.clone(),
     };
-    let task = crate::rt::spawn(run(
-        Core::new(policy, 1),
-        policy,
-        Box::new(ChannelWatch(network_rx)),
-        ports,
-        signals_rx,
-    ));
+    let task = crate::rt::spawn(run(Core::new(policy, 1), policy, ports, signals_rx));
     Rig {
         clock,
         calls,
         signals,
         network,
+        watches,
         doubles,
         task,
     }
@@ -228,9 +208,23 @@ impl Rig {
         );
     }
 
+    /// The OS reports a change to whichever network watch is open.
+    pub(super) fn change(&self) {
+        self.network
+            .send(WatchEvent::Change)
+            .expect("the rig holds the watches");
+    }
+
+    /// The network watch that is open ends.
+    pub(super) fn end_watch(&self) {
+        self.network
+            .send(WatchEvent::End)
+            .expect("the rig holds the watches");
+    }
+
     /// A network change: its two calls are a marker nothing else in these tests produces.
     pub(super) async fn marker(&mut self) {
-        self.network.send(()).expect("the shell is running");
+        self.change();
         assert_eq!(self.next().await, Call::Rebind);
         assert_eq!(self.next().await, Call::Probe);
     }

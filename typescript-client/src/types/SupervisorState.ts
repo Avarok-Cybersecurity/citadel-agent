@@ -3,4 +3,4 @@
 /**
  * Where the supervisor has got to, for the account or, with a `peer_cid`, for one peer.
  */
-export type SupervisorState = "Healing" | "Healed" | "Degraded";
+export type SupervisorState = "Healing" | "Healed" | "Degraded" | "SigningInAgain" | "GaveUp";

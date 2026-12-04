@@ -5,6 +5,7 @@ use citadel_sdk::logging::info;
 use citadel_sdk::prelude::{NetworkError, NodeResult, Ratchet};
 
 mod disconnect;
+mod link_heal;
 mod object_transfer_handle;
 mod path_outcome;
 mod peer_channel_created;
@@ -56,6 +57,7 @@ pub async fn handle_node_result<T: IOInterface + Sync, R: Ratchet>(
         }
 
         NodeResult::PeerPathOutcome(outcome) => path_outcome::handle(this, &outcome),
+        NodeResult::LinkHeal(event) => link_heal::handle(this, &event),
 
         evt => {
             citadel_sdk::logging::warn!(target: "citadel", "Unhandled node result: {evt:?}")

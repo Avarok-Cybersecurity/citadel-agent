@@ -16,7 +16,7 @@ async fn a_network_change_rebinds_then_probes_and_a_dead_path_ends_the_link() {
         .probes
         .lock()
         .extend([ProbeOutcome::Timeout, ProbeOutcome::Timeout]);
-    rig.network.send(()).unwrap();
+    rig.change();
     assert_eq!(rig.next().await, Call::Rebind);
     assert_eq!(rig.next().await, Call::Probe);
     assert_eq!(rig.next().await, Call::Probe);
@@ -37,7 +37,7 @@ async fn a_link_that_cannot_be_ended_is_probed_again_later() {
         .probes
         .lock()
         .extend([ProbeOutcome::Timeout, ProbeOutcome::Timeout]);
-    rig.network.send(()).unwrap();
+    rig.change();
     for expected in [Call::Rebind, Call::Probe, Call::Probe, Call::Force] {
         assert_eq!(rig.next().await, expected);
     }
@@ -163,7 +163,7 @@ async fn a_probe_out_for_a_link_that_has_gone_says_nothing_about_the_new_one() {
     let mut rig = rig(POLICY);
     let (answer, gate) = tokio::sync::oneshot::channel();
     *rig.doubles.probe_gate.lock() = Some(gate);
-    rig.network.send(()).unwrap();
+    rig.change();
     assert_eq!(rig.next().await, Call::Rebind);
     assert_eq!(rig.next().await, Call::Probe);
     rig.signals

@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .with_path_policy(citadel_internal_service::path_policy::every_path_policy()?)
         // The agent's maximum, so every level an agent offers is one this server builds.
         .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)
-        .with_link_manager(LinkManagerMode::Legacy);
+        .with_link_manager(LinkManagerMode::production()?);
 
     if opts.dangerous.unwrap_or(false) {
         builder = builder.with_insecure_skip_cert_verification()

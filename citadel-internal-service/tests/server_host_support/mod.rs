@@ -55,6 +55,23 @@ pub async fn spawn_agent_with(
     store: &Path,
     policy: ReconnectPolicy,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
+    spawn_agent_linked(store, policy, None).await
+}
+
+/// As `spawn_agent`, its protocol giving up a heal at its first attempt (`heal_once`): the
+/// agent's own reconnect takes over a link its server cannot be reached on at once.
+pub async fn spawn_agent_healing_once(
+    store: &Path,
+    policy: ReconnectPolicy,
+) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
+    spawn_agent_linked(store, policy, Some(common::node_settings::heal_once())).await
+}
+
+async fn spawn_agent_linked(
+    store: &Path,
+    policy: ReconnectPolicy,
+    links: Option<LinkManagerMode>,
+) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
     let bind: SocketAddr = format!("127.0.0.1:{}", common::get_free_port()).parse()?;
     let kernel = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
         bind,
@@ -69,8 +86,11 @@ pub async fn spawn_agent_with(
         .apply(&mut builder)
         .with_backend(backend.clone())
         .with_node_type(NodeType::Peer)
-        .as_restartable_test_agent(&kernel, &backend)
-        .build(kernel)?;
+        .as_restartable_test_agent(&kernel, &backend);
+    if let Some(links) = links {
+        let _ = node.with_link_manager(links);
+    }
+    let node = node.build(kernel)?;
     let handle = tokio::spawn(async move {
         let _ = node.await;
     });

@@ -1,7 +1,8 @@
 //! Each step of the protocol's heal reaches the windows as the server link's notification, in the
 //! shape the UI reads (its fixture: citadel-workspaces `lib/reconnect/__tests__`).
 
-use super::heal_notice;
+use super::{heal_notice, link_status_of};
+use crate::kernel::supervisor::LinkStatus;
 use citadel_internal_service_types::{
     InternalServiceResponse, RetryReason, RetryTarget, SupervisorNotification, SupervisorState,
 };
@@ -88,4 +89,19 @@ fn each_ending_is_its_own_state() {
             (Some(RetryTarget::ServerLink), None, None)
         );
     }
+}
+
+/// The supervisor stops probing a link being healed and resumes on the reattach. A heal that ends
+/// any other way leaves it to the session's drop, which the reconnect answers with a fresh sign-in.
+#[test]
+fn the_supervisor_follows_the_heal_and_leaves_its_end_to_the_drop() {
+    let failed = HealStep::Failed {
+        reason: HealFailure::Interrupted,
+        detail: String::new(),
+        next_retry_in: Some(Duration::from_secs(2)),
+    };
+    assert_eq!(link_status_of(&failed), Some(LinkStatus::Reconnecting));
+    assert_eq!(link_status_of(&HealStep::Reattached), Some(LinkStatus::Up));
+    assert_eq!(link_status_of(&HealStep::Refused), None);
+    assert_eq!(link_status_of(&HealStep::GaveUp), None);
 }

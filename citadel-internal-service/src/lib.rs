@@ -1,5 +1,7 @@
 pub mod data_format;
 pub mod kernel;
+#[cfg(test)]
+mod link_mode_guard_tests;
 pub mod path_policy;
 pub mod stun;
 pub mod telemetry;

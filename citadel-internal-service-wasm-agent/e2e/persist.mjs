@@ -26,6 +26,8 @@ const STEP_MS = 90_000;
 const RESUME_LIFETIME_S = 3_600;
 // A tab being reloaded lets its store go as its worker ends; a held store is refused after this.
 const LOCK_WAIT_MS = 3_000;
+// No installed agent runs here, so no lease is ever held against this one.
+const LEASE_TTL_MS = 15_000;
 const stamp = Date.now();
 
 const agentOver = async (page, name) => ({
@@ -37,6 +39,7 @@ const agentOver = async (page, name) => ({
     }[store],
     server_certificate: 'self_signed_accepted',
     store_lock_wait_ms: LOCK_WAIT_MS,
+    role: { kind: 'active', lease_ttl_ms: LEASE_TTL_MS },
 });
 
 /** Opens a tab labelled `name` and starts its agent over `owner`'s store. */

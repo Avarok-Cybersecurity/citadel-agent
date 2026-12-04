@@ -10,6 +10,7 @@ use crate::kernel::resume::wall_clock_ms;
 use crate::kernel::revfs_seed;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
+use citadel_internal_service_types::FailureReason;
 use citadel_sdk::logging::{info, warn};
 use citadel_sdk::prelude::{
     AuthenticationRequest, ProtocolRemoteExt, Ratchet, SessionScope, SignInFactors,
@@ -164,8 +165,14 @@ async fn restore_claimed<T: IOInterface + Sync, R: Ratchet>(
                 attempt = attempt.saturating_add(1);
             }
             Next::GiveUp(why) => {
-                warn!(target: LOG, "[Kept sessions] {cid}: gave up ({why:?}) after {message}");
-                if kind == FailureKind::Refused {
+                warn!(target: LOG, "[Kept sessions] {cid}: gave up ({why:?}, {code:?}) after {message}");
+                let reason_code = policy::refusal(code, &message).and_then(policy::refusal_reason);
+                this.signed_out
+                    .record(cid, session.username.clone(), message, reason_code);
+                // An account this browser cannot reach keeps its credential: the installed
+                // agent, or a server that later names a WebSocket URL, can still use it.
+                if kind == FailureKind::Refused && reason_code != Some(FailureReason::NoWebEndpoint)
+                {
                     this.forget_kept_session(cid);
                 }
                 return;

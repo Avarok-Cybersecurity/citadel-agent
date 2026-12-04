@@ -98,7 +98,7 @@ async fn another_store_adopts_the_records_byte_for_byte() {
         std::fs::remove_dir_all(&to_dir),
     );
     assert!(
-        matches!(answer, Some(InternalServiceResponse::AccountRecordsImported(ref done)) if done.written == 1),
+        matches!(answer, Some(InternalServiceResponse::AccountRecordsImported(ref done)) if done.written == vec![AccountRecordKey::Identity]),
         "{answer:?}"
     );
     assert_eq!(adopted.unwrap(), b"who");

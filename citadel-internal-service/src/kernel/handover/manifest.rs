@@ -99,15 +99,23 @@ impl Manifest {
     }
 
     /// The incoming records newer than what this agent has stamped: what an import writes.
-    /// An equal or older one is the same write or a superseded one, and is left alone.
-    pub(crate) fn newer<'a>(&self, incoming: &'a [AccountRecord]) -> Vec<&'a AccountRecord> {
+    /// An older one is superseded, and is left alone. An equal one is the same write, left alone
+    /// unless this agent no longer holds what it stamped for it (`stored`): a kept session the
+    /// installed agent holds in memory only is gone after a restart, and is written again.
+    pub(crate) fn newer<'a>(
+        &self,
+        incoming: &'a [AccountRecord],
+        stored: &BTreeMap<AccountRecordKey, Vec<u8>>,
+    ) -> Vec<&'a AccountRecord> {
         let stamps = self.stamps();
         incoming
             .iter()
-            .filter(|record| {
-                stamps
-                    .get(&record.key)
-                    .is_none_or(|stamp| record.generation > stamp.generation)
+            .filter(|record| match stamps.get(&record.key) {
+                None => true,
+                Some(stamp) if record.generation == stamp.generation => {
+                    digest(stored.get(&record.key).map(Vec::as_slice)) != stamp.digest
+                }
+                Some(stamp) => record.generation > stamp.generation,
             })
             .collect()
     }

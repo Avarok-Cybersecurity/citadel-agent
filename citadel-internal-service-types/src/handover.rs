@@ -141,8 +141,9 @@ pub struct AccountRecordsImported {
     #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
     pub cid: u64,
     pub lease: WriterLease,
-    /// How many records were newer than the importer's and were written.
-    pub written: u32,
+    /// The records that were newer than the importer's and were written: kinds and CIDs, never
+    /// their contents.
+    pub written: Vec<AccountRecordKey>,
     pub request_id: Option<Uuid>,
 }
 

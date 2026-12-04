@@ -107,7 +107,7 @@ impl HandoverSide {
             }
         };
         let mut written = Vec::new();
-        let mut newer = manifest.newer(&incoming.records);
+        let mut newer = manifest.newer(&incoming.records, &self.stored().await?);
         newer.sort_by_key(|record| record.key);
         for record in newer {
             let Some(port) = self.ports.iter().find(|port| port.owns(record.key)) else {

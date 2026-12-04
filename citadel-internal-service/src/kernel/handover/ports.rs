@@ -6,7 +6,7 @@ use super::manifest::{digest, RecordDigest};
 use super::Refusal;
 use async_trait::async_trait;
 use citadel_internal_service_types::{AccountRecordKey, HandoverRefusal};
-use citadel_sdk::prelude::{PersistenceHandler, Ratchet};
+use citadel_sdk::prelude::{CNACMetadata, PersistenceHandler, Ratchet};
 use std::collections::BTreeMap;
 
 pub(crate) type Stored = BTreeMap<AccountRecordKey, Vec<u8>>;
@@ -28,6 +28,15 @@ pub(crate) trait RecordPort: Send + Sync {
     ) -> Result<RecordDigest, Refusal>;
 }
 
+/// An agent's own accounts are its personal ones; an impersonal account is a server's record of
+/// a client, which an agent never holds as its own.
+pub(crate) fn accounts_of_this_device(held: &[CNACMetadata]) -> Vec<u64> {
+    held.iter()
+        .filter(|account| account.is_personal)
+        .map(|account| account.cid)
+        .collect()
+}
+
 /// The SDK's account files, through the account manager's backend.
 pub(crate) struct AccountsPort<R: Ratchet>(pub PersistenceHandler<R, R>);
 
@@ -39,13 +48,12 @@ impl<R: Ratchet> RecordPort for AccountsPort<R> {
 
     async fn stored(&self) -> Result<Stored, Refusal> {
         let mut stored = Stored::new();
-        let cids = self
+        let held = self
             .0
-            .get_registered_impersonal_cids(None)
+            .get_clients_metadata(None)
             .await
-            .map_err(store_error)?
-            .unwrap_or_default();
-        for cid in cids {
+            .map_err(store_error)?;
+        for cid in accounts_of_this_device(&held) {
             if let Some(bytes) = self
                 .0
                 .stored_account_record(cid)
@@ -133,3 +141,7 @@ where
         Ok(digest((self.load)().await?.as_deref()))
     }
 }
+
+#[cfg(test)]
+#[path = "ports_tests.rs"]
+mod tests;

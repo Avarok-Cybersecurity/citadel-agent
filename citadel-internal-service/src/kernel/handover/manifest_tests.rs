@@ -97,7 +97,12 @@ fn an_import_takes_only_newer_generations() {
         record(BOB, 3, 2, b"older seq"),
         record(AccountRecordKey::Identity, 1, 1, b"unknown here"),
     ];
-    let keys: Vec<_> = manifest.newer(&incoming).iter().map(|r| r.key).collect();
+    let held = stored(&[(ALICE, b"a"), (BOB, b"b")]);
+    let keys: Vec<_> = manifest
+        .newer(&incoming, &held)
+        .iter()
+        .map(|r| r.key)
+        .collect();
     assert_eq!(keys, vec![ALICE, AccountRecordKey::Identity]);
 }
 
@@ -106,7 +111,26 @@ fn the_same_generation_is_the_same_write_and_is_left_alone() {
     let mut manifest = Manifest::default();
     manifest.written(ALICE, generation(2, 2), digest(Some(b"stored here")));
     let incoming = vec![record(ALICE, 2, 2, b"encoded there")];
-    assert!(manifest.newer(&incoming).is_empty());
+    assert!(manifest
+        .newer(&incoming, &stored(&[(ALICE, b"stored here")]))
+        .is_empty());
+}
+
+#[test]
+fn the_same_generation_is_written_again_when_this_agent_lost_it() {
+    let mut manifest = Manifest::default();
+    manifest.written(ALICE, generation(2, 2), digest(Some(b"kept in memory")));
+    let incoming = vec![record(ALICE, 2, 2, b"kept in memory")];
+    let keys: Vec<_> = manifest
+        .newer(&incoming, &stored(&[]))
+        .iter()
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(
+        keys,
+        vec![ALICE],
+        "a restart lost it, so the import restores it"
+    );
 }
 
 #[test]

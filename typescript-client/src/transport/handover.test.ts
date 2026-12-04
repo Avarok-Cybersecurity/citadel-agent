@@ -11,7 +11,7 @@ import type { InternalServiceResponse } from '../types/InternalServiceResponse.j
 import type { WriterLease } from '../types/WriterLease.js';
 
 const LEASE: WriterLease = { holder: 'InstalledAgent', generation: 2n, expires_at_ms: 10_000n };
-const RECORDS = { lease: null, records: [{ key: 'Identity' as const, generation: { lease: 1n, seq: 1n }, bytes: new Uint8Array([1]) }] };
+const RECORDS = { lease: LEASE, records: [{ key: 'Identity' as const, generation: { lease: 1n, seq: 1n }, bytes: new Uint8Array([1]) }] };
 
 function port(name: string, log: string[], answer: (r: InternalServiceRequest) => InternalServiceResponse): HandoverPort {
     return {
@@ -23,7 +23,7 @@ function port(name: string, log: string[], answer: (r: InternalServiceRequest) =
 }
 
 const exported = (): InternalServiceResponse => ({ AccountRecordsExported: { cid: 0n, records: RECORDS, request_id: null } });
-const imported = (): InternalServiceResponse => ({ AccountRecordsImported: { cid: 0n, lease: LEASE, written: 1, request_id: null } });
+const imported = (): InternalServiceResponse => ({ AccountRecordsImported: { cid: 0n, lease: LEASE, written: ['Identity'], request_id: null } });
 const byKind = (r: InternalServiceRequest): InternalServiceResponse => ('ExportAccountRecords' in r ? exported() : imported());
 
 describe('handover', () => {
@@ -41,6 +41,7 @@ describe('handover', () => {
             'installed ExportAccountRecords', 'standby ImportAccountRecords',
         ]);
         assert.deepEqual(done.lease, LEASE);
+        assert.deepEqual(done.written, ['Identity']);
     });
 
     it('asks the installed agent to take the lease, the standby to follow it, and renews on mirror', async () => {
@@ -49,6 +50,28 @@ describe('handover', () => {
         await mirrorInstalledAgent(port('installed', [], record), port('standby', [], record), 15_000n);
         assert.deepEqual((asked[0] as { ExportAccountRecords: { renew_lease_for_ms: bigint } }).ExportAccountRecords.renew_lease_for_ms, 15_000n);
         assert.equal((asked[1] as { ImportAccountRecords: { lease: unknown } }).ImportAccountRecords.lease, 'FollowLease');
+    });
+
+    it('has an install from before handover take the lease before the standby follows it', async () => {
+        const log: string[] = [];
+        let leased = false;
+        const installed = port('installed', log, (r) => {
+            if ('ImportAccountRecords' in r) {
+                assert.deepEqual(r.ImportAccountRecords.records, { lease: null, records: [] });
+                assert.deepEqual(r.ImportAccountRecords.lease, { TakeLease: { ttl_ms: 15_000n } });
+                leased = true;
+                return imported();
+            }
+            // The WASM client renders Rust's None as undefined.
+            const lease = leased ? LEASE : (undefined as unknown as null);
+            return { AccountRecordsExported: { cid: 0n, records: { ...RECORDS, lease }, request_id: null } };
+        });
+        const lease = await mirrorInstalledAgent(installed, port('standby', log, byKind), 15_000n);
+        assert.deepEqual(log, [
+            'installed ExportAccountRecords', 'installed ImportAccountRecords',
+            'installed ExportAccountRecords', 'standby ImportAccountRecords',
+        ]);
+        assert.deepEqual(lease, LEASE);
     });
 
     it('turns a refusal into HandoverRefusedError carrying its reason', async () => {

@@ -21,6 +21,8 @@ const AGENT = {
     server_certificate: 'self_signed_accepted',
     // Memory holds no lock, so the wait is never reached.
     store_lock_wait_ms: 1000,
+    // The only agent: its lease is claimed over a store memory never shares.
+    role: { kind: 'active', lease_ttl_ms: 15_000 },
 };
 const stamp = Date.now();
 const waitFor = (page, kinds) => waitForWithin(page, kinds, STEP_MS);

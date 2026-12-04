@@ -111,14 +111,12 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         };
         let certificate = this.server_certificate;
         info!(target: "citadel", "[Recover] Recovering {username} at {server_host}");
+        #[cfg(target_arch = "wasm32")]
+        let address = match crate::kernel::requests::in_page::as_dialled(address).await {
+            Ok(address) => address,
+            Err(err) => return refuse(err),
+        };
         let recovered = match address {
-            #[cfg(target_arch = "wasm32")]
-            ServerAddress::WebSocket(endpoint) => {
-                return refuse(crate::kernel::requests::in_page::no_endpoint_dial(
-                    &endpoint,
-                ))
-            }
-            #[cfg(not(target_arch = "wasm32"))]
             ServerAddress::WebSocket(endpoint) => {
                 remote
                     .recover_at_endpoint(

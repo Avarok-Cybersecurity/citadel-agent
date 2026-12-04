@@ -1,9 +1,11 @@
 //! The server the in-page agent's E2E signs in to (e2e/run.mjs): the agent's own test server
 //! (post-quantum sign-in, which issues the recovery phrase the agent requires of a
 //! registration), with a WebSocket listener, the only transport a browser has. It issues resume
-//! credentials of up to an hour, which the agent keeps across a reload (e2e/persist.mjs).
+//! credentials of up to an hour, which the agent keeps across a reload (e2e/persist.mjs). It names
+//! its WebSocket listener as the URL browsers reach it at, so an account the installed agent made
+//! over TCP can be continued in a browser (e2e/handover.mjs); `--no-web-endpoint` names none.
 //!
-//! Usage: cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- <tcp> <ws>
+//! Usage: cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- <tcp> <ws> [--no-web-endpoint]
 
 use citadel_internal_service_test_common::pq::pq_server_misc;
 use citadel_internal_service_test_common::server_test_node_on_listener;
@@ -23,6 +25,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: e2e_server <tcp addr> <ws addr>".into());
     };
     let ws: SocketAddr = ws.parse()?;
+    let web_endpoint = match args.next().as_deref() {
+        None => Some(WebSocketEndpoint::parse(&format!("ws://{ws}/"))?),
+        Some("--no-web-endpoint") => None,
+        Some(other) => return Err(format!("unknown argument {other}").into()),
+    };
     let resume = ResumePolicy::new(RESUME_MAX_LIFETIME)?;
     let mut misc = pq_server_misc();
     misc.pq_sign_in = misc.pq_sign_in.map(|settings| settings.with_resume(resume));
@@ -39,6 +46,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     lanes: 0,
                     ..Default::default()
                 });
+            if let Some(endpoint) = web_endpoint {
+                let _ = builder.with_web_endpoint(endpoint);
+            }
         },
     );
     println!("e2e server: tcp {tcp}, ws {ws}");

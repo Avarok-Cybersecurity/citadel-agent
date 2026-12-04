@@ -105,6 +105,22 @@ every kept session from the mirrored resume credentials. No password.
 **The agent returns.** Hand over again: browser export, agent import. The browser's records
 carry the newer lease generation, so they win over what the agent had on disk.
 
+**Where each agent dials the server.** An account names its server by address; the two agents
+dial differently, so the account also carries URLs (the SDK's server endpoint store, inside the
+account file, so they move with it):
+- The in-page agent registers and recovers at the WebSocket URL it dials (`ws://ip:port/` for
+  an `ip:port`), so the installed agent dials the same URL after a handover.
+- A server built with `with_web_endpoint` names the URL browsers reach it at in every connect
+  SUCCESS, and the client keeps it. An account the installed agent made over TCP is then
+  continued in a browser at that URL.
+- A browser dials the registered URL, else the advertised one. An account with neither (made
+  over TCP, at a server that names none) is refused with `NoWebEndpoint` (SDK code 554): the
+  page sees it in `GetSessions.signed_out` with that reason, and the resume credential is kept.
+  The installed agent dials as before: the registered URL, else TCP.
+
+An in-page account registered before this (no URL) is refused the same way; the in-page agent
+had not shipped, so no such account exists in the field.
+
 ## 5. Security
 
 - Export, import and the lease are answered only on a connection whose handshake carried an
@@ -126,6 +142,31 @@ carry the newer lease generation, so they win over what the agent had on disk.
   in-page agent plus a native test agent on the harness's own ports: sign up in worker mode;
   start the agent, hand over, message; stop the agent, continue in the browser without a
   password; restart the agent, hand over, check the newest generation won.
+- E2E, agent to browser (`e2e/handover-back.mjs`): the installed agent registers over TCP at a
+  server that names its browser URL; the page mirrors into a standby; the agent stops; the
+  browser signs in at the advertised URL with no password and messages. Against a server that
+  names none, the browser refuses with `NoWebEndpoint` within the bound.
 - Negative controls: the lease check removed (a worker starts beside the agent's lease, which
   the e2e must catch), the merge preferring the older generation, the mirror removed (the
   browser cannot continue).
+
+### Evidence (2026-12-04)
+
+Native test agent on `127.0.0.1:25671`, sign-in server on `25661` (TCP) and `25662` (WebSocket),
+page on `18761`; release wasm; Chromium and WebKit.
+
+| Run | Chromium | WebKit |
+|---|---|---|
+| `handover.mjs` (browser to agent, steps 1-5) | pass | pass |
+| `handover-back.mjs continues` (agent-made account continued in the browser) | pass | pass |
+| `handover-back.mjs refused` (server names no URL: `no_web_endpoint` in `signed_out`, ~10 s after takeover) | pass | pass |
+
+Negative controls, each failing where it must:
+
+| Control | Fails at |
+|---|---|
+| Worker starts without claiming the lease (both writers) | step 3: "a second writer started beside the installed agent's lease" |
+| Import takes the older generation | step 5: the agent kept its own copy of alice's account |
+| No mirror (`handover-back.mjs continues no-mirror`) | the browser cannot sign alice in |
+| Server names no browser URL, `continues` expected | the browser cannot sign alice in (typed refusal instead) |
+| Before the fix: the in-page account recorded no URL | step 2: the installed agent dialled the WebSocket port over TCP ("deadline has elapsed") |

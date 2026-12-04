@@ -52,7 +52,7 @@ async fn answer(
             InternalServiceResponse::AccountRecordsImported(AccountRecordsImported {
                 cid: 0,
                 lease,
-                written: u32::try_from(written.len()).unwrap_or(u32::MAX),
+                written,
                 request_id: Some(request_id),
             })
         }

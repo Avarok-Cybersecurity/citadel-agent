@@ -165,6 +165,31 @@ async fn an_envelope_relayed_during_a_call_waits_for_recv() {
     .await
 }
 
+#[tokio::test]
+async fn a_reply_to_another_call_is_not_taken_for_this_one() {
+    use citadel_multipath::server::{Answer, ServerFrame};
+    let (client, mut server, _) = linked();
+    let mut path = C2sServerPath::new(client);
+    let answering = async {
+        let frame = server.recv().await.expect("the request");
+        let Ok(ServerFrame::Request { id, .. }) = ServerFrame::decode(&frame.0) else {
+            panic!("not a request");
+        };
+        let stale = ServerFrame::Reply {
+            id: id + 100,
+            answer: Ok(Answer::Acked),
+        };
+        let ours = ServerFrame::Reply {
+            id,
+            answer: Err(Refusal::Malformed),
+        };
+        server.send(Frame(stale.encode())).await.expect("stale");
+        server.send(Frame(ours.encode())).await.expect("ours");
+    };
+    let (asked, ()) = futures::join!(path.ack(Cursor(1)), answering);
+    assert_eq!(asked, Err(C2sError::Refused(Refusal::Malformed)));
+}
+
 pub(super) fn sealed(
     from: DeviceId,
     to: DeviceId,

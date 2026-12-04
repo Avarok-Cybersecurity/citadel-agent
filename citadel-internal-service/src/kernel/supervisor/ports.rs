@@ -18,6 +18,11 @@ pub(crate) trait NetworkWatch: Send + 'static {
     fn next_change(&mut self) -> BoxFuture<'_, Option<()>>;
 }
 
+/// Opens network watches: asked again whenever the last one ended or would not open.
+pub(crate) trait NetworkWatchSource: Send + Sync + 'static {
+    fn open(&self) -> Result<Box<dyn NetworkWatch>, String>;
+}
+
 pub(crate) trait ServerLink: Send + Sync + 'static {
     /// One authenticated round trip to the server, bounded by `timeout`.
     fn probe(&self, timeout: Duration) -> BoxFuture<'static, ProbeOutcome>;

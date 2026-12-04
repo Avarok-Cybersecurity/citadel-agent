@@ -4,11 +4,13 @@
 use super::attempt;
 use super::link::put_link;
 use super::policy::{self, FailureKind, GiveUp, Next};
-use super::report::{fail, logged};
+use super::progress;
+use super::report::{fail, logged, notify};
 use super::sign_in;
 use super::{Credentials, Handoff, LOG_TARGET};
 use crate::kernel::{CitadelWorkspaceService, Connection};
 use citadel_internal_service_connector::io_interface::IOInterface;
+use citadel_internal_service_types::SupervisorState;
 use citadel_sdk::logging::{info, warn};
 use citadel_sdk::prelude::{CitadelClientServerConnection, ProtocolRemoteTargetExt, Ratchet};
 use parking_lot::RwLock;
@@ -63,6 +65,7 @@ pub(super) async fn run<T: IOInterface + Sync, R: Ratchet>(
                     this,
                     cid,
                     generation,
+                    attempt,
                     connected,
                     settings,
                     connect_request_id,
@@ -90,7 +93,17 @@ pub(super) async fn run<T: IOInterface + Sync, R: Ratchet>(
         let message = failure.into_string();
         let kind = policy::classify(code, &message);
         warn!(target: LOG_TARGET, "[Reconnect] attempt {attempt} for {cid} failed ({kind:?}, {code:?}): {message}");
-        match policy.after_failure(attempt, started.elapsed(), kind) {
+        let next = policy.after_failure(attempt, started.elapsed(), kind);
+        let told = match next {
+            Next::RetryAfter(wait) => progress::attempt_failed(cid, attempt, kind, wait),
+            Next::GiveUp(_) => progress::ended(cid, attempt, SupervisorState::GaveUp),
+        };
+        logged(
+            cid,
+            "telling the windows of the attempt",
+            notify(this, cid, told),
+        );
+        match next {
             Next::RetryAfter(next) => {
                 attempt = attempt.saturating_add(1);
                 delay = next;
@@ -131,6 +144,7 @@ async fn install<T: IOInterface + Sync, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
     cid: u64,
     generation: u64,
+    attempt: u32,
     connected: CitadelClientServerConnection<R>,
     settings: citadel_sdk::prelude::SessionSecuritySettings,
     connect_request_id: Uuid,
@@ -143,6 +157,12 @@ async fn install<T: IOInterface + Sync, R: Ratchet>(
     };
     if put_link(this, cid, connected, settings, connect_request_id, admit).await {
         info!(target: LOG_TARGET, "[Reconnect] {cid} is back");
+        let back = progress::ended(cid, attempt, SupervisorState::Healed);
+        logged(
+            cid,
+            "telling the windows it is back",
+            notify(this, cid, back),
+        );
     } else {
         info!(target: LOG_TARGET, "[Reconnect] {cid} was ended mid-attempt; closed the new link");
     }

@@ -3,10 +3,10 @@
 
 use super::core::Core;
 use super::policy::SupervisorPolicy;
-use super::ports::{Backlog, Clock, NetworkWatch, Paths, PeerDialer, Reporter, ServerLink};
+use super::ports::{Backlog, Clock, NetworkWatchSource, Paths, PeerDialer, Reporter, ServerLink};
+use super::shell_watch::Watch;
 use super::types::{Cid, DialOutcome, Input, LinkStatus, Millis, ProbeOutcome};
 use citadel_internal_service_types::P2pPathReport;
-use citadel_sdk::logging::warn;
 use futures::FutureExt;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,6 +41,7 @@ pub(crate) struct Ports {
     pub paths: Arc<dyn Paths>,
     pub backlog: Arc<dyn Backlog>,
     pub reporter: Arc<dyn Reporter>,
+    pub network: Arc<dyn NetworkWatchSource>,
 }
 
 /// Answers from effects that were started earlier.
@@ -77,35 +78,41 @@ pub(super) fn interest_until(now: Millis, ttl: Duration, ceiling: Duration) -> M
 pub(crate) async fn run(
     core: Core,
     policy: SupervisorPolicy,
-    mut network: Box<dyn NetworkWatch>,
     ports: Ports,
     mut signals: UnboundedReceiver<Signal>,
 ) {
     let (done_tx, mut done_rx) = unbounded_channel();
     let mut next_backlog = ports.clock.now();
-    let mut network_open = true;
+    let mut watch = Watch::open(ports.network.clone(), &policy, ports.clock.now());
     let mut shell = Shell::new(core, policy, ports, done_tx);
     loop {
+        for event in watch.take_reports() {
+            shell.ports.reporter.report(event);
+        }
         let clock = shell.ports.clock.clone();
         let tick = match shell.core.next_wake() {
             Some(at) => clock.sleep_until(at).boxed(),
             None => futures::future::pending().boxed(),
         };
         let backlog_due = clock.sleep_until(next_backlog);
+        let reopen = match watch.reopen_at() {
+            Some(at) => clock.sleep_until(at).boxed(),
+            None => futures::future::pending().boxed(),
+        };
         let inputs = tokio::select! {
             signal = signals.recv() => match signal {
                 Some(signal) => shell.signal(signal),
                 None => return,
             },
             Some(done) = done_rx.recv() => shell.finished(done),
-            change = network.next_change(), if network_open => match change {
+            change = watch.next_change() => match change {
                 Some(()) => vec![Input::NetworkChanged { now: clock.now() }],
                 None => {
-                    warn!(target: LOG, "the network watch ended; address changes will not be noticed");
-                    network_open = false;
+                    watch.ended(clock.now());
                     Vec::new()
                 }
             },
+            () = reopen => watch.reopen(clock.now()),
             () = tick => vec![Input::Tick { now: clock.now() }],
             () = backlog_due => {
                 next_backlog = clock.now().after(policy.backlog_poll);

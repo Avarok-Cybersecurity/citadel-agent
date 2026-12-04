@@ -17,7 +17,7 @@ impl Core {
             Input::PeerReleased { peer, .. } => self.released(peer, now),
             Input::PeerUp { peer, path, .. } => return self.up(peer, path, now),
             Input::PeerReachable { peer, .. } => self.reachable(peer, now),
-            Input::PeerPath { peer, path, .. } => self.path_changed(peer, path, now),
+            Input::PeerPath { peer, path, .. } => return self.path_changed(peer, path, now),
             Input::DialResult { peer, outcome, .. } => return self.dialed(peer, outcome, now),
             Input::Backlog { peer, pending } => self.peer(peer).backlog = pending,
             Input::Interest { peer, until } => {
@@ -97,20 +97,22 @@ impl Core {
         // peer wanted again (a chat's level change) or a first dial read "Reconnecting…" for
         // good.
         let told = std::mem::replace(&mut entry.dialing_reported, false)
-            | std::mem::replace(&mut entry.degraded_reported, false);
+            | std::mem::replace(&mut entry.degraded_reported, false)
+            | std::mem::replace(&mut entry.rearm_reported, false);
         let restored = entry.lost_at.take().is_some() | told;
-        self.path_changed(peer, path, now);
+        let left_relay = self.path_changed(peer, path, now);
         if restored {
             vec![Command::Report(SupervisorEvent::PeerRestored {
                 peer_cid: peer,
                 path,
             })]
         } else {
-            Vec::new()
+            left_relay
         }
     }
 
-    fn path_changed(&mut self, peer: Cid, path: P2pPathReport, now: Millis) {
+    /// A peer off the relay whose re-arms were reported is reported restored.
+    fn path_changed(&mut self, peer: Cid, path: P2pPathReport, now: Millis) -> Vec<Command> {
         let (policy, mut rng) = (self.policy, self.rng);
         let entry = self.peer(peer);
         let was_relay = entry.on_relay();
@@ -122,8 +124,19 @@ impl Core {
                 entry.upgrade.attempts,
                 policy.jitter_permille,
             ));
+            entry.rearm_at = now.after(rng.shorten(policy.relay_rearm, policy.jitter_permille));
+            entry.rearms = 0;
         }
+        let off_relay = path != P2pPathReport::ServerRelay;
+        let restored = off_relay && std::mem::replace(&mut entry.rearm_reported, false);
         self.rng = rng;
+        if restored {
+            return vec![Command::Report(SupervisorEvent::PeerRestored {
+                peer_cid: peer,
+                path,
+            })];
+        }
+        Vec::new()
     }
 
     fn dialed(&mut self, peer: Cid, outcome: DialOutcome, now: Millis) -> Vec<Command> {

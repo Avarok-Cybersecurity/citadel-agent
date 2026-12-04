@@ -77,10 +77,8 @@ pub(super) fn notify<T: IOInterface + Sync, R: Ratchet>(
     cid: u64,
     response: InternalServiceResponse,
 ) -> Result<(), NetworkError> {
-    // Every attached window hears the link's state; nobody attached is not an error.
-    if let Some(subscribers) = crate::kernel::membership::subscribers_of(this, cid) {
-        SessionRoute::new(subscribers, this.tx_to_localhost_clients.clone()).send(response);
-    }
+    // Every attached window hears the link's state.
+    crate::kernel::membership::tell_windows(this, cid, response);
     Ok(())
 }
 

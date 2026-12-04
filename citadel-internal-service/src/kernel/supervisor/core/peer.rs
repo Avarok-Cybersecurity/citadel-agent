@@ -38,6 +38,12 @@ pub(super) struct Peer {
     /// Dials that failed since the peer last connected or was heard to be reachable.
     pub failed_dials: u32,
     pub upgrade: Retry,
+    /// When a peer on the relay is next re-armed whatever its use (`relay_rearm`).
+    pub rearm_at: Millis,
+    /// Re-arms since the peer last went on the relay, reported as numbered attempts.
+    pub rearms: u32,
+    /// A re-arm was reported, so leaving the relay is reported too.
+    pub rearm_reported: bool,
     pub dialing_reported: bool,
     pub degraded_reported: bool,
 }
@@ -54,6 +60,9 @@ impl Peer {
             dial: Retry::new(now),
             failed_dials: 0,
             upgrade: Retry::new(now),
+            rearm_at: now,
+            rearms: 0,
+            rearm_reported: false,
             dialing_reported: false,
             degraded_reported: false,
         }
@@ -78,6 +87,14 @@ impl Peer {
     pub fn on_relay(&self) -> bool {
         self.connected && self.path == Some(P2pPathReport::ServerRelay)
     }
+
+    /// When this peer's path campaign is next due to be re-armed, if it is on the relay:
+    /// by the in-use backoff or the slow timer, whichever comes first.
+    pub fn rearm_due(&self, now: Millis) -> Option<Millis> {
+        let in_use = self.in_use(now).then_some(self.upgrade.next_at);
+        self.on_relay()
+            .then(|| in_use.map_or(self.rearm_at, |at| at.min(self.rearm_at)))
+    }
 }
 
 /// splitmix64: one 64-bit state, no dependencies, the same sequence for the same seed.
@@ -97,14 +114,15 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// `backoff` doubled `attempts` times and capped, less up to `jitter_permille`/1000 of
-    /// itself: jitter only shortens, so the cap holds.
+    /// `backoff` after `attempts` (`Backoff::nth`), shortened by `shorten`.
     pub fn delay(&mut self, backoff: Backoff, attempts: u32, jitter_permille: u32) -> Duration {
-        let doubled = backoff
-            .initial
-            .saturating_mul(1u32.checked_shl(attempts).unwrap_or(u32::MAX));
-        let capped = doubled.min(backoff.max);
-        let millis = u64::try_from(capped.as_millis()).unwrap_or(u64::MAX);
+        self.shorten(backoff.nth(attempts), jitter_permille)
+    }
+
+    /// `wait` less up to `jitter_permille`/1000 of itself: jitter only shortens, so a cap
+    /// holds.
+    pub fn shorten(&mut self, wait: Duration, jitter_permille: u32) -> Duration {
+        let millis = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         let span = millis.saturating_mul(u64::from(jitter_permille)) / 1000;
         let cut = if span == 0 { 0 } else { self.next() % span };
         Duration::from_millis(millis - cut)

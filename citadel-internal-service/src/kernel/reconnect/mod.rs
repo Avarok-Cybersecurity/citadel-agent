@@ -22,6 +22,7 @@ pub(crate) mod instance;
 mod link;
 mod lost_peers;
 pub(crate) mod policy;
+mod progress;
 mod rendered;
 
 /// The log target of a session's link to its server: the drop, each attempt, the

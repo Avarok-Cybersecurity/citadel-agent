@@ -131,7 +131,9 @@ async fn settles(pair: &mut supervised::Pair) -> Result<u8, Box<dyn Error>> {
                 match n.state {
                     SupervisorState::Healing => dialing = true,
                     SupervisorState::Healed => healed = true,
-                    SupervisorState::Degraded => {}
+                    SupervisorState::Degraded
+                    | SupervisorState::SigningInAgain
+                    | SupervisorState::GaveUp => {}
                 }
             }
             _ => {}

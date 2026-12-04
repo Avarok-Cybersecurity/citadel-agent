@@ -53,6 +53,17 @@ pub(crate) fn restore_kept_sessions<T: IOInterface + Sync, R: Ratchet>(
     }));
 }
 
+/// Signs in one session another agent on this device kept (kernel/handover), on its own task.
+pub(crate) fn restore_handed_over<T: IOInterface + Sync, R: Ratchet>(
+    this: &CitadelWorkspaceService<T, R>,
+    session: KeptSession,
+) {
+    let this = this.clone();
+    drop(crate::rt::spawn(
+        async move { restore(&this, session).await },
+    ));
+}
+
 async fn restore<T: IOInterface + Sync, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
     session: KeptSession,

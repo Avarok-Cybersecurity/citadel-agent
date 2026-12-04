@@ -20,6 +20,7 @@ const AGENT: InPageAgentConfig = {
     server_certificate: 'self_signed_accepted',
     // Test bound (PCND): no store is shared here, so the wait is never reached.
     store_lock_wait_ms: 1000,
+    role: { kind: 'active', lease_ttl_ms: 15_000 },
 };
 // Test bound (PCND): long enough for a loaded runner, short enough to fail fast.
 const READY_TIMEOUT_MS = 500;

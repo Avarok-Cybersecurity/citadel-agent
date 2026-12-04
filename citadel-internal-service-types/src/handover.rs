@@ -1,0 +1,168 @@
+//! Handing accounts between the installed agent and the in-page agent
+//! (citadel-internal-service docs/AGENT-HANDOVER.md).
+//!
+//! Records are typed: a request names a kind of record and, for an account's own, its CID. It
+//! never names a path. None of these belongs to a session: `cid` is always 0.
+
+use crate::secret_debug_fmt;
+use custom_debug::Debug as SecretDebug;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[cfg(feature = "typescript")]
+use ts_rs::TS;
+
+/// Which record. One per account for an account's file and its kept session; one per agent for
+/// the rest.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub enum AccountRecordKey {
+    // Declaration order is import order: the vault before the accounts sealed under it, an
+    // account before the session that signs it in.
+    RevfsVault,
+    Identity,
+    PeerPins,
+    /// The SDK's account file: credentials, peers, the device signing key.
+    Account {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// A signed-in session's resume credential, as the in-page agent keeps it.
+    KeptSession {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+}
+
+/// When a record was last written: under which lease, and which write under it. Ordered by
+/// `lease`, then `seq`; the newer one wins a merge.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct RecordGeneration {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub lease: u64,
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub seq: u64,
+}
+
+#[derive(Serialize, Deserialize, SecretDebug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct AccountRecord {
+    pub key: AccountRecordKey,
+    pub generation: RecordGeneration,
+    /// The record as its store keeps it; `None` when it was removed (a signed-out session, a
+    /// deleted account), so the removal reaches the other agent too. Secret: never logged.
+    #[cfg_attr(feature = "typescript", ts(type = "Uint8Array | null"))]
+    #[debug(with = secret_debug_fmt)]
+    #[serde(with = "crate::wire_bytes::option")]
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub enum LeaseHolder {
+    InstalledAgent,
+    InPageAgent,
+}
+
+/// Which agent may write the accounts, until when.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct WriterLease {
+    pub holder: LeaseHolder,
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub generation: u64,
+    /// Unix milliseconds.
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub expires_at_ms: u64,
+}
+
+/// Every record one agent holds, with the lease it knows of.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct AccountRecords {
+    pub lease: Option<WriterLease>,
+    pub records: Vec<AccountRecord>,
+}
+
+/// What an import does with the lease.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub enum LeaseIntent {
+    /// The importing agent becomes the writer (a page handing over to it), for `ttl_ms`.
+    TakeLease {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        ttl_ms: u64,
+    },
+    /// The importing agent records the sender's lease and stays a follower (a mirror).
+    FollowLease,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub enum HandoverRefusal {
+    /// Two different records under one generation: two agents wrote under one lease.
+    TwoWriters,
+    /// Another agent holds an unexpired lease.
+    LeaseHeld,
+    /// Asked on a connection that is not an admitted browser page or the in-page agent's own.
+    NotAPage,
+    /// FollowLease with no lease to follow.
+    NoLeaseToFollow,
+    /// The importer holds a different RE-VFS vault key, so the incoming accounts' roots could
+    /// not be opened there.
+    VaultDiffers,
+    /// The store could not be read or written.
+    Store,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct AccountRecordsExported {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub cid: u64,
+    pub records: AccountRecords,
+    pub request_id: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct AccountRecordsImported {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub cid: u64,
+    pub lease: WriterLease,
+    /// How many records were newer than the importer's and were written.
+    pub written: u32,
+    pub request_id: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct WriterLeaseState {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub cid: u64,
+    pub lease: Option<WriterLease>,
+    pub request_id: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct HandoverFailure {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub cid: u64,
+    pub reason: HandoverRefusal,
+    pub message: String,
+    pub request_id: Option<Uuid>,
+}

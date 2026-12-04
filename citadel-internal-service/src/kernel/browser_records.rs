@@ -143,6 +143,17 @@ impl IdentityStore for BrowserRecord {
     }
 }
 
+#[async_trait]
+impl crate::kernel::handover::ManifestStore for BrowserRecord {
+    async fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        self.records.load(&self.name).await
+    }
+
+    async fn save(&self, manifest: Vec<u8>) -> Result<(), String> {
+        self.records.save(&self.name, &manifest).await
+    }
+}
+
 const SESSION_SUFFIX: &str = ".session";
 
 /// Kept sessions, one file per account: `sessions/<cid>.session`.

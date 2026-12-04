@@ -18,6 +18,19 @@ pub struct AgentConfig {
     /// How long to wait for another agent over the same store to let it go (a tab being
     /// reloaded) before refusing to start beside it.
     pub store_lock_wait_ms: u32,
+    pub role: AgentRole,
+}
+
+/// What this worker is for (citadel-internal-service docs/AGENT-HANDOVER.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentRole {
+    /// The page's agent. Over a browser store it first takes the writer lease for
+    /// `lease_ttl_ms`, and is refused while the installed agent's is unexpired.
+    Active { lease_ttl_ms: u32 },
+    /// The store only, while the installed agent is the writer: it answers the handover
+    /// requests and starts no node.
+    Standby,
 }
 
 /// Where the agent keeps accounts, and its own records beside them. The page chooses: OPFS
@@ -100,6 +113,7 @@ pub struct ResolvedConfig {
     pub store: AgentStore,
     pub server_certificate: CertVerification,
     pub store_lock_wait_ms: u32,
+    pub role: AgentRole,
 }
 
 impl AgentConfig {
@@ -116,6 +130,17 @@ impl AgentConfig {
         if self.store_lock_wait_ms == 0 {
             return Err("store_lock_wait_ms must be positive".into());
         }
+        match (self.role, &store) {
+            (AgentRole::Active { lease_ttl_ms: 0 }, _) => {
+                return Err("lease_ttl_ms must be positive".into())
+            }
+            (AgentRole::Standby, AgentStore::InMemory) => {
+                return Err(
+                    "a standby keeps a browser store; memory keeps nothing to mirror into".into(),
+                )
+            }
+            _ => {}
+        }
         let server_certificate = match self.server_certificate {
             ServerCertificate::Required => CertVerification::Required,
             ServerCertificate::SelfSignedAccepted => CertVerification::SelfSignedAccepted,
@@ -125,6 +150,7 @@ impl AgentConfig {
             store,
             server_certificate,
             store_lock_wait_ms: self.store_lock_wait_ms,
+            role: self.role,
         })
     }
 }

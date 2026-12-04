@@ -1,0 +1,135 @@
+//! Where each kind of record is read and written, behind one seam, so the handover rules
+//! (side.rs) run unchanged over the installed agent's live kernel, the in-page agent's, and the
+//! in-page agent's store-only standby.
+
+use super::manifest::{digest, RecordDigest};
+use super::Refusal;
+use async_trait::async_trait;
+use citadel_internal_service_types::{AccountRecordKey, HandoverRefusal};
+use citadel_sdk::prelude::{PersistenceHandler, Ratchet};
+use std::collections::BTreeMap;
+
+pub(crate) type Stored = BTreeMap<AccountRecordKey, Vec<u8>>;
+
+pub(crate) fn store_error(err: impl std::fmt::Display) -> Refusal {
+    (HandoverRefusal::Store, err.to_string())
+}
+
+#[async_trait]
+pub(crate) trait RecordPort: Send + Sync {
+    fn owns(&self, key: AccountRecordKey) -> bool;
+    /// Every record of this port's kinds, as stored now.
+    async fn stored(&self) -> Result<Stored, Refusal>;
+    /// Writes (`Some`) or removes (`None`) one record, and says what is stored for it after.
+    async fn write(
+        &self,
+        key: AccountRecordKey,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<RecordDigest, Refusal>;
+}
+
+/// The SDK's account files, through the account manager's backend.
+pub(crate) struct AccountsPort<R: Ratchet>(pub PersistenceHandler<R, R>);
+
+#[async_trait]
+impl<R: Ratchet> RecordPort for AccountsPort<R> {
+    fn owns(&self, key: AccountRecordKey) -> bool {
+        matches!(key, AccountRecordKey::Account { .. })
+    }
+
+    async fn stored(&self) -> Result<Stored, Refusal> {
+        let mut stored = Stored::new();
+        let cids = self
+            .0
+            .get_registered_impersonal_cids(None)
+            .await
+            .map_err(store_error)?
+            .unwrap_or_default();
+        for cid in cids {
+            if let Some(bytes) = self
+                .0
+                .stored_account_record(cid)
+                .await
+                .map_err(store_error)?
+            {
+                let _none = stored.insert(AccountRecordKey::Account { cid }, bytes);
+            }
+        }
+        Ok(stored)
+    }
+
+    async fn write(
+        &self,
+        key: AccountRecordKey,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<RecordDigest, Refusal> {
+        let AccountRecordKey::Account { cid } = key else {
+            return Err(store_error("not an account record"));
+        };
+        match bytes {
+            Some(bytes) => {
+                let adopted = self
+                    .0
+                    .adopt_account_record(bytes)
+                    .await
+                    .map_err(store_error)?;
+                if adopted != cid {
+                    return Err(store_error("an account record filed under another CID"));
+                }
+                let now = self
+                    .0
+                    .stored_account_record(cid)
+                    .await
+                    .map_err(store_error)?;
+                Ok(digest(now.as_deref()))
+            }
+            None => {
+                if self.0.cid_is_registered(cid).await.map_err(store_error)? {
+                    self.0.delete_cnac_by_cid(cid).await.map_err(store_error)?;
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// A port for one agent-wide record, read and written through two functions.
+pub(crate) struct SinglePort<Load, Save> {
+    pub key: AccountRecordKey,
+    pub load: Load,
+    pub save: Save,
+}
+
+pub(crate) type BoxFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+#[async_trait]
+impl<Load, Save> RecordPort for SinglePort<Load, Save>
+where
+    Load: Fn() -> BoxFuture<'static, Result<Option<Vec<u8>>, Refusal>> + Send + Sync,
+    Save: Fn(Vec<u8>) -> BoxFuture<'static, Result<(), Refusal>> + Send + Sync,
+{
+    fn owns(&self, key: AccountRecordKey) -> bool {
+        key == self.key
+    }
+
+    async fn stored(&self) -> Result<Stored, Refusal> {
+        Ok((self.load)()
+            .await?
+            .map(|bytes| (self.key, bytes))
+            .into_iter()
+            .collect())
+    }
+
+    /// An agent-wide record is replaced, never removed: an agent that held one keeps it.
+    async fn write(
+        &self,
+        _key: AccountRecordKey,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<RecordDigest, Refusal> {
+        if let Some(bytes) = bytes {
+            (self.save)(bytes).await?;
+        }
+        Ok(digest((self.load)().await?.as_deref()))
+    }
+}

@@ -63,7 +63,17 @@ export interface InPageAgentConfig {
      * it go before it refuses to start beside it (`AgentStoreHeldError`).
      */
     store_lock_wait_ms: number;
+    /** What this worker is for (citadel-internal-service docs/AGENT-HANDOVER.md). */
+    role: AgentRole;
 }
+
+/**
+ * Mirrors `AgentRole` in config.rs.
+ * - `active`: the page's agent. Over a browser store it first takes the writer lease for
+ *   `lease_ttl_ms`, and is refused (`AgentLeaseHeldError`) while the installed agent's is unexpired.
+ * - `standby`: the store only, while the installed agent is the writer (`StandbyAgent`).
+ */
+export type AgentRole = { kind: 'active'; lease_ttl_ms: number } | { kind: 'standby' };
 
 /**
  * Mirrors `AgentBackend` in config.rs. A browser store outlives the worker, so the agent keeps

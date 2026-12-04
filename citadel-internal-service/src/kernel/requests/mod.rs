@@ -32,6 +32,7 @@ mod deregister;
 mod disconnect;
 mod get_account_information;
 mod get_sessions;
+mod handover;
 mod identity;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod in_page;
@@ -240,6 +241,11 @@ where
         InternalServiceRequest::NoticeSubscribe { .. }
         | InternalServiceRequest::NoticeSetMuted { .. } => {
             notices::handle(this, uuid, command).await
+        }
+        InternalServiceRequest::ExportAccountRecords { .. }
+        | InternalServiceRequest::ImportAccountRecords { .. }
+        | InternalServiceRequest::GetWriterLease { .. } => {
+            handover::handle(this, uuid, command).await
         }
         InternalServiceRequest::UpdateGetStatus { .. }
         | InternalServiceRequest::UpdateCheckNow { .. }

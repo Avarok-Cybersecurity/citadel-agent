@@ -33,6 +33,7 @@ pub use app_notices::{
 };
 mod app_session;
 pub use app_session::*;
+mod handover;
 mod identity;
 pub use identity::*;
 mod peer_identity;
@@ -88,6 +89,11 @@ pub use group_delivery::{
 };
 pub use group_drop::GroupMessageDroppedNotification;
 pub use group_refusal::GroupMessageRefusedNotification;
+pub use handover::{
+    AccountRecord, AccountRecordKey, AccountRecords, AccountRecordsExported,
+    AccountRecordsImported, HandoverFailure, HandoverRefusal, LeaseHolder, LeaseIntent,
+    RecordGeneration, WriterLease, WriterLeaseState,
+};
 pub use multi_window::{
     AgentCapabilities, AttachProof, ClientCapabilities, SendReliableAccepted, SessionAttached,
     SessionRole, SessionRoleNotification,
@@ -1314,6 +1320,10 @@ pub enum InternalServiceResponse {
     UpdateAvailable(UpdateAvailable),
     UpdateStatus(UpdateStatus),
     UpdateInstall(UpdateInstall),
+    AccountRecordsExported(Box<AccountRecordsExported>),
+    AccountRecordsImported(AccountRecordsImported),
+    WriterLeaseState(WriterLeaseState),
+    HandoverFailure(HandoverFailure),
     SecurityKeyChallengeNotification(SecurityKeyChallengeNotification),
     SecurityKeyAnswerSuccess(SecurityKeyAnswerSuccess),
     SecurityKeyAnswerFailure(SecurityKeyAnswerFailure),
@@ -2103,6 +2113,26 @@ pub enum InternalServiceRequest {
         cid: u64,
         muted: bool,
     },
+    /// Every account record this agent holds, stamped, with the lease it knows of
+    /// (docs/AGENT-HANDOVER.md). Answered with `AccountRecordsExported` or `HandoverFailure`.
+    ExportAccountRecords {
+        request_id: Uuid,
+        /// When this agent holds the lease, extend it this long from now: the page mirroring
+        /// it says how long it may go unheard from. `None` reads without renewing.
+        #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]
+        renew_lease_for_ms: Option<u64>,
+    },
+    /// Merge `records` newest-wins and take or follow the lease. Answered with
+    /// `AccountRecordsImported` or `HandoverFailure`.
+    ImportAccountRecords {
+        request_id: Uuid,
+        records: AccountRecords,
+        lease: LeaseIntent,
+    },
+    /// The lease this agent knows of; answered with `WriterLeaseState` or `HandoverFailure`.
+    GetWriterLease {
+        request_id: Uuid,
+    },
     /// Where the agent's updater stands; answered with `UpdateStatus`.
     UpdateGetStatus {
         request_id: Uuid,
@@ -2679,6 +2709,9 @@ impl InternalServiceRequest {
             //   NoticeSubscribe /
             //   NoticeSetMuted         — the native app's plane, gated by its
             //                            launch token (kernel/notices).
+            //   *AccountRecords /
+            //   GetWriterLease         — the agent's handover (kernel/handover): every
+            //                            account at once, gated to an admitted page.
             //   Update*                — the agent's own updater: no session's
             //                            (kernel/updates); UpdateInstallResult is
             //                            gated by the launch token.
@@ -2709,6 +2742,9 @@ impl InternalServiceRequest {
             | Self::GetAccountInformation { .. }
             | Self::NoticeSubscribe { .. }
             | Self::NoticeSetMuted { .. }
+            | Self::ExportAccountRecords { .. }
+            | Self::ImportAccountRecords { .. }
+            | Self::GetWriterLease { .. }
             | Self::UpdateGetStatus { .. }
             | Self::UpdateCheckNow { .. }
             | Self::UpdateApply { .. }

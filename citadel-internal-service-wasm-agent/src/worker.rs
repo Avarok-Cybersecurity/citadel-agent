@@ -1,14 +1,16 @@
 //! The worker's entry point. The worker script (worker/agent-worker.js) queues whatever the
 //! page posts while this module loads, then calls `attach` with that queue; from then on
-//! every message arrives here. The first must be `start`; every later one a `frame`.
+//! every message arrives here. The first must be `start`; every later one a `frame` to an active
+//! agent, or a `handover` request to a standby (citadel-internal-service docs/AGENT-HANDOVER.md).
 
-use crate::config::AgentConfig;
+use crate::config::{AgentConfig, AgentRole};
 use crate::envelope::{AgentToPage, PageToAgent};
 use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::browser_records::BrowserShelf;
+use citadel_internal_service::kernel::handover::{ClaimRefused, Standby};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_RECONNECT};
-use citadel_internal_service_types::InternalServicePayload;
+use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use citadel_io::tokio::task::LocalSet;
 use citadel_sdk::prelude::{NodeBuilder, StackedRatchet};
@@ -31,8 +33,11 @@ fn scope() -> DedicatedWorkerGlobalScope {
     js_sys::global().unchecked_into()
 }
 
+/// u64 as BigInt and bytes as Uint8Array, as the page's WASM client hands them over.
 fn post(message: &AgentToPage) {
-    match serde_wasm_bindgen::to_value(message) {
+    let serializer =
+        serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+    match serde::Serialize::serialize(message, &serializer) {
         Ok(value) => {
             if let Err(err) = scope().post_message(&value) {
                 web_sys::console::error_2(&"[in-page agent] postMessage failed".into(), &err);
@@ -50,14 +55,22 @@ fn fatal(reason: String) {
 /// What the page's messages feed: before `start`, the receiver waiting for the node.
 struct Agent {
     to_kernel: UnboundedSender<Inbound>,
-    awaiting_start: RefCell<Option<UnboundedReceiver<Inbound>>>,
+    to_standby: UnboundedSender<InternalServiceRequest>,
+    awaiting_start: RefCell<
+        Option<(
+            UnboundedReceiver<Inbound>,
+            UnboundedReceiver<InternalServiceRequest>,
+        )>,
+    >,
 }
 
 impl Agent {
     fn receive(&self, data: JsValue) {
         match serde_wasm_bindgen::from_value::<PageToAgent>(data) {
             Ok(PageToAgent::Start { config }) => match self.awaiting_start.borrow_mut().take() {
-                Some(from_page) => wasm_bindgen_futures::spawn_local(run(config, from_page)),
+                Some((from_page, handovers)) => {
+                    wasm_bindgen_futures::spawn_local(run(config, from_page, handovers))
+                }
                 None => fatal("the agent was started twice".into()),
             },
             Ok(PageToAgent::Frame { data }) => {
@@ -65,6 +78,14 @@ impl Agent {
                     .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
                 if self.to_kernel.send(payload).is_err() {
                     fatal("the agent's service has stopped".into());
+                }
+            }
+            Ok(PageToAgent::Handover { request }) => {
+                if self.to_standby.send(*request).is_err() {
+                    fatal(
+                        "only a standby answers handover messages; an active agent takes frames"
+                            .into(),
+                    );
                 }
             }
             Err(err) => fatal(format!("a message outside the envelope: {err}")),
@@ -79,9 +100,11 @@ pub fn attach(early: js_sys::Array) {
     crate::console::install(LevelFilter::INFO);
 
     let (to_kernel, from_page) = unbounded_channel();
+    let (to_standby, handovers) = unbounded_channel();
     let agent = Rc::new(Agent {
         to_kernel,
-        awaiting_start: RefCell::new(Some(from_page)),
+        to_standby,
+        awaiting_start: RefCell::new(Some((from_page, handovers))),
     });
     for data in early.iter() {
         agent.receive(data);
@@ -96,8 +119,14 @@ pub fn attach(early: js_sys::Array) {
 
 /// Inside a LocalSet, as every node runs: the service spawns its tasks (with
 /// `citadel_io::spawn`, which is `spawn_local` on wasm) before the node has its own.
-async fn run(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) {
-    let served = LocalSet::new().run_until(serve(config, from_page)).await;
+async fn run(
+    config: AgentConfig,
+    from_page: UnboundedReceiver<Inbound>,
+    handovers: UnboundedReceiver<InternalServiceRequest>,
+) {
+    let served = LocalSet::new()
+        .run_until(serve(config, from_page, handovers))
+        .await;
     let reason = match served {
         Ok(()) => "the agent's node ended".to_string(),
         Err(reason) => reason,
@@ -105,7 +134,11 @@ async fn run(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) {
     fatal(reason);
 }
 
-async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Result<(), String> {
+async fn serve(
+    config: AgentConfig,
+    from_page: UnboundedReceiver<Inbound>,
+    handovers: UnboundedReceiver<InternalServiceRequest>,
+) -> Result<(), String> {
     let config = config.resolve()?;
     if let Some(lock) = config.store.lock_name() {
         if !crate::store_lock::hold(&lock, config.store_lock_wait_ms).await? {
@@ -115,6 +148,24 @@ async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Re
         }
     }
     let backend = config.store.backend_type();
+    match config.role {
+        AgentRole::Standby => return standby(backend, handovers).await,
+        AgentRole::Active { lease_ttl_ms } if config.store.keeps_sessions() => {
+            drop(handovers);
+            let shelf = Arc::new(BrowserShelf::beside(&backend)?);
+            let records = Standby::open(backend.clone(), shelf).await?;
+            match records.claim_lease(u64::from(lease_ttl_ms)).await {
+                Ok(()) => {}
+                Err(ClaimRefused::Held(reason)) => {
+                    post(&AgentToPage::LeaseHeld { reason });
+                    // Not an error of this agent's, as for a held store: it never started.
+                    return std::future::pending().await;
+                }
+                Err(ClaimRefused::Store(why)) => return Err(why),
+            }
+        }
+        AgentRole::Active { .. } => drop(handovers),
+    }
     let origin = scope().location().origin();
     let (to_page, mut for_page) = unbounded_channel::<InternalServicePayload>();
     let io = WorkerPortInterface::new(to_page, from_page, origin);
@@ -153,4 +204,23 @@ async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Re
 
     post(&AgentToPage::Ready);
     node.await.map(|_| ()).map_err(|err| err.to_string())
+}
+
+/// The store only: answers handover requests until the page ends the worker.
+async fn standby(
+    backend: citadel_sdk::prelude::BackendType,
+    mut requests: UnboundedReceiver<InternalServiceRequest>,
+) -> Result<(), String> {
+    let shelf = Arc::new(BrowserShelf::beside(&backend)?);
+    let records = Standby::open(backend, shelf).await?;
+    post(&AgentToPage::Ready);
+    while let Some(request) = requests.recv().await {
+        match records.answer(request).await {
+            Some(response) => post(&AgentToPage::Handover {
+                response: Box::new(response),
+            }),
+            None => return Err("a standby answers only the handover requests".into()),
+        }
+    }
+    Ok(())
 }

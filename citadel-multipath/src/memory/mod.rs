@@ -2,12 +2,14 @@
 //! caller controls, a server with directory, relay and mailbox, and stores.
 //! Single-threaded, like the browser.
 
+mod crypto;
 mod link;
 mod mailbox;
 mod server;
 mod server_path;
 mod store;
 
+pub use crypto::{key_of, MemCrypto};
 pub use link::{pair, LinkControl, MemError, MemLink};
 pub use mailbox::MemMailbox;
 pub use server::{MemServer, MemServerPath};

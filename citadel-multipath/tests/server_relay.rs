@@ -4,7 +4,7 @@ mod server;
 
 use citadel_multipath::path::{DeviceKey, RelayOutcome};
 use citadel_multipath::plan::Presence;
-use citadel_multipath::server::{is_server_frame, Answer, Op, Refusal, ServerFrame};
+use citadel_multipath::server::{is_server_frame, Answer, Conversation, Op, Refusal, ServerFrame};
 use citadel_multipath::{Cid, Cursor};
 use futures::executor::block_on;
 use server::{dev, env, Server, Told, ROOMY};
@@ -20,6 +20,7 @@ fn relay(s: &mut Server, n: u8) -> Result<Answer, Refusal> {
     let op = Op::Relay {
         to: dev(2),
         env: env(dev(1), dev(2), n, None, 8),
+        conversation: Conversation::Direct,
     };
     answer(s.call(dev(1), op))
 }
@@ -48,7 +49,9 @@ fn a_relay_to_an_offline_device_is_stored_and_wakes_it() {
         other => panic!("{other:?}"),
     }
     assert_eq!(s.service.store.len(dev(2)), 1);
-    assert!(matches!(s.told().as_slice(), [Told::Deposited(d, Cursor(1), _)] if *d == dev(2)));
+    assert!(
+        matches!(s.told().as_slice(), [Told::Deposited(d, Cursor(1), _, Conversation::Direct)] if *d == dev(2))
+    );
 }
 
 #[test]
@@ -61,7 +64,7 @@ fn every_deposit_for_an_offline_device_is_told_with_its_cursor() {
         .told()
         .iter()
         .map(|t| match t {
-            Told::Deposited(_, c, _) => c.0,
+            Told::Deposited(_, c, _, _) => c.0,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -80,6 +83,7 @@ fn a_deposit_for_a_live_device_does_not_wake_it() {
         to: dev(2),
         env: env(dev(1), dev(2), 1, None, 8),
         ttl: None,
+        conversation: Conversation::Direct,
     };
     answer(s.call(dev(1), op)).expect("stored");
     assert!(s.told().is_empty());
@@ -101,16 +105,19 @@ fn nobody_deposits_or_relays_in_another_devices_name() {
         Op::Relay {
             to: dev(2),
             env: spoofed.clone(),
+            conversation: Conversation::Direct,
         },
         Op::Deposit {
             to: dev(2),
             env: spoofed,
             ttl: None,
+            conversation: Conversation::Direct,
         },
         Op::Deposit {
             to: dev(3),
             env: env(dev(1), dev(2), 2, None, 8),
             ttl: None,
+            conversation: Conversation::Direct,
         },
     ] {
         assert_eq!(answer(s.call(dev(1), op)), Err(Refusal::NotYours));
@@ -189,4 +196,19 @@ fn only_tagged_requests_are_answered() {
         block_on(s.service.handle(dev(1), &relayed)).is_none(),
         "not a request"
     );
+}
+
+#[test]
+fn the_notifier_is_told_whose_conversation_a_deposit_is() {
+    let mut s = Server::new(ROOMY);
+    let op = Op::Relay {
+        to: dev(2),
+        env: env(dev(1), dev(2), 1, None, 8),
+        conversation: Conversation::Group,
+    };
+    answer(s.call(dev(1), op)).expect("stored");
+    assert!(matches!(
+        s.told().as_slice(),
+        [Told::Deposited(_, _, _, Conversation::Group)]
+    ));
 }

@@ -5,7 +5,7 @@ mod server;
 
 use citadel_multipath::path::Batch;
 use citadel_multipath::server::{
-    item_bytes, Answer, Op, Quota, QuotaKind, Refusal, ServerFrame, StoreError,
+    item_bytes, Answer, Conversation, Op, Quota, QuotaKind, Refusal, ServerFrame, StoreError,
 };
 use citadel_multipath::{Cursor, Ttl};
 use server::{dev, env, Server, MAX_TTL_MS, ROOMY};
@@ -22,6 +22,7 @@ fn deposit(s: &mut Server, n: u8, ttl: Option<Ttl>, len: usize) -> Result<Answer
         to: dev(2),
         env: env(dev(1), dev(2), n, ttl, len),
         ttl,
+        conversation: Conversation::Direct,
     };
     answer(s.call(dev(1), op))
 }
@@ -201,6 +202,7 @@ fn the_total_quota_counts_every_device() {
         to: dev(3),
         env: env(dev(1), dev(3), 2, None, 8),
         ttl: None,
+        conversation: Conversation::Direct,
     };
     assert_eq!(
         answer(s.call(dev(1), to_three)),
@@ -215,6 +217,7 @@ fn a_device_that_published_no_key_has_no_mailbox() {
         to: dev(9),
         env: env(dev(1), dev(9), 1, None, 8),
         ttl: None,
+        conversation: Conversation::Direct,
     };
     assert_eq!(
         answer(s.call(dev(1), op)),

@@ -6,10 +6,16 @@ mod core;
 pub mod mailbox;
 pub mod proto;
 pub mod service;
+#[cfg(feature = "std")]
+mod shared;
 
 pub use self::core::MailboxCore;
 pub use mailbox::{
     expires_at, item_bytes, Expired, MailboxLimits, MailboxStore, Quota, QuotaKind, StoreError,
 };
-pub use proto::{is_server_frame, Answer, Op, Refusal, ServerFrame, SERVER_FRAME_TAG};
+pub use proto::{
+    is_server_frame, Answer, Conversation, Op, Refusal, ServerFrame, SERVER_FRAME_TAG,
+};
 pub use service::{DepositNotifier, NoDepositNotifier, Router, Service};
+#[cfg(feature = "std")]
+pub use shared::SharedMailbox;

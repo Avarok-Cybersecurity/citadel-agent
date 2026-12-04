@@ -3,7 +3,7 @@
 //! live sessions (`Router`) and the notifier (`DepositNotifier`).
 
 use super::mailbox::{expires_at, Expired, MailboxLimits, MailboxStore};
-use super::proto::{Answer, Op, Refusal, ServerFrame};
+use super::proto::{Answer, Conversation, Op, Refusal, ServerFrame};
 use crate::ids::{Cursor, DeviceId, Instant};
 use crate::messenger::Clock;
 use crate::path::{DeviceEntry, DeviceSet, RelayOutcome};
@@ -22,8 +22,15 @@ pub trait Router {
 /// What wakes a device that has no live session (part 3.4). The server's
 /// alone: clients never push.
 pub trait DepositNotifier {
-    /// An item was deposited for `to`, which has no live session.
-    async fn deposited(&self, to: DeviceId, up_to: Cursor, expires_at: Instant);
+    /// An item of `conversation` was deposited for `to`, which has no live
+    /// session.
+    async fn deposited(
+        &self,
+        to: DeviceId,
+        up_to: Cursor,
+        expires_at: Instant,
+        conversation: Conversation,
+    );
     /// `device` acked its mailbox through `up_to`.
     async fn acked(&self, device: DeviceId, up_to: Cursor);
 }
@@ -33,7 +40,7 @@ pub trait DepositNotifier {
 pub struct NoDepositNotifier;
 
 impl DepositNotifier for NoDepositNotifier {
-    async fn deposited(&self, _: DeviceId, _: Cursor, _: Instant) {}
+    async fn deposited(&self, _: DeviceId, _: Cursor, _: Instant, _: Conversation) {}
     async fn acked(&self, _: DeviceId, _: Cursor) {}
 }
 
@@ -59,13 +66,23 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
 
     async fn answer(&self, session: DeviceId, op: Op) -> Result<Answer, Refusal> {
         match op {
-            Op::Relay { to, env } => {
+            Op::Relay {
+                to,
+                env,
+                conversation,
+            } => {
                 owned(session, to, &env)?;
-                self.relay(to, env).await.map(Answer::Relayed)
+                self.relay(to, env, conversation).await.map(Answer::Relayed)
             }
-            Op::Deposit { to, env, ttl } => {
+            Op::Deposit {
+                to,
+                env,
+                ttl,
+                conversation,
+            } => {
                 owned(session, to, &env)?;
-                self.store_for(to, env, ttl).await.map(Answer::Deposited)
+                let deposit = self.store_for(to, env, ttl, conversation).await;
+                deposit.map(Answer::Deposited)
             }
             Op::Devices { cid } => {
                 let found = self.store.devices(cid).await.map_err(Refusal::Store)?;
@@ -106,7 +123,12 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
 
     /// Live if the device has a session that takes the frame; otherwise the
     /// server decides it is offline and deposits (M5).
-    async fn relay(&self, to: DeviceId, env: SealedEnvelope) -> Result<RelayOutcome, Refusal> {
+    async fn relay(
+        &self,
+        to: DeviceId,
+        env: SealedEnvelope,
+        conversation: Conversation,
+    ) -> Result<RelayOutcome, Refusal> {
         if self.router.online(to)
             && self
                 .router
@@ -115,7 +137,9 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
             return Ok(RelayOutcome::Forwarded);
         }
         let ttl = env.header.ttl;
-        self.store_for(to, env, ttl).await.map(RelayOutcome::Stored)
+        self.store_for(to, env, ttl, conversation)
+            .await
+            .map(RelayOutcome::Stored)
     }
 
     async fn store_for(
@@ -123,6 +147,7 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
         to: DeviceId,
         env: SealedEnvelope,
         ttl: Option<crate::ids::Ttl>,
+        conversation: Conversation,
     ) -> Result<crate::path::Deposit, Refusal> {
         self.expire().await?;
         let at = expires_at(self.clock.now(), ttl, self.limits.max_ttl_ms);
@@ -133,7 +158,7 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
             .map_err(Refusal::Store)?;
         if !self.router.online(to) {
             self.notifier
-                .deposited(to, deposit.pointer.cursor, deposit.expires_at)
+                .deposited(to, deposit.pointer.cursor, deposit.expires_at, conversation)
                 .await;
         }
         Ok(deposit)

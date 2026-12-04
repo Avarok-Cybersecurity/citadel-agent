@@ -16,6 +16,16 @@ use minicbor::{Decode, Encode};
 /// Not `{`, not JSON whitespace, not `wire::WIRE_VERSION`.
 pub const SERVER_FRAME_TAG: u8 = 0xC5;
 
+/// Whose conversation a deposit belongs to. The notifier decides from it:
+/// group conversations are not pushed yet (owner decision).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum Conversation {
+    #[n(0)]
+    Direct,
+    #[n(1)]
+    Group,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum Op {
     #[n(0)]
@@ -24,6 +34,8 @@ pub enum Op {
         to: DeviceId,
         #[n(1)]
         env: SealedEnvelope,
+        #[n(2)]
+        conversation: Conversation,
     },
     #[n(1)]
     Devices {
@@ -38,6 +50,8 @@ pub enum Op {
         env: SealedEnvelope,
         #[n(2)]
         ttl: Option<Ttl>,
+        #[n(3)]
+        conversation: Conversation,
     },
     #[n(3)]
     Take {

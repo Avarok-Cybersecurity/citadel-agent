@@ -7,7 +7,8 @@
 use citadel_multipath::memory::{MemClock, MemMailbox};
 use citadel_multipath::path::DeviceKey;
 use citadel_multipath::server::{
-    DepositNotifier, MailboxLimits, MailboxStore, Op, Quota, Router, ServerFrame, Service,
+    Conversation, DepositNotifier, MailboxLimits, MailboxStore, Op, Quota, Router, ServerFrame,
+    Service,
 };
 use citadel_multipath::wire::{Header, Kind, SealedEnvelope};
 use citadel_multipath::{Cid, Cursor, DeviceId, Instant, MessageId, Seq, Ttl};
@@ -62,7 +63,7 @@ impl Router for Sessions {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
-    Deposited(DeviceId, Cursor, Instant),
+    Deposited(DeviceId, Cursor, Instant, Conversation),
     Acked(DeviceId, Cursor),
 }
 
@@ -70,8 +71,8 @@ pub enum Told {
 pub struct Notifier(pub Rc<RefCell<Vec<Told>>>);
 
 impl DepositNotifier for Notifier {
-    async fn deposited(&self, to: DeviceId, up_to: Cursor, at: Instant) {
-        self.0.borrow_mut().push(Told::Deposited(to, up_to, at));
+    async fn deposited(&self, to: DeviceId, up_to: Cursor, at: Instant, c: Conversation) {
+        self.0.borrow_mut().push(Told::Deposited(to, up_to, at, c));
     }
 
     async fn acked(&self, device: DeviceId, up_to: Cursor) {

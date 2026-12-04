@@ -1,0 +1,186 @@
+//! A Citadel server hosting the mailbox service on each C2S session, and
+//! clients that sign in to it: the pieces of the SDK-level mailbox proof.
+
+use citadel_internal_service::kernel::multipath::{
+    C2sServerPath, ChannelLink, HealthProbe, SystemClock,
+};
+use citadel_internal_service_test_common as common;
+use citadel_multipath::server::{
+    MailboxLimits, NoDepositNotifier, Quota, Router, Service, SharedMailbox,
+};
+use citadel_multipath::{Cid, DeviceId, LinkHealth};
+use citadel_sdk::prefabs::client::single_connection::SingleClientServerConnectionKernel;
+use citadel_sdk::prefabs::client::DefaultServerConnectionSettingsBuilder;
+use citadel_sdk::prelude::*;
+use futures::StreamExt;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Clone, Default)]
+pub struct Sessions(pub Arc<Mutex<HashMap<DeviceId, mpsc::UnboundedSender<Vec<u8>>>>>);
+
+impl Router for Sessions {
+    fn online(&self, device: DeviceId) -> bool {
+        self.0.lock().unwrap().contains_key(&device)
+    }
+
+    fn forward(&self, device: DeviceId, frame: Vec<u8>) -> bool {
+        let live = self.0.lock().unwrap();
+        live.get(&device).is_some_and(|tx| tx.send(frame).is_ok())
+    }
+}
+
+pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock>;
+
+/// Test values: a day's TTL as the product uses, caps far above this test.
+pub fn service() -> Arc<Svc> {
+    let quota = Quota {
+        device_items: 1000,
+        device_bytes: 1 << 20,
+        total_items: 10_000,
+        total_bytes: 1 << 24,
+    };
+    Arc::new(Service {
+        store: SharedMailbox::new(quota),
+        router: Sessions::default(),
+        notifier: NoDepositNotifier,
+        clock: SystemClock,
+        limits: MailboxLimits {
+            max_ttl_ms: 86_400_000,
+            max_key_bytes: 4096,
+            max_take: 64,
+            quota,
+        },
+    })
+}
+
+/// The server: each C2S session's frames go to the service, and what the
+/// service forwards to a device goes out on that device's session.
+pub struct MailboxKernel(pub Arc<Svc>);
+
+#[async_trait]
+impl NetKernel<StackedRatchet> for MailboxKernel {
+    fn load_remote(&mut self, _: NodeRemote<StackedRatchet>) -> Result<(), NetworkError> {
+        Ok(())
+    }
+    async fn on_start(&self) -> Result<(), NetworkError> {
+        Ok(())
+    }
+    async fn on_node_event_received(
+        &self,
+        event: NodeResult<StackedRatchet>,
+    ) -> Result<(), NetworkError> {
+        let NodeResult::ConnectSuccess(success) = event else {
+            return Ok(());
+        };
+        let device = DeviceId {
+            cid: Cid(success.session_cid),
+            slot: 0,
+        };
+        let (mut tx, mut rx) = success.channel.split();
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let svc = self.0.clone();
+        svc.router.0.lock().unwrap().insert(device, out_tx);
+        tokio::spawn(async move {
+            loop {
+                let frame = tokio::select! {
+                    msg = rx.next() => match msg {
+                        Some(msg) => match svc.handle(device, msg.as_ref()).await {
+                            Some(reply) => reply,
+                            None => continue,
+                        },
+                        None => break,
+                    },
+                    Some(out) = out_rx.recv() => out,
+                };
+                if tx.send(frame).await.is_err() {
+                    break;
+                }
+            }
+            svc.router.0.lock().unwrap().remove(&device);
+        });
+        Ok(())
+    }
+    async fn on_stop(&mut self) -> Result<(), NetworkError> {
+        Ok(())
+    }
+}
+
+pub struct Up;
+impl HealthProbe for Up {
+    fn health(&self) -> LinkHealth {
+        LinkHealth::Up { rtt_ms: 0 }
+    }
+}
+
+pub type Bytes = futures::stream::BoxStream<'static, Vec<u8>>;
+pub type Path = C2sServerPath<
+    ChannelLink<citadel_internal_service::kernel::AsyncSink<StackedRatchet>, Bytes, Up>,
+>;
+
+/// A signed-in session, held open until `close` is sent.
+pub struct Session {
+    pub path: Path,
+    pub device: DeviceId,
+    pub close: oneshot::Sender<()>,
+}
+
+/// Each user's client keeps its account in a directory of its own, so a
+/// later login finds what the registration stored.
+pub fn client_backend(user: &str, run: &str) -> BackendType {
+    let dir = std::env::temp_dir().join(format!("citadel-r3-{run}-{user}"));
+    BackendType::Filesystem(dir.to_string_lossy().into_owned())
+}
+
+pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
+    let settings = if register {
+        DefaultServerConnectionSettingsBuilder::credentialed_registration(
+            addr,
+            user,
+            user,
+            "password-1234",
+            common::TEST_SERVER_CERTIFICATE,
+        )
+    } else {
+        DefaultServerConnectionSettingsBuilder::credentialed_login(
+            addr,
+            user,
+            "password-1234",
+            common::TEST_SERVER_CERTIFICATE,
+        )
+    };
+    let settings = settings.disable_udp().build().expect("settings");
+    let (hand_tx, hand_rx) = oneshot::channel();
+    let (close, closed) = oneshot::channel::<()>();
+    let kernel = SingleClientServerConnectionKernel::new(settings, move |mut conn| async move {
+        let (sink, stream) = conn.take_channel().expect("channel").split();
+        let _ = hand_tx.send((conn.cid, sink, stream));
+        let _ = closed.await;
+        conn.remote.shutdown_kernel().await
+    });
+    let node = DefaultNodeBuilder::default()
+        .with_link_manager(LinkManagerMode::Legacy)
+        .with_stun_servers(citadel_sdk::test_common::LOCALHOST_STUN_SERVERS)
+        .with_max_security_level(citadel_sdk::test_common::localhost_max_security_level())
+        .with_node_type(NodeType::Peer)
+        .with_backend(client_backend(user, run))
+        .build(kernel)
+        .expect("client");
+    tokio::spawn(async move {
+        if let Err(e) = node.await {
+            citadel_sdk::logging::error!(target: "citadel", "client node ended: {e:?}");
+        }
+    });
+    let (cid, sink, stream) = hand_rx.await.expect("connected");
+    let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
+    let link = ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up);
+    Session {
+        path: C2sServerPath::new(link),
+        device: DeviceId {
+            cid: Cid(cid),
+            slot: 0,
+        },
+        close,
+    }
+}

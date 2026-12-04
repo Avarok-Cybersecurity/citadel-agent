@@ -2,7 +2,7 @@ use super::*;
 use citadel_sdk::prelude::device_pairing::JoiningDevice;
 
 fn joining() -> JoiningDevice {
-    JoiningDevice::new(AccountSigningKey::from_seed([4; 32]), 1_000).unwrap()
+    JoiningDevice::new(AccountSigningKey::from_seed([4; 32]), None, 1_000).unwrap()
 }
 
 #[test]

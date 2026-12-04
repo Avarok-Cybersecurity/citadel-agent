@@ -210,7 +210,7 @@ async fn account_for<T: IOInterface + Sync, R: Ratchet>(
     })
 }
 
-fn fresh_device_id() -> Result<DeviceId, String> {
+pub(crate) fn fresh_device_id() -> Result<DeviceId, String> {
     let mut id = DeviceId::default();
     getrandom::fill(&mut id).map_err(|err| format!("no OS randomness for a device id: {err}"))?;
     Ok(id)

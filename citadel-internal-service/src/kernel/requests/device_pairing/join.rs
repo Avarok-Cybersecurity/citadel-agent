@@ -4,6 +4,7 @@
 
 use super::enrol::{enrol, Dial};
 use super::{failure, names, now_s};
+use crate::kernel::p2p_kex::wake;
 use crate::kernel::pairing::codec;
 use crate::kernel::pairing::join::{self, Opened};
 use crate::kernel::pairing::pending::{Pairing, Step};
@@ -106,12 +107,15 @@ fn step<T, R: Ratchet>(
             request_id,
             label: typed,
             tenant_origin,
+            wake_key_b64,
         } => {
             let device_label = label(&typed)?;
             if tenant_origin.is_empty() || tenant_origin.contains(['@', ' ']) {
                 return Err(format!("{tenant_origin:?} is not a page origin"));
             }
-            let (joining, offer) = join::begin(AccountSigningKey::generate(), device_label, now)?;
+            let wake = wake::offered_digest(wake_key_b64.as_deref())?;
+            let (joining, offer) =
+                join::begin(AccountSigningKey::generate(), device_label, wake, now)?;
             let code = joining.code();
             let pairing = Pairing {
                 step: Step::JoinOffered(joining),

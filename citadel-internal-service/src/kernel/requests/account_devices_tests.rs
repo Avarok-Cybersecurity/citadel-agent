@@ -12,7 +12,7 @@ fn root() -> AccountSigningKey {
 fn approved(id: u8) -> ApprovedDevice {
     let key = AccountSigningKey::from_seed([id; 32]).public_key();
     ApprovedDevice {
-        certificate: DeviceCertificate::issue(&root(), [id; 16], key, 5, 0).unwrap(),
+        certificate: DeviceCertificate::issue(&root(), [id; 16], key, 5, 0, None).unwrap(),
         label: format!("device {id}"),
     }
 }

@@ -14,13 +14,15 @@ use citadel_sdk::prelude::AccountSigningKey;
 #[path = "join_tests.rs"]
 mod tests;
 
-/// A new offer for `device_key`, and the blob the approver reads.
+/// A new offer for `device_key`, and the blob the approver reads. `wake_key_digest` is this
+/// device's push wake key, for the root to certify with it.
 pub(crate) fn begin(
     device_key: AccountSigningKey,
     label: String,
+    wake_key_digest: Option<[u8; 32]>,
     now_s: u64,
 ) -> Result<(JoiningDevice, OfferBlob), String> {
-    let joining = JoiningDevice::new(device_key, now_s)
+    let joining = JoiningDevice::new(device_key, wake_key_digest, now_s)
         .map_err(|err| format!("no offer could be made: {err}"))?;
     let offer = OfferBlob {
         offer: joining.offer().clone(),
@@ -71,9 +73,11 @@ pub(crate) fn open(
             if handover.root.public_key() != joined.identity_key {
                 return Err("the handed root is not the identity that approved this device".into());
             }
+            // Its certificate vouches for its own wake key: it stays this device's certificate.
             let standing = Standing::Identity(IdentityStanding {
                 revocations: joined.revocations,
                 devices: handover.devices,
+                own_certificate: Some(joined.certificate),
                 ..IdentityStanding::first_device(device_id)
             });
             (standing, Some(handover.root))

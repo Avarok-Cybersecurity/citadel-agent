@@ -5,13 +5,17 @@ use crate::identity::p2p::End;
 use crate::identity::{expect, Sink, Stream};
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{
-    DeviceApproveGrant, DeviceApproveShortCode, DeviceJoinOffer, DeviceRole,
-    InternalServiceRequest, InternalServiceResponse,
+    DeviceApproveGrant, DeviceApproveShortCode, DeviceJoinOffer, InternalServiceRequest,
+    InternalServiceResponse,
 };
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::error::Error;
 use uuid::Uuid;
+
+pub mod certificates;
+#[allow(unused_imports)]
+pub use certificates::standing;
 
 pub const ORIGIN: &str = "https://acme.example";
 
@@ -78,7 +82,9 @@ fn request_id_of(request: &InternalServiceRequest) -> Uuid {
         | InternalServiceRequest::DeviceHandoverComplete { request_id, .. }
         | InternalServiceRequest::GetDeviceStanding { request_id, .. }
         | InternalServiceRequest::ListAccountDevices { request_id, .. }
-        | InternalServiceRequest::RevokeAccountDevice { request_id, .. } => *request_id,
+        | InternalServiceRequest::RevokeAccountDevice { request_id, .. }
+        | InternalServiceRequest::GetDeviceCertificate { request_id, .. }
+        | InternalServiceRequest::CertifyWakeKey { request_id, .. } => *request_id,
         other => panic!("not a device request: {other:?}"),
     }
 }
@@ -88,6 +94,7 @@ pub fn join_begin() -> InternalServiceRequest {
         request_id: Uuid::new_v4(),
         label: "phone".into(),
         tenant_origin: ORIGIN.into(),
+        wake_key_b64: Some(certificates::wake_key_b64(certificates::JOINER_WAKE)),
     }
 }
 
@@ -234,16 +241,4 @@ pub fn handover_complete(
         pairing_id,
         proof_b64,
     }
-}
-
-pub async fn standing(end: &mut End) -> Result<DeviceRole, Box<dyn Error>> {
-    let request = InternalServiceRequest::GetDeviceStanding {
-        request_id: Uuid::new_v4(),
-        cid: end.cid,
-    };
-    Ok(ask(&mut end.sink, &mut end.stream, request, |r| match r {
-        InternalServiceResponse::DeviceStanding(s) => Some(s.role),
-        _ => None,
-    })
-    .await??)
 }

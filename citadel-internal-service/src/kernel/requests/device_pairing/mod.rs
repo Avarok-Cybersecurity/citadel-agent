@@ -2,7 +2,7 @@
 //! `DeviceApprove*` / `DeviceHandoverComplete` on the primary. Every refusal is a
 //! `DevicePairingFailure`, and ends the pairing it names.
 
-mod approve;
+pub(super) mod approve;
 mod enrol;
 mod handover;
 mod join;
@@ -87,7 +87,7 @@ pub(crate) fn names(request: &InternalServiceRequest) -> Option<(u64, Option<Uui
 }
 
 /// Unix seconds, the pairing's clock.
-pub(super) fn now_s() -> Result<u64, String> {
+pub(crate) fn now_s() -> Result<u64, String> {
     crate::rt::system_now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_secs())

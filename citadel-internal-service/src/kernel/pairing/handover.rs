@@ -6,7 +6,9 @@
 //! pairing's offer digest and the device id the grant was sealed for. A grant lost on the way,
 //! or a tap before the new device is up, loses nothing.
 
-use crate::kernel::p2p_kex::standing::{ApprovedDevice, CertifiedStanding, Standing};
+use crate::kernel::p2p_kex::standing::{
+    ApprovedDevice, CertifiedStanding, IdentityStanding, Standing,
+};
 use crate::kernel::pairing::approve::ONLY_THE_PRIMARY;
 use crate::kernel::pairing::codec::HandoverBlob;
 use citadel_sdk::prelude::device_cert::{verify_device_signature, DeviceCertificate, DeviceId};
@@ -60,6 +62,15 @@ pub(crate) struct Handing {
     pub(crate) label: String,
 }
 
+/// The wake key the old primary's certificate vouched for, carried into the device certificate
+/// it keeps after the handover, so its push registration stays valid.
+fn own_wake_key(identity: &IdentityStanding) -> Option<[u8; 32]> {
+    identity
+        .own_certificate
+        .as_ref()
+        .and_then(|certificate| certificate.wake_key_digest)
+}
+
 /// The root and its devices for the grant, with this device among them as `label` under
 /// `device_key` (its own device id on the server, so its sign-in is unchanged).
 pub(crate) fn prepare(
@@ -78,6 +89,7 @@ pub(crate) fn prepare(
         device_key.public_key(),
         now_s,
         identity.epoch(),
+        own_wake_key(identity),
     )
     .map_err(|err| err.to_string())?;
     let mut devices = identity.devices.clone();

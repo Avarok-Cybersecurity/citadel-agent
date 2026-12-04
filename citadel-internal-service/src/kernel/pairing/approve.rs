@@ -84,6 +84,7 @@ pub(crate) fn seal(
         offer.device_key,
         sealing.now_s,
         identity.epoch(),
+        offer.wake_key_digest,
     )
     .map_err(|err| err.to_string())?;
     identity.devices.push(ApprovedDevice {

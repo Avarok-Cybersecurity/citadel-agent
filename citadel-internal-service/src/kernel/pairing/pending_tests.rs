@@ -2,7 +2,7 @@ use super::*;
 use citadel_sdk::prelude::AccountSigningKey;
 
 fn joining() -> Pairing {
-    let device = JoiningDevice::new(AccountSigningKey::from_seed([3; 32]), 100).unwrap();
+    let device = JoiningDevice::new(AccountSigningKey::from_seed([3; 32]), None, 100).unwrap();
     let offer_digest = device.code().offer_digest;
     Pairing {
         step: Step::JoinOffered(device),

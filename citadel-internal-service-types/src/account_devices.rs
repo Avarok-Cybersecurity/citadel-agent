@@ -99,3 +99,18 @@ pub struct AccountDevicesFailure {
     pub message: String,
     pub request_id: Option<Uuid>,
 }
+
+/// This device's certificate from the account's identity root (`GetDeviceCertificate`, and the
+/// answer to `CertifyWakeKey`): what the page attaches to a push registration, so the workspace
+/// server stores the registration only for the wake key the root certified for this device.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct DeviceCertificateInfo {
+    #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+    pub cid: u64,
+    pub device_id_hex: String,
+    /// The certificate, bincode, base64url without padding. Public: no secret is in it.
+    pub certificate_b64: String,
+    pub request_id: Option<Uuid>,
+}

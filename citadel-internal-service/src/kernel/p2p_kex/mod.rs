@@ -16,7 +16,9 @@ pub(crate) mod account_key;
 mod book;
 pub(crate) mod pins;
 pub(crate) mod standing;
+mod standing_v1;
 pub(crate) mod standings;
+pub(crate) mod wake;
 
 pub(crate) use account_key::account_key;
 

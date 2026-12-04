@@ -8,6 +8,8 @@ use citadel_sdk::prelude::device_pairing::ConfirmedJoin;
 use citadel_user::device_roster::DeviceEnrolmentGrant;
 
 pub(crate) const NOW: u64 = 1_000_000;
+/// The digest of the joining device's push wake key, in its offer.
+pub(crate) const WAKE: [u8; 32] = [0x77; 32];
 
 pub(crate) fn root() -> AccountSigningKey {
     AccountSigningKey::from_seed([1; 32])
@@ -36,6 +38,7 @@ pub(crate) fn answered(
     let (joining, offer) = join::begin(
         AccountSigningKey::from_seed([seed; 32]),
         "phone".into(),
+        Some(WAKE),
         NOW,
     )
     .unwrap();
@@ -56,6 +59,9 @@ pub(crate) fn sealing(handover: Option<HandoverBlob>) -> Sealing<'static> {
     }
 }
 
+/// Both certificates, the new device's and the root's record of it, vouch for the wake key the
+/// offer named. Control: pass `None` as the digest in `seal`'s `DeviceCertificate::issue` →
+/// the root's record names no wake key.
 #[test]
 fn a_sealed_grant_makes_the_new_device_a_certified_device_of_the_root() {
     let (join, approval, standing) = answered(None, 5);
@@ -66,6 +72,7 @@ fn a_sealed_grant_makes_the_new_device_a_certified_device_of_the_root() {
     assert_eq!(identity.device_id, [0xAA; 16]);
     assert_eq!(identity.devices.len(), 1);
     assert_eq!(identity.devices[0].certificate.device_id, device_id);
+    assert_eq!(identity.devices[0].certificate.wake_key_digest, Some(WAKE));
     let opened = join::open(join, &grant, "phone".into()).unwrap();
     assert!(!opened.primary());
     assert_eq!(opened.device_id, device_id);
@@ -80,13 +87,19 @@ fn a_sealed_grant_makes_the_new_device_a_certified_device_of_the_root() {
         AccountSigningKey::from_seed([5; 32]).public_key()
     );
     assert!(device.certificate.verify(&root().public_key()).is_ok());
+    assert_eq!(device.certificate.wake_key_digest, Some(WAKE));
 }
 
 /// Control: answer offers with `UsedOffers::none()` instead of the standing's → a replay passes.
 #[test]
 fn an_offer_is_answered_once() {
-    let (joining, offer) =
-        join::begin(AccountSigningKey::from_seed([5; 32]), "phone".into(), NOW).unwrap();
+    let (joining, offer) = join::begin(
+        AccountSigningKey::from_seed([5; 32]),
+        "phone".into(),
+        None,
+        NOW,
+    )
+    .unwrap();
     let code = joining.code();
     let (next, _) = begin(None, &root(), &code, offer.clone(), [0xAA; 16], NOW).unwrap();
     let replayed = begin(Some(&next), &root(), &code, offer, [0xAA; 16], NOW);
@@ -95,10 +108,20 @@ fn an_offer_is_answered_once() {
 
 #[test]
 fn an_offer_that_is_not_the_scanned_code_is_refused() {
-    let (joining, _) =
-        join::begin(AccountSigningKey::from_seed([5; 32]), "phone".into(), NOW).unwrap();
-    let (_, other) =
-        join::begin(AccountSigningKey::from_seed([6; 32]), "phone".into(), NOW).unwrap();
+    let (joining, _) = join::begin(
+        AccountSigningKey::from_seed([5; 32]),
+        "phone".into(),
+        None,
+        NOW,
+    )
+    .unwrap();
+    let (_, other) = join::begin(
+        AccountSigningKey::from_seed([6; 32]),
+        "phone".into(),
+        None,
+        NOW,
+    )
+    .unwrap();
     assert!(begin(None, &root(), &joining.code(), other, [0xAA; 16], NOW).is_err());
 }
 
@@ -107,8 +130,13 @@ fn a_certified_device_approves_nothing() {
     let (join, approval, standing) = answered(None, 5);
     let (_, grant, _) = seal(Some(&standing), approval, sealing(None)).unwrap();
     let certified = join::open(join, &grant, "phone".into()).unwrap().standing;
-    let (joining, offer) =
-        join::begin(AccountSigningKey::from_seed([7; 32]), "tablet".into(), NOW).unwrap();
+    let (joining, offer) = join::begin(
+        AccountSigningKey::from_seed([7; 32]),
+        "tablet".into(),
+        None,
+        NOW,
+    )
+    .unwrap();
     let refused = begin(
         Some(&certified),
         &root(),

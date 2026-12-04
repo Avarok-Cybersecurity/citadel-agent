@@ -40,6 +40,9 @@ pub(crate) struct IdentityStanding {
     pub(crate) revocations: Option<RevocationList>,
     pub(crate) devices: Vec<ApprovedDevice>,
     pub(crate) used_offers: UsedOffers,
+    /// The root's certificate for this device itself, vouching for its push wake key
+    /// (`CertifyWakeKey`, or the one it was handed as the new primary); `None` until then.
+    pub(crate) own_certificate: Option<DeviceCertificate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +68,7 @@ impl IdentityStanding {
             revocations: None,
             devices: Vec::new(),
             used_offers: UsedOffers::none(),
+            own_certificate: None,
         }
     }
 
@@ -174,8 +178,10 @@ impl Drop for DeviceSignInSecret {
     }
 }
 
-/// The standing book's layout (bincode is positional: a change to it is a new version).
+/// The standing book's layouts (bincode is positional: a change to it is a new version). Format 1
+/// had no wake keys (`standing_v1.rs` reads it); format 2 is written.
 pub(crate) const BOOK_FORMAT_V1: u8 = 1;
+pub(crate) const BOOK_FORMAT_V2: u8 = 2;
 
 /// Every account's standing on this device, by CID, and the device sign-in of each account
 /// this device enrolled in.
@@ -186,6 +192,13 @@ pub(crate) struct StandingBook {
 }
 
 impl StandingBook {
+    pub(super) fn from_parts(
+        accounts: BTreeMap<u64, Standing>,
+        sign_ins: BTreeMap<u64, DeviceSignInSecret>,
+    ) -> Self {
+        Self { accounts, sign_ins }
+    }
+
     pub(crate) fn sign_in(&self, cid: u64) -> Option<&DeviceSignInSecret> {
         self.sign_ins.get(&cid)
     }
@@ -202,18 +215,19 @@ impl StandingBook {
         let _ = self.accounts.insert(cid, standing);
     }
 
-    /// `BOOK_FORMAT_V1 ‖ bincode`. Not JSON: the answered offers are keyed by 32-byte nonces,
+    /// `BOOK_FORMAT_V2 ‖ bincode`. Not JSON: the answered offers are keyed by 32-byte nonces,
     /// which are no JSON object key.
     pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
         let body = bincode2::serialize(self)
             .map_err(|err| format!("the device standings do not encode: {err}"))?;
-        Ok([&[BOOK_FORMAT_V1][..], &body].concat())
+        Ok([&[BOOK_FORMAT_V2][..], &body].concat())
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
         match bytes {
-            [BOOK_FORMAT_V1, body @ ..] => bincode2::deserialize(body)
+            [BOOK_FORMAT_V2, body @ ..] => bincode2::deserialize(body)
                 .map_err(|err| format!("the stored device standings do not parse: {err}")),
+            [BOOK_FORMAT_V1, body @ ..] => super::standing_v1::decode(body),
             _ => Err("the stored device standings are not a format this agent reads".into()),
         }
     }

@@ -9,8 +9,9 @@ fn device_key() -> AccountSigningKey {
 }
 
 fn approved(id: u8) -> ApprovedDevice {
-    let certificate = DeviceCertificate::issue(&root(), [id; 16], device_key().public_key(), 7, 0)
-        .expect("a well-formed device key");
+    let certificate =
+        DeviceCertificate::issue(&root(), [id; 16], device_key().public_key(), 7, 0, None)
+            .expect("a well-formed device key");
     ApprovedDevice {
         certificate,
         label: format!("device {id}"),
@@ -116,7 +117,7 @@ fn the_book_round_trips_and_garbage_is_an_error() {
 fn answered_offers_survive_the_encoding() {
     use citadel_sdk::prelude::device_pairing::JoiningDevice;
     let mut identity = identity_with(&[]);
-    let joining = JoiningDevice::new(device_key(), 100).unwrap();
+    let joining = JoiningDevice::new(device_key(), None, 100).unwrap();
     identity.used_offers.claim(joining.offer(), 100).unwrap();
     let mut book = StandingBook::default();
     book.set(5, Standing::Identity(identity));

@@ -1362,6 +1362,7 @@ pub enum InternalServiceResponse {
     AccountDevices(AccountDevicesInfo),
     AccountDeviceRevoked(AccountDeviceRevoked),
     AccountDevicesFailure(AccountDevicesFailure),
+    DeviceCertificate(DeviceCertificateInfo),
     DeviceJoinOffer(DeviceJoinOffer),
     DeviceJoinShortCode(DeviceJoinShortCode),
     DeviceJoinConfirmed(DeviceJoinConfirmed),
@@ -2404,6 +2405,22 @@ pub enum InternalServiceRequest {
         cid: u64,
         device_id_hex: String,
     },
+    /// This device's certificate from the identity root (`DeviceCertificateInfo`). Refused on
+    /// a primary that has not certified a wake key yet, since it holds no certificate of its own.
+    GetDeviceCertificate {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// On the primary: re-issue its own certificate vouching for this device's push wake key
+    /// (an ML-KEM-768 public key, base64url), and answer with it (`DeviceCertificateInfo`).
+    /// Refused on any other device: only the root certifies.
+    CertifyWakeKey {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        wake_key_b64: String,
+    },
     /// On a device that holds no account yet: start a pairing (`DeviceJoinOffer`). `label` is
     /// what to call this device (1 to 64 characters); `tenant_origin` is the page's origin, which
     /// the QR code names so the approving page reads the same drop box.
@@ -2411,6 +2428,11 @@ pub enum InternalServiceRequest {
         request_id: Uuid,
         label: String,
         tenant_origin: String,
+        /// This device's push wake key (ML-KEM-768 public key, base64url), when it has one: the
+        /// root certifies it with the device, so a push registration can be checked against it.
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        wake_key_b64: Option<String>,
     },
     /// The approver's hello, from the drop box (`DeviceJoinShortCode`).
     DeviceJoinHello {
@@ -2695,6 +2717,8 @@ impl InternalServiceRequest {
             Self::GetDeviceStanding { cid, .. } => Some(*cid),
             Self::ListAccountDevices { cid, .. } => Some(*cid),
             Self::RevokeAccountDevice { cid, .. } => Some(*cid),
+            Self::GetDeviceCertificate { cid, .. } => Some(*cid),
+            Self::CertifyWakeKey { cid, .. } => Some(*cid),
             Self::DeviceApproveBegin { cid, .. } => Some(*cid),
             Self::DeviceApproveConfirm { cid, .. } => Some(*cid),
             Self::DeviceHandoverComplete { cid, .. } => Some(*cid),

@@ -29,7 +29,8 @@ mod connect;
 pub(crate) mod connect_mode;
 mod conversation;
 mod deregister;
-mod device_pairing;
+mod device_certificate;
+pub(crate) mod device_pairing;
 mod disconnect;
 mod get_account_information;
 mod get_sessions;
@@ -313,6 +314,11 @@ where
         | InternalServiceRequest::ListAccountDevices { .. }
         | InternalServiceRequest::RevokeAccountDevice { .. } => {
             account_devices::handle(this, uuid, command).await
+        }
+
+        InternalServiceRequest::GetDeviceCertificate { .. }
+        | InternalServiceRequest::CertifyWakeKey { .. } => {
+            device_certificate::handle(this, uuid, command).await
         }
 
         InternalServiceRequest::DeviceJoinBegin { .. }
@@ -881,6 +887,10 @@ fn refusal_response(
         InternalServiceRequest::GetDeviceStanding { request_id, cid }
         | InternalServiceRequest::ListAccountDevices { request_id, cid }
         | InternalServiceRequest::RevokeAccountDevice {
+            request_id, cid, ..
+        }
+        | InternalServiceRequest::GetDeviceCertificate { request_id, cid }
+        | InternalServiceRequest::CertifyWakeKey {
             request_id, cid, ..
         } => InternalServiceResponse::AccountDevicesFailure(AccountDevicesFailure {
             cid: *cid,

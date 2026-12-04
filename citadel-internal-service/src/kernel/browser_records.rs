@@ -1,10 +1,11 @@
 //! The in-page agent's own records, kept in the same browser store as the SDK's accounts
-//! (docs/IN-PAGE-AGENT.md, "Storage"): the peer key pins, the RE-VFS vault key and the kept
-//! sessions. Natively these are private files beside the accounts (kernel/private_file.rs); here
+//! (docs/IN-PAGE-AGENT.md, "Storage"): the peer key pins, the RE-VFS vault key, the identity
+//! record and the kept sessions. Any further record (`record(name)`) is one file beside them. Natively these are private files beside the accounts (kernel/private_file.rs); here
 //! they are files in OPFS, or values in IndexedDB, under `agent/` beside the SDK's own.
 //!
 //! The store is the one the backend names, so the records persist exactly when the accounts do.
 
+use crate::kernel::identity::IdentityStore;
 use crate::kernel::kept_sessions::SessionShelf;
 use crate::kernel::p2p_kex::PeerKeyStore;
 use crate::kernel::revfs_seed::RevfsVaultStore;
@@ -128,6 +129,17 @@ impl RevfsVaultStore for BrowserRecord {
 
     async fn save(&self, key: Zeroizing<Vec<u8>>) -> Result<(), String> {
         self.records.save(&self.name, &key).await
+    }
+}
+
+#[async_trait]
+impl IdentityStore for BrowserRecord {
+    async fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        self.records.load(&self.name).await
+    }
+
+    async fn save(&self, record: Vec<u8>) -> Result<(), String> {
+        self.records.save(&self.name, &record).await
     }
 }
 

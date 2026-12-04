@@ -3,7 +3,8 @@ import type { DeviceRole } from "./DeviceRole";
 
 export type DeviceStandingInfo = { cid: bigint, role: DeviceRole, 
 /**
- * This device's id; `None` on the primary, whose key is the identity itself.
+ * This device's id among the account's devices; `None` on a first device that has not yet
+ * approved one (its bundle is the account's only one, and has no id).
  */
 device_id_hex: string | null, identity_fingerprint: string, 
 /**

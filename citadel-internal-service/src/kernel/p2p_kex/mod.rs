@@ -24,7 +24,8 @@ use crate::kernel::Connection;
 use citadel_internal_service_types::{
     InternalServiceResponse, PeerIdentityKeyChanged, PeerIdentityMark,
 };
-use citadel_sdk::prelude::{KexAuth, P2pKexIdentity, PeerKexIdentity, Ratchet};
+use citadel_sdk::prelude::device_cert::RevocationList;
+use citadel_sdk::prelude::{KexAuth, P2pKexIdentity, PeerKexIdentity, PinUpdate, Ratchet};
 use futures::future::BoxFuture;
 use parking_lot::RwLock;
 use pins::PeerKeyPins;
@@ -46,21 +47,29 @@ impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
             .get(&local_cid)?
             .p2p_kex_signer
             .clone()?;
-        Some(KexAuth::sign_with(&key, body))
+        Some(KexAuth::sign_with(&key, None, body))
     }
 
     fn pinned_key(&self, local_cid: u64, peer_cid: u64) -> Option<Vec<u8>> {
         self.pins.pinned(local_cid, peer_cid)
     }
 
-    fn pin_first_key(
+    fn revocations(&self, local_cid: u64, peer_cid: u64) -> Option<RevocationList> {
+        self.pins.revocations(local_cid, peer_cid)
+    }
+
+    fn save_pin(
         &self,
         local_cid: u64,
         peer_cid: u64,
-        identity_key: &[u8],
+        update: &PinUpdate,
     ) -> BoxFuture<'static, Result<(), String>> {
-        let (pins, key) = (self.pins.clone(), identity_key.to_vec());
-        Box::pin(async move { pins.pin_first(local_cid, peer_cid, &key).await })
+        let (pins, update) = (self.pins.clone(), update.clone());
+        if let Some(from) = update.replaces.as_deref() {
+            let (from, to) = (grouped_fingerprint_of(from), grouped_fingerprint_of(&update.identity_key));
+            citadel_sdk::logging::info!(target: "citadel", "[P2pKex] {local_cid}: peer {peer_cid}'s pinned device key {from:?} is now certified by its identity {to:?}; the pin moves to the identity");
+        }
+        Box::pin(async move { pins.save(local_cid, peer_cid, &update).await })
     }
 
     fn peer_key_changed(&self, local_cid: u64, peer_cid: u64, presented: &[u8]) {
@@ -94,7 +103,7 @@ impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
 /// What a channel's key exchange proved, as the windows show it.
 pub(crate) fn mark(identity: Option<&PeerKexIdentity>) -> PeerIdentityMark {
     match identity {
-        Some(PeerKexIdentity::Signed { identity_key }) => {
+        Some(PeerKexIdentity::Signed { identity_key, .. }) => {
             match grouped_fingerprint_of(identity_key) {
                 Some(fingerprint) => PeerIdentityMark::Verified { fingerprint },
                 None => PeerIdentityMark::Unverified,

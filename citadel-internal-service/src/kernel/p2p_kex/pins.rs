@@ -7,7 +7,8 @@
 
 use super::book::{NotAccepted, PinBook};
 use async_trait::async_trait;
-use citadel_sdk::prelude::BackendType;
+use citadel_sdk::prelude::device_cert::RevocationList;
+use citadel_sdk::prelude::{BackendType, PinUpdate};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,19 +135,24 @@ impl PeerKeyPins {
         }
     }
 
-    /// Pins `key` for a peer with no pin, returning once the book holding it is saved; only then
-    /// is it in the book. `Err` leaves the peer unpinned.
-    pub(crate) async fn pin_first(&self, local: u64, peer: u64, key: &[u8]) -> Result<(), String> {
+    /// The freshest revocation list kept for the identity pinned for `peer`.
+    pub(crate) fn revocations(&self, local: u64, peer: u64) -> Option<RevocationList> {
+        self.book.lock().pin(local, peer)?.revocations.clone()
+    }
+
+    /// Keeps `update`, returning once the book holding it is saved; only then is it in the book.
+    /// `Err` leaves the book as it was.
+    pub(crate) async fn save(&self, local: u64, peer: u64, update: &PinUpdate) -> Result<(), String> {
         let _one_save = self.saving.lock().await;
         let bytes = {
             let mut next = self.book.lock().clone();
-            if !next.pin_first(local, peer, key) {
+            if !next.save(local, peer, update) {
                 return Ok(());
             }
             next.encode()
         };
         self.store.save(bytes).await?;
-        self.book.lock().pin_first(local, peer, key);
+        self.book.lock().save(local, peer, update);
         Ok(())
     }
 

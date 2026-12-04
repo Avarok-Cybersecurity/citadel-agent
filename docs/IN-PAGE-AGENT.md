@@ -7,7 +7,8 @@ the page owns. This note says what was split, what is cfg'd or abstracted, how t
 speaks the agent protocol, and what is still missing before mobile ships.
 
 Status: spike (owner approval 2026-12-03). Proven end to end in Chromium and WebKit (see
-"Evidence"); not wired into the UI.
+"Evidence"), including direct P2P through a page-held WebRTC bridge and `wss://` dials by
+hostname; not wired into the UI.
 
 ## Shape
 
@@ -18,7 +19,9 @@ UI -> WASM client  --AgentTransport-->     agent-worker.js -> wasm agent
       (citadel-internal-service-              CitadelWorkspaceService<WorkerPortInterface>
        wasm-client)                           + citadel_sdk node (no default features)
                                               C2S: WebSocket from the worker
-                                              P2P: server relay (see "WebRTC")
+RtcPageHost  <--MessagePort (rtc bridge)-->  PortRtcHost (the SDK's RtcHost)
+  RTCPeerConnection + data channels           P2P: direct over the page's channels
+                                              (server relay when there is no host)
 ```
 
 The page never sees a different protocol. The WASM client sends the same JSON
@@ -38,7 +41,7 @@ That now goes through one seam, `citadel-internal-service/src/rt.rs`:
 | `spawn_into(JoinSet)` | `set.spawn` | `set.spawn_local` |
 | timers (`time::*`, `timeout_at`) | tokio | wasmtimer, via `citadel_io::time` |
 | wall clock | `std::time` | `web_time` (std panics on wasm32) |
-| `lookup_host` | tokio DNS | IP literals only; a name is refused with `Unsupported` |
+| `lookup_host` | tokio DNS | IP literals only; a name is reached as a `wss://` URL, which the browser resolves |
 | `fs::{read, remove_*}` | tokio fs | `Unsupported` ("the in-page agent has no filesystem") |
 | `fs::path_source` | the path (SDK opens it) | a source whose open fails |
 
@@ -77,8 +80,9 @@ wasm-pack build citadel-internal-service-wasm-agent --target web --release
 | Agent's own on-disk records: RE-VFS vault, peer key pins, local DB, browser upload staging | `rt::fs` returns `Unsupported`; uploads by path fail cleanly | an IndexedDB/OPFS store behind the same calls |
 | Process spawning: updater, `updates_handoff`, app host ports | not compiled; `updates_in_page.rs` never fires, and `UpdateGetStatus` reports "updated with the page that serves it" | none: the deploy is the update |
 | App egress (`apps/net/system`) and well-known identity fetch (`HttpsWellKnownFetch`) | not compiled | browser `fetch` behind the existing traits |
-| `wss://` URL endpoints in Register/Recover | refused with an explicit message (`requests/in_page.rs`); SDK `register_to_endpoint_admitted` and `recover_at_endpoint` are native-only | SDK: dial a URL on wasm |
-| DNS | IP literals only (`rt::address_literal`) | resolve through the URL dial above |
+| `wss://` URL endpoints in Register/Recover | dialled by the browser (SDK `WasmIO::connect_endpoint`); `required` refuses `ws://` | none |
+| DNS | a `host:port` name is refused (`rt::address_literal`); a `wss://host/` URL is resolved by the browser as it dials | none |
+| WebRTC | no `RTCPeerConnection` in a worker: the page holds it (see "WebRTC") | none |
 | Logs | `tracing` to `console.log` (`wasm-agent/src/console.rs`) | level from config |
 
 ## 3. The worker protocol
@@ -90,7 +94,9 @@ src/transport/agent-envelope.ts`):
 
 ```
 page  -> agent  {kind:'start', config:{stun_servers:[3], backend:'in_memory',
-                                       server_certificate:'required'|'self_signed_accepted'}}
+                                       server_certificate:'required'|'self_signed_accepted',
+                                       webrtc:'page_host'|'none'},
+                 rtc_port?: MessagePort}   // transferred; present exactly when page_host
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}
 ```
@@ -134,52 +140,83 @@ calls the page's `AgentFramePort` (`send` / `attach` / `detach`). The two share 
 decoding and the death report (`carrier/mod.rs`), so either carrier reaches the same
 connector and the same `onWasmWebSocketDisconnected`.
 
-## WebRTC: the P2P blocker
+## WebRTC: the page holds the connections
 
-`RTCPeerConnection` does not exist in a dedicated worker in Chromium or WebKit. The SDK's
-hole punch (`wasm_rtc::create_peer_connection`) throws `ReferenceError`. The P2P campaign
-records `Direct: PunchFailed` and attaches **ServerRelay**. Messages flow, end to end
-encrypted between the two agents, through the server. Direct P2P needs the RTC objects to
-live on the page:
+`RTCPeerConnection` does not exist in a dedicated worker in Chromium or WebKit. The SDK's hole
+punch no longer touches it: it speaks to an `RtcHost` (Citadel-Protocol `wasm_rtc_host.rs`,
+SBIO), chosen by `WasmClientConfig::rtc_host`. `PageRtcHost` holds the connection in its own
+realm (the SDK's browser default, for a node on a page); `NoRtcHost` has none, so peers stay on
+the relay. The worker configures its host explicitly from `config.webrtc` (no default):
 
-- **Option a:** the page hosts `RTCPeerConnection` for the worker, as a signalling proxy
-  over the same envelope (`{kind:'rtc', ...}`), and hands each open `RTCDataChannel` to the
-  worker where the engine can transfer an `RTCDataChannel` (WebKit can; Chromium's support
-  is not verified here), and pumps bytes over the envelope where it cannot.
-- **Option b:** the SDK gains an `RtcHost` trait (SBIO) with a page implementation.
+- `page_host`: `PortRtcHost` (`wasm-agent/src/rtc_bridge*.rs`) forwards each call over a
+  dedicated MessagePort to `RtcPageHost` (`typescript-client src/transport/rtc-page-host.ts`),
+  which owns the `RTCPeerConnection` and its data channels. The transport creates the
+  MessageChannel, keeps port1 for the host and transfers port2 in `start`.
+- `none`: `NoRtcHost`. A config of `page_host` without a port, or `none` with one, is fatal.
 
-Either way the change belongs in the SDK's `wasm_io` and is outside this spike.
+The bridge's messages are `rtc_wire.rs` / `rtc-page-types.ts`:
+
+```
+worker -> page  {op:'create', peer, ice_servers, role, unreliable}
+                {op:'offer'|'accept'|'answer'|'open', id, peer, ...}   answered by id
+                {op:'send', peer, channel, data:ArrayBuffer}           transferred
+                {op:'close_channel', peer, channel} | {op:'close', peer}
+page -> worker  {kind:'reply', id, error, description}
+                {kind:'message', peer, channel, data:ArrayBuffer}      transferred
+                {kind:'closed'|'error', peer, channel, ...}
+```
+
+Bytes cross the port as transferred `ArrayBuffer`s: the port never copies them; each is copied
+once out of (or into) wasm memory, as an in-page channel's are. `open` is answered once the
+channel is open, or with an error if it closes or ICE fails; the worker bounds every answer at
+45 s (`PAGE_REPLY_TIMEOUT`), after which the punch fails and the relay stays. Event delivery and
+request bookkeeping are pure (`rtc_core.rs`) and unit-tested natively; the page host is tested
+against scripted peer connections, including that a received buffer is transferred, not copied.
+
+The relay fallback is unchanged: a failed punch (no host, no page answer, ICE failure) is
+reported `PunchFailed`, and the connection stays on `server_relay`.
 
 ## Evidence (2026-12-03, macOS, Playwright 1.59.1)
 
-No Docker, no tilt, all on loopback, on ports the spike owns:
+No Docker, no tilt, all on loopback, on ports this lane owns:
 
 ```
-# STUN answers for the browsers' ICE (SDK example; it also binds 25521/25522, unused)
-cargo run --example wasm_test_server --features localhost-testing      # Citadel-Protocol 89c713bc
-# A post-quantum sign-in server with a WebSocket listener (issues recovery phrases;
-# wasm_test_server does not, and the agent refuses such a registration)
-cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- 127.0.0.1:25621 127.0.0.1:25622
-node citadel-internal-service-wasm-agent/e2e/serve.mjs <root> 18741     # static page + pkgs
-PLAYWRIGHT_FROM=<dir with playwright>/package.json \
-  node citadel-internal-service-wasm-agent/e2e/run.mjs http://127.0.0.1:18741 127.0.0.1:25622 chromium   # then webkit
+cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- 127.0.0.1:25641 127.0.0.1:25642
+node e2e/stun.mjs 25645 25646 25647                      # STUN answers for the browsers' ICE
+e2e/assemble.sh <root> <agent-pkg> <client-pkg>          # static page + pkgs + compiled transport
+node e2e/serve.mjs <root> 18751
+# for wss://: a throwaway certificate in the run's temp dir, and a TLS edge in front of the ws port
+SPKI=$(e2e/make-cert.sh <tmp> citadel-e2e.test); node e2e/tls-edge.mjs 25643 25642 <tmp>/cert.pem <tmp>/key.pem
+PLAYWRIGHT_FROM=<dir with playwright>/package.json node e2e/run.mjs http://127.0.0.1:18751 <server> <engine> \
+  --webrtc page_host|none --expect direct|relay --certificate required|self_signed_accepted \
+  --stun 127.0.0.1:25645,127.0.0.1:25646,127.0.0.1:25647 [--resolve citadel-e2e.test --trust-spki $SPKI]
 ```
 
-`run.mjs` opens two pages. Each page has its own worker agent and its own WASM client bound
-through the production `WorkerAgentTransport`. The steps:
+`run.mjs` opens two pages, each with its own worker agent and WASM client bound through the
+production `WorkerAgentTransport`: register and connect both, PeerRegister, PeerConnect, a message
+each way, then it waits (60 s bound) for both sides to report the expected path, sends a message
+each way again, and checks the page-held data channels' message counters.
 
-1. Register and connect alice and bob over C2S WebSocket, from inside the workers.
-2. PeerRegister, with bob accepting.
-3. PeerConnect, with bob accepting.
-4. alice sends a message to bob, and bob replies.
-5. Watch for 30 seconds for a path upgrade.
+| Run | Result |
+|-----|--------|
+| Chromium, `page_host`, `ip:port`, expect direct | pass: both sides `["server_relay","direct"]` +0.5 s after connect; bob's page channels received 12 messages |
+| WebKit, same | pass in 10 of 11 runs; the first run after a build failed with "the page did not answer within 45s" (not reproduced since) |
+| Chromium, `wss://citadel-e2e.test:25643/`, `required`, name mapped by `--host-resolver-rules`, cert trusted by SPKI | pass, path direct; the TLS edge saw SNI `citadel-e2e.test` |
+| WebKit, `wss://localhost:25644/`, `required`, `ignoreHTTPSErrors` (WebKit has no SPKI trust) | pass, path direct |
 
-Both engines exit 0. Chromium: Register at +0.8 s, `PeerConnectSuccess` with path
-`server_relay` at +1.5 s, bob receives "hello from a worker agent" at +1.5 s, and alice
-receives "and back". WebKit: the same, by +2.4 s.
+Negative controls:
 
-Negative control: the transport's `send` was changed to drop frames. The run failed ("no
-RegisterSuccess within 90000 ms"). With `send` restored, the run passed again.
+| Control | Result |
+|---------|--------|
+| `--webrtc none --expect direct` (bridge off), Chromium and WebKit | fail: "never went direct ... stayed server_relay"; agent logs "this node has no WebRTC host" |
+| `--webrtc none --expect relay` | pass: messages flow, 0 data channel messages |
+| page host's `send` dropped in the served copy | fail: path reports direct, then "no MessageNotification" (bytes lost) |
+| wss without trusting the cert (Chromium; WebKit without `ignoreHTTPSErrors`) | fail: RegisterFailure "WebSocket error"; the TLS edge logs "alert certificate unknown" |
+| `ws://` under `required` | fail: "requires a verified TLS certificate, and the server offered none" |
+
+The `send` control shows the SDK reports a direct path once the data channel opens, before any
+byte has crossed it: a channel that opens and then black-holes loses messages rather than falling
+back. That is a property of the SDK's attach, not of the bridge.
 
 ## Assumptions
 
@@ -193,10 +230,9 @@ RegisterSuccess within 90000 ms"). With `send` restored, the run passed again.
 
 ## Remaining for production mobile
 
-- Direct P2P via page-hosted WebRTC (above).
 - OPFS/IndexedDB stores, and `navigator.storage.persist()`.
 - Web Push to wake the agent: a closed tab has no worker.
 - iOS Add to Home Screen onboarding, which push and persistent storage need.
 - Cross-signing a new device by QR from an existing one (approved as next).
-- The network watch, egress and well-known fetch, wss URL dialling and DNS listed in §2.
+- The network watch, egress and well-known fetch listed in §2.
 - UI wiring: choose `worker` on mobile and `loopback-websocket` on desktop, explicitly.

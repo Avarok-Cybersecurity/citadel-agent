@@ -4,10 +4,16 @@
 
 pub mod config;
 pub mod envelope;
+pub mod rtc_core;
+pub mod rtc_wire;
 
 #[cfg(target_arch = "wasm32")]
 mod console;
 #[cfg(target_arch = "wasm32")]
 mod port_io;
+#[cfg(target_arch = "wasm32")]
+mod rtc_bridge;
+#[cfg(target_arch = "wasm32")]
+mod rtc_bridge_peer;
 #[cfg(target_arch = "wasm32")]
 mod worker;

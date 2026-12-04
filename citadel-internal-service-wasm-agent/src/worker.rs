@@ -2,7 +2,7 @@
 //! page posts while this module loads, then calls `attach` with that queue; from then on
 //! every message arrives here. The first must be `start`; every later one a `frame`.
 
-use crate::config::AgentConfig;
+use crate::config::{AgentConfig, WebRtc};
 use crate::envelope::{AgentToPage, PageToAgent};
 use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::CitadelWorkspaceService;
@@ -10,14 +10,15 @@ use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_REC
 use citadel_internal_service_types::InternalServicePayload;
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use citadel_io::tokio::task::LocalSet;
-use citadel_sdk::prelude::{NodeBuilder, StackedRatchet};
+use citadel_sdk::prelude::{NoRtcHost, NodeBuilder, RtcHost, StackedRatchet, WasmClientConfig};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use tracing_subscriber::filter::LevelFilter;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
+use web_sys::{DedicatedWorkerGlobalScope, MessageEvent, MessagePort};
 
 /// Never created: the worker has no filesystem, and a request that needs a browser-upload
 /// directory fails with `Unsupported` rather than writing anywhere (src/rt.rs).
@@ -53,9 +54,14 @@ struct Agent {
 
 impl Agent {
     fn receive(&self, data: JsValue) {
+        // A MessagePort cannot pass through serde: `start` carries the WebRTC bridge's port
+        // beside its config, and it is taken off before the envelope is parsed.
+        let rtc_port = take_rtc_port(&data);
         match serde_wasm_bindgen::from_value::<PageToAgent>(data) {
             Ok(PageToAgent::Start { config }) => match self.awaiting_start.borrow_mut().take() {
-                Some(from_page) => wasm_bindgen_futures::spawn_local(run(config, from_page)),
+                Some(from_page) => {
+                    wasm_bindgen_futures::spawn_local(run(config, rtc_port, from_page))
+                }
                 None => fatal("the agent was started twice".into()),
             },
             Ok(PageToAgent::Frame { data }) => {
@@ -67,6 +73,27 @@ impl Agent {
             }
             Err(err) => fatal(format!("a message outside the envelope: {err}")),
         }
+    }
+}
+
+/// The `rtc_port` field, removed from `data` (a `start` message), if it has one.
+fn take_rtc_port(data: &JsValue) -> Option<MessagePort> {
+    let key = JsValue::from_str("rtc_port");
+    let port = js_sys::Reflect::get(data, &key).ok()?;
+    let _ = js_sys::Reflect::delete_property(data.dyn_ref()?, &key);
+    port.dyn_into::<MessagePort>().ok()
+}
+
+/// The configured WebRTC host. `page_host` needs the port the page sent; `none` refuses one, so
+/// a page and a config that disagree fail start-up instead of picking one silently.
+fn rtc_host(webrtc: WebRtc, rtc_port: Option<MessagePort>) -> Result<Arc<dyn RtcHost>, String> {
+    match (webrtc, rtc_port) {
+        (WebRtc::PageHost, Some(port)) => Ok(Arc::new(crate::rtc_bridge::PortRtcHost::new(port))),
+        (WebRtc::PageHost, None) => {
+            Err("webrtc is page_host, but start carried no rtc_port".into())
+        }
+        (WebRtc::None, None) => Ok(Arc::new(NoRtcHost)),
+        (WebRtc::None, Some(_)) => Err("webrtc is none, but start carried an rtc_port".into()),
     }
 }
 
@@ -94,8 +121,14 @@ pub fn attach(early: js_sys::Array) {
 
 /// Inside a LocalSet, as every node runs: the service spawns its tasks (with
 /// `citadel_io::spawn`, which is `spawn_local` on wasm) before the node has its own.
-async fn run(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) {
-    let served = LocalSet::new().run_until(serve(config, from_page)).await;
+async fn run(
+    config: AgentConfig,
+    rtc_port: Option<MessagePort>,
+    from_page: UnboundedReceiver<Inbound>,
+) {
+    let served = LocalSet::new()
+        .run_until(serve(config, rtc_port, from_page))
+        .await;
     let reason = match served {
         Ok(()) => "the agent's node ended".to_string(),
         Err(reason) => reason,
@@ -103,8 +136,13 @@ async fn run(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) {
     fatal(reason);
 }
 
-async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Result<(), String> {
+async fn serve(
+    config: AgentConfig,
+    rtc_port: Option<MessagePort>,
+    from_page: UnboundedReceiver<Inbound>,
+) -> Result<(), String> {
     let config = config.resolve()?;
+    let rtc_host = rtc_host(config.webrtc, rtc_port)?;
     let origin = scope().location().origin();
     let (to_page, mut for_page) = unbounded_channel::<InternalServicePayload>();
     let io = WorkerPortInterface::new(to_page, from_page, origin);
@@ -117,6 +155,14 @@ async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Re
     .with_supervisor(AGENT_SUPERVISOR);
 
     let mut builder = NodeBuilder::default();
+    builder.with_client_config(WasmClientConfig {
+        // A server given as ip:port is dialled at ws://ip:port, which only a
+        // `self_signed_accepted` config permits; `required` dials wss:// URLs only.
+        use_tls: false,
+        endpoint: None,
+        pre_built_stream: None,
+        rtc_host,
+    });
     citadel_internal_service::agent_node::configure(
         &mut builder,
         &service,

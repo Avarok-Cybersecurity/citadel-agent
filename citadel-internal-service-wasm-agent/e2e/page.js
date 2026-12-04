@@ -21,14 +21,40 @@ async function pump() {
 
 const kind = (message) => Object.keys(message)[0];
 
+const channelMessages = { reliable: 0, unreliable: 0 };
+function countChannels(pc) {
+    const count = (dc) => dc.addEventListener('message', () => {
+        channelMessages[dc.label === 'citadel-udp' ? 'unreliable' : 'reliable'] += 1;
+    });
+    const create = pc.createDataChannel.bind(pc);
+    pc.createDataChannel = (label, init) => { const dc = create(label, init); count(dc); return dc; };
+    pc.addEventListener('datachannel', (event) => count(event.channel));
+    return pc;
+}
+
+/** The P2P path a response reports, if it reports one. */
+function pathOf(message) {
+    const body = message[kind(message)];
+    return (kind(message) === 'PeerConnectSuccess' || kind(message) === 'PeerPathChangedNotification') ? body.path : undefined;
+}
+
 window.e2e = {
     async start(agent, readyTimeoutMs) {
         await initClient();
+        // The page holds the agent's RTCPeerConnections when the agent asks for a page host.
+        // Each data channel's inbound messages are counted, as evidence of which path carried bytes.
+        const rtcPageHost = agent.webrtc === 'page_host'
+            ? {
+                createPeerConnection: (config) => countChannels(new RTCPeerConnection(config)),
+                createMessageChannel: () => new MessageChannel(),
+            }
+            : null;
         const transport = createAgentTransport({
             kind: 'worker',
             createWorker: () => new Worker('./worker/agent-worker.js', { type: 'module' }),
             agent,
             readyTimeoutMs,
+            rtcPageHost,
         });
         await transport.connect(client);
         void pump();
@@ -47,6 +73,23 @@ window.e2e = {
             waiters.push((m) => { if (!match(m)) return false; clearTimeout(timer); resolve(m); return true; });
         });
     },
+    /** The first response of variant `k` at or after index `from` in the order received. */
+    waitForNth(k, from, timeoutMs) {
+        const seen = responses.slice(from).find((m) => kind(m) === k);
+        if (seen) return Promise.resolve(seen);
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`no ${k} after #${from} within ${timeoutMs} ms`)), timeoutMs);
+            waiters.push((m) => {
+                if (kind(m) !== k || responses.indexOf(m) < from) return false;
+                clearTimeout(timer);
+                resolve(m);
+                return true;
+            });
+        });
+    },
     kinds: () => responses.map(kind),
+    /** Every P2P path reported so far, in order. */
+    paths: () => responses.map(pathOf).filter((p) => p !== undefined),
+    channelMessages: () => ({ ...channelMessages }),
 };
 show('page loaded');

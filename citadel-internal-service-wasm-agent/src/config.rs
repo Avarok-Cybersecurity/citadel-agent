@@ -13,6 +13,18 @@ pub struct AgentConfig {
     pub stun_servers: Vec<String>,
     pub backend: AgentBackend,
     pub server_certificate: ServerCertificate,
+    pub webrtc: WebRtc,
+}
+
+/// Who holds the agent's WebRTC objects for a direct P2P path. A worker has no
+/// `RTCPeerConnection`, so either the page that owns it holds them (the start message then
+/// carries the MessagePort they are reached by), or nobody does and every peer stays on the
+/// server relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRtc {
+    PageHost,
+    None,
 }
 
 /// Where the SDK keeps accounts. Only memory is ported: the SDK has an OPFS backend, but
@@ -23,6 +35,10 @@ pub enum AgentBackend {
     InMemory,
 }
 
+/// What the agent demands of a server's certificate. In a browser the browser verifies every
+/// `wss://` certificate itself and cannot be told to accept a self-signed one, so
+/// `self_signed_accepted` only lets the agent dial plaintext `ws://` (a loopback test server);
+/// `required` dials `wss://` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerCertificate {
@@ -36,6 +52,7 @@ pub struct ResolvedConfig {
     pub stun_servers: StunServers,
     pub backend: BackendType,
     pub server_certificate: CertVerification,
+    pub webrtc: WebRtc,
 }
 
 impl AgentConfig {
@@ -53,6 +70,7 @@ impl AgentConfig {
             stun_servers,
             backend,
             server_certificate,
+            webrtc: self.webrtc,
         })
     }
 }

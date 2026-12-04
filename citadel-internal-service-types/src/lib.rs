@@ -37,6 +37,8 @@ mod identity;
 pub use identity::*;
 mod peer_identity;
 pub use peer_identity::*;
+mod account_devices;
+pub use account_devices::*;
 mod apps_ihttp;
 mod apps_kv;
 mod apps_net;
@@ -1354,6 +1356,10 @@ pub enum InternalServiceResponse {
     PeerIdentityFailure(PeerIdentityFailure),
     RecoverAccountSuccess(RecoverAccountSuccess),
     RecoverAccountFailure(RecoverAccountFailure),
+    DeviceStanding(DeviceStandingInfo),
+    AccountDevices(AccountDevicesInfo),
+    AccountDeviceRevoked(AccountDeviceRevoked),
+    AccountDevicesFailure(AccountDevicesFailure),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, RequestId)]
@@ -2368,6 +2374,26 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "PreSharedKey | null"))]
         server_password: Option<PreSharedKey>,
     },
+    /// What this device is to the account (`DeviceStanding`).
+    GetDeviceStanding {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// The devices the account's identity root approved (`AccountDevices`).
+    ListAccountDevices {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// Revoke one of them (`AccountDeviceRevoked`). Only on the primary, which signs the new
+    /// list; refused on any other device, and for a device the root never approved.
+    RevokeAccountDevice {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        device_id_hex: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2594,6 +2620,9 @@ impl InternalServiceRequest {
             Self::Message { cid, .. } => Some(*cid),
             Self::GetPeerIdentity { cid, .. } => Some(*cid),
             Self::AcceptPeerIdentityKey { cid, .. } => Some(*cid),
+            Self::GetDeviceStanding { cid, .. } => Some(*cid),
+            Self::ListAccountDevices { cid, .. } => Some(*cid),
+            Self::RevokeAccountDevice { cid, .. } => Some(*cid),
             Self::Disconnect { cid, .. } => Some(*cid),
             Self::MediaOpen { cid, .. } => Some(*cid),
             Self::MediaSend { cid, .. } => Some(*cid),

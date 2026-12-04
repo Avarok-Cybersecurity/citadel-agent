@@ -189,6 +189,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// The identity key each account pinned for each peer (kernel/p2p_kex), set with the node's
     /// key-exchange identity; unset, no peer has a pin and every exchange is unsigned.
     pub(crate) p2p_kex_pins: Arc<std::sync::OnceLock<Arc<p2p_kex::pins::PeerKeyPins>>>,
+    /// What each account is on this device, set with the pins (kernel/p2p_kex/standing.rs).
+    pub(crate) p2p_kex_standings:
+        Arc<std::sync::OnceLock<Arc<p2p_kex::standings::DeviceStandings>>>,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -227,6 +230,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             revfs_vault: self.revfs_vault.clone(),
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
+            p2p_kex_standings: self.p2p_kex_standings.clone(),
             io: self.io.clone(),
         }
     }
@@ -278,6 +282,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             revfs_vault: Default::default(),
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
+            p2p_kex_standings: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
     }
@@ -337,20 +342,26 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 
     /// The node's P2P key-exchange identity (`NodeBuilder::with_p2p_kex_identity`): each
-    /// session's identity key signs its stages, and the peers' keys are pinned in `store`
+    /// session signs its stages with its account's key, as its identity or as a device the
+    /// identity certified (`stores.standings`), and the peers' keys are pinned in `stores.pins`
     /// (kernel/p2p_kex). Required, once, before the node starts.
     pub async fn p2p_kex_identity(
         &self,
-        store: Arc<dyn p2p_kex::PeerKeyStore>,
+        stores: p2p_kex::KexStores,
     ) -> Result<citadel_sdk::prelude::P2pKexIdentities, String> {
-        let pins = p2p_kex::pins::PeerKeyPins::load(store).await?;
+        let pins = p2p_kex::pins::PeerKeyPins::load(stores.pins).await?;
+        let standings = p2p_kex::standings::DeviceStandings::load(stores.standings).await?;
         self.p2p_kex_pins
             .set(pins.clone())
             .map_err(|_| "this service already has a P2P key-exchange identity".to_string())?;
+        self.p2p_kex_standings
+            .set(standings.clone())
+            .map_err(|_| "this service already has device standings".to_string())?;
         Ok(Arc::new(p2p_kex::KexIdentityPort {
             sessions: self.server_connection_map.clone(),
             clients: self.tx_to_localhost_clients.clone(),
             pins,
+            standings,
         }))
     }
 

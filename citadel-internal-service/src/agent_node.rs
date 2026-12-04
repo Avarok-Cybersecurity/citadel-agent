@@ -21,7 +21,7 @@ pub async fn configure<'a, T: IOInterface + Sync, R: Ratchet>(
 ) -> Result<&'a mut NodeBuilder<R>, String> {
     let revfs_keys = service.revfs_key_source(revfs_seed::vault_for(&backend)?)?;
     let kex_identity = service
-        .p2p_kex_identity(p2p_kex::peer_key_store_for(&backend)?)
+        .p2p_kex_identity(p2p_kex::KexStores::for_backend(&backend)?)
         .await?;
     let max_level =
         MaxSecurityLevel::new(AGENT_MAX_SECURITY_LEVEL).map_err(|err| err.to_string())?;

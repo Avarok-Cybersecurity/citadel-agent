@@ -5,6 +5,10 @@
 // rewritten wholesale by generate_types.sh, and a hand-added export would be
 // lost on the next run. Add the Rust type instead.
 
+export * from './AccountDevice.js';
+export * from './AccountDeviceRevoked.js';
+export * from './AccountDevicesFailure.js';
+export * from './AccountDevicesInfo.js';
 export * from './AccountIdentity.js';
 export * from './AccountInformation.js';
 export * from './AccountPreferences.js';
@@ -67,6 +71,8 @@ export * from './DeleteVirtualFileFailure.js';
 export * from './DeleteVirtualFileSuccess.js';
 export * from './DeregisterFailure.js';
 export * from './DeregisterSuccess.js';
+export * from './DeviceRole.js';
+export * from './DeviceStandingInfo.js';
 export * from './DisconnectFailure.js';
 export * from './DisconnectNotification.js';
 export * from './DownloadFileFailure.js';

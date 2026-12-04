@@ -1,0 +1,111 @@
+use super::*;
+
+fn root() -> AccountSigningKey {
+    AccountSigningKey::from_seed([1; 32])
+}
+
+fn device_key() -> AccountSigningKey {
+    AccountSigningKey::from_seed([2; 32])
+}
+
+fn approved(id: u8) -> ApprovedDevice {
+    let certificate = DeviceCertificate::issue(&root(), [id; 16], device_key().public_key(), 7, 0)
+        .expect("a well-formed device key");
+    ApprovedDevice {
+        certificate,
+        label: format!("device {id}"),
+    }
+}
+
+fn identity_with(ids: &[u8]) -> IdentityStanding {
+    IdentityStanding {
+        devices: ids.iter().map(|&id| approved(id)).collect(),
+        ..IdentityStanding::first_device()
+    }
+}
+
+fn certified() -> CertifiedStanding {
+    CertifiedStanding {
+        label: "phone".into(),
+        identity_key: root().public_key(),
+        certificate: approved(9).certificate,
+        revocations: None,
+    }
+}
+
+/// An account with no standing here signs as its own identity, carrying no list.
+/// Control: make `sign(None, ..)` sign as a device → `device` is set and this fails.
+#[test]
+fn no_standing_is_the_first_device_and_signs_as_the_identity() {
+    let auth = sign(None, &root(), b"body");
+    assert_eq!(auth.identity_key, root().public_key());
+    assert!(auth.device.is_none());
+    assert!(auth.revocations.is_none());
+}
+
+#[test]
+fn the_identity_signs_as_itself_with_its_current_list() {
+    let mut identity = identity_with(&[3]);
+    identity.revocations = Some(identity.revoke(&root(), [3; 16]).unwrap());
+    let auth = sign(
+        Some(&Standing::Identity(identity.clone())),
+        &root(),
+        b"body",
+    );
+    assert_eq!(auth.identity_key, root().public_key());
+    assert!(auth.device.is_none());
+    assert_eq!(auth.revocations, identity.revocations);
+}
+
+/// A certified device names its identity, not its own key, and shows its certificate.
+/// Control: return `KexAuth::sign_with` for `Certified` → the identity key is the device's.
+#[test]
+fn a_certified_device_signs_as_a_device_of_its_identity() {
+    let device = certified();
+    let auth = sign(
+        Some(&Standing::Certified(device.clone())),
+        &device_key(),
+        b"b",
+    );
+    assert_eq!(auth.identity_key, root().public_key());
+    assert_ne!(auth.identity_key, device_key().public_key());
+    assert_eq!(auth.device, Some(device.certificate));
+}
+
+#[test]
+fn a_revoke_signs_the_next_epoch_and_keeps_what_was_revoked_before() {
+    let mut identity = identity_with(&[3, 4]);
+    let first = identity.revoke(&root(), [3; 16]).unwrap();
+    assert_eq!((first.epoch, first.revoked.clone()), (1, vec![[3; 16]]));
+    assert!(first.verify(&root().public_key()).is_ok());
+    identity.revocations = Some(first);
+    let second = identity.revoke(&root(), [4; 16]).unwrap();
+    assert_eq!((second.epoch, second.revoked), (2, vec![[3; 16], [4; 16]]));
+    assert_eq!(identity.live_devices().count(), 1);
+}
+
+/// Control: drop either check in `revoke` → the matching assertion fails.
+#[test]
+fn a_revoke_of_a_stranger_or_of_a_revoked_device_is_refused() {
+    let mut identity = identity_with(&[3]);
+    assert_eq!(
+        identity.revoke(&root(), [8; 16]),
+        Err(RevokeRefused::NotApproved)
+    );
+    identity.revocations = Some(identity.revoke(&root(), [3; 16]).unwrap());
+    assert_eq!(
+        identity.revoke(&root(), [3; 16]),
+        Err(RevokeRefused::AlreadyRevoked)
+    );
+}
+
+#[test]
+fn the_book_round_trips_and_garbage_is_an_error() {
+    let mut book = StandingBook::default();
+    book.set(5, Standing::Identity(identity_with(&[3])));
+    book.set(6, Standing::Certified(certified()));
+    let back = StandingBook::decode(&book.encode()).unwrap();
+    assert_eq!(back, book);
+    assert_eq!(back.get(7), None);
+    assert!(StandingBook::decode(b"{not json").is_err());
+}

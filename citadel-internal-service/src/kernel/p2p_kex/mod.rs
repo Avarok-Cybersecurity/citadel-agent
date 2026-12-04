@@ -5,19 +5,41 @@
 //! The key is the account's own (the SDK's `AccountManager::p2p_signing_key`): every session
 //! holds it for its whole life (`Connection`'s `p2p_kex_signer`, read at Connect whatever the
 //! sign-in method), so a password account signs as an identity account does. It is per device:
-//! an account that connects from another device presents another key, which its peers see as a
-//! changed key. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
+//! the device holding the account's identity root signs as the identity, and a device the root
+//! certified signs as a device of that identity (`standing.rs`), which its peers verify under the
+//! identity they pinned; a device the root never certified presents another key, which its peers
+//! see as a changed key. The pins are this agent's (`pins.rs`), per account and peer. A peer whose
 //! key changed is refused until the person accepts the new key: the windows of the session hear
 //! `PeerIdentityKeyChangedNotification`, and only `AcceptPeerIdentityKey` re-pins.
 
 mod account_key;
 mod book;
 pub(crate) mod pins;
+pub(crate) mod standing;
+pub(crate) mod standings;
 
 pub(crate) use account_key::account_key;
 
 pub(crate) use book::grouped_fingerprint_of;
-pub use pins::{peer_key_store_for, FsPeerKeyStore, MemoryPeerKeyStore, PeerKeyStore};
+pub use pins::{
+    device_standing_store_for, peer_key_store_for, FsPeerKeyStore, MemoryPeerKeyStore, PeerKeyStore,
+};
+
+/// Where an agent keeps what its key exchanges rest on: the peers' pinned keys, and what each
+/// of its accounts is on this device. Both beside the accounts, by the same rule (`pins.rs`).
+pub struct KexStores {
+    pub pins: Arc<dyn PeerKeyStore>,
+    pub standings: Arc<dyn PeerKeyStore>,
+}
+
+impl KexStores {
+    pub fn for_backend(backend: &citadel_sdk::prelude::BackendType) -> Result<Self, String> {
+        Ok(Self {
+            pins: peer_key_store_for(backend)?,
+            standings: device_standing_store_for(backend)?,
+        })
+    }
+}
 
 use crate::kernel::session_route::{Clients, SessionRoute};
 use crate::kernel::Connection;
@@ -37,6 +59,7 @@ pub(crate) struct KexIdentityPort<R: Ratchet> {
     pub(crate) sessions: Arc<RwLock<HashMap<u64, Connection<R>>>>,
     pub(crate) clients: Clients,
     pub(crate) pins: Arc<PeerKeyPins>,
+    pub(crate) standings: Arc<standings::DeviceStandings>,
 }
 
 impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
@@ -47,7 +70,8 @@ impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
             .get(&local_cid)?
             .p2p_kex_signer
             .clone()?;
-        Some(KexAuth::sign_with(&key, None, body))
+        let standing = self.standings.get(local_cid);
+        Some(standing::sign(standing.as_ref(), &key, body))
     }
 
     fn pinned_key(&self, local_cid: u64, peer_cid: u64) -> Option<Vec<u8>> {
@@ -66,7 +90,10 @@ impl<R: Ratchet> P2pKexIdentity for KexIdentityPort<R> {
     ) -> BoxFuture<'static, Result<(), String>> {
         let (pins, update) = (self.pins.clone(), update.clone());
         if let Some(from) = update.replaces.as_deref() {
-            let (from, to) = (grouped_fingerprint_of(from), grouped_fingerprint_of(&update.identity_key));
+            let (from, to) = (
+                grouped_fingerprint_of(from),
+                grouped_fingerprint_of(&update.identity_key),
+            );
             citadel_sdk::logging::info!(target: "citadel", "[P2pKex] {local_cid}: peer {peer_cid}'s pinned device key {from:?} is now certified by its identity {to:?}; the pin moves to the identity");
         }
         Box::pin(async move { pins.save(local_cid, peer_cid, &update).await })

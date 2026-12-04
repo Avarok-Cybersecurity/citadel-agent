@@ -214,4 +214,4 @@ device_label: string,
  * `RecoverAccount` again with a fresh token. On a device that holds the account (the
  * second send included) nothing is recovered and the token admits the sign-in.
  */
-admission_token?: string | null, session_security_settings: SessionSecuritySettings, server_password: PreSharedKey | null, } };
+admission_token?: string | null, session_security_settings: SessionSecuritySettings, server_password: PreSharedKey | null, } } | { "GetDeviceStanding": { request_id: string, cid: bigint, } } | { "ListAccountDevices": { request_id: string, cid: bigint, } } | { "RevokeAccountDevice": { request_id: string, cid: bigint, device_id_hex: string, } };

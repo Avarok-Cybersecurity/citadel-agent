@@ -41,44 +41,68 @@ impl PeerKeyStore for MemoryPeerKeyStore {
     }
 }
 
-const FILE_NAME: &str = "peer-identity-keys.json";
-const TEMP_NAME: &str = "peer-identity-keys.json.tmp";
-
-/// `<dir>/peer-identity-keys.json`, private (0700 directory, 0600 file), written whole.
+/// One private record in a directory: `<dir>/<file>`, 0700 directory and 0600 file, written
+/// whole. The pin book is one; the device standings (`standings.rs`) another.
 pub struct FsPeerKeyStore {
     dir: PathBuf,
+    file: &'static str,
+    temp: &'static str,
 }
 
 impl FsPeerKeyStore {
+    /// `<dir>/peer-identity-keys.json`: the pin book.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self::named(
+            dir,
+            "peer-identity-keys.json",
+            "peer-identity-keys.json.tmp",
+        )
+    }
+
+    pub(crate) fn named(dir: PathBuf, file: &'static str, temp: &'static str) -> Self {
+        Self { dir, file, temp }
     }
 }
 
 #[async_trait]
 impl PeerKeyStore for FsPeerKeyStore {
     async fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        crate::kernel::private_file::read(&self.dir, FILE_NAME).await
+        crate::kernel::private_file::read(&self.dir, self.file).await
     }
 
     async fn save(&self, book: Vec<u8>) -> Result<(), String> {
-        crate::kernel::private_file::write(&self.dir, FILE_NAME, TEMP_NAME, book).await
+        crate::kernel::private_file::write(&self.dir, self.file, self.temp, book).await
     }
 }
 
 /// Where pins are kept: `<data dir>/peer-identity-keys` beside a filesystem backend's accounts,
 /// memory with an in-memory backend. They persist exactly when the accounts do.
 pub fn peer_key_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>, String> {
+    record_store_for(backend, "peer-identity-keys", FsPeerKeyStore::new)
+}
+
+/// Where device standings are kept (`standings.rs`): `<data dir>/device-standings`, by the same
+/// rule as pins.
+pub fn device_standing_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>, String> {
+    record_store_for(backend, "device-standings", |dir| {
+        FsPeerKeyStore::named(dir, "device-standings.json", "device-standings.json.tmp")
+    })
+}
+
+#[cfg_attr(target_family = "wasm", allow(unused_variables))]
+fn record_store_for(
+    backend: &BackendType,
+    subdir: &str,
+    fs: impl FnOnce(PathBuf) -> FsPeerKeyStore,
+) -> Result<Arc<dyn PeerKeyStore>, String> {
     match backend {
         BackendType::InMemory => Ok(Arc::new(MemoryPeerKeyStore::default())),
         #[cfg(not(target_family = "wasm"))]
-        BackendType::Filesystem(dir) => Ok(Arc::new(FsPeerKeyStore::new(
-            std::path::Path::new(dir).join("peer-identity-keys"),
-        ))),
+        BackendType::Filesystem(dir) => Ok(Arc::new(fs(std::path::Path::new(dir).join(subdir)))),
         #[allow(unreachable_patterns)]
-        _ => {
-            Err("peer identity keys are kept only beside an in-memory or filesystem backend".into())
-        }
+        _ => Err(format!(
+            "{subdir} are kept only beside an in-memory or filesystem backend"
+        )),
     }
 }
 
@@ -142,7 +166,12 @@ impl PeerKeyPins {
 
     /// Keeps `update`, returning once the book holding it is saved; only then is it in the book.
     /// `Err` leaves the book as it was.
-    pub(crate) async fn save(&self, local: u64, peer: u64, update: &PinUpdate) -> Result<(), String> {
+    pub(crate) async fn save(
+        &self,
+        local: u64,
+        peer: u64,
+        update: &PinUpdate,
+    ) -> Result<(), String> {
         let _one_save = self.saving.lock().await;
         let bytes = {
             let mut next = self.book.lock().clone();

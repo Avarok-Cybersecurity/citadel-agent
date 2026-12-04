@@ -102,9 +102,15 @@ fn a_pin_keeps_the_freshest_list_and_it_survives_the_encoding() {
     let mut book = PinBook::default();
     book.save(ALICE, BOB, &first(key(1)));
     assert!(book.save(ALICE, BOB, &update(key(1), None, Some(list(2)))));
-    assert!(!book.save(ALICE, BOB, &update(key(1), None, Some(list(1)))), "an older list is not kept");
+    assert!(
+        !book.save(ALICE, BOB, &update(key(1), None, Some(list(1)))),
+        "an older list is not kept"
+    );
     assert_eq!(book.pin(ALICE, BOB).unwrap().revocations, Some(list(2)));
-    assert!(!book.save(ALICE, BOB, &update(key(3), None, Some(list(9)))), "another identity's list is not kept");
+    assert!(
+        !book.save(ALICE, BOB, &update(key(3), None, Some(list(9)))),
+        "another identity's list is not kept"
+    );
     assert_eq!(PinBook::decode(&book.encode()), Ok(book));
 }
 

@@ -10,7 +10,7 @@ use citadel_identity::{canonical_domain, fingerprint, ServerKey};
 use citadel_internal_service::kernel::identity::{
     IdentityConfig, MemoryIdentityStore, MonotonicClock, SignLimits,
 };
-use citadel_internal_service::kernel::p2p_kex::{MemoryPeerKeyStore, PeerKeyStore};
+use citadel_internal_service::kernel::p2p_kex::{KexStores, MemoryPeerKeyStore, PeerKeyStore};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::connector::{InternalServiceConnector, WrappedSink};
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;
@@ -157,6 +157,15 @@ pub async fn spawn_identity_agent_pinning(
     store: &std::path::Path,
     pins: Arc<dyn PeerKeyStore>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
+    let standings = Arc::new(MemoryPeerKeyStore::default());
+    spawn_identity_agent_with(store, KexStores { pins, standings }).await
+}
+
+/// `spawn_identity_agent`, keeping its pins and device standings in `kex`.
+pub async fn spawn_identity_agent_with(
+    store: &std::path::Path,
+    kex: KexStores,
+) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
     let bind: SocketAddr = format!("127.0.0.1:{}", common::get_free_port()).parse()?;
     let kernel = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
         bind,
@@ -173,7 +182,7 @@ pub async fn spawn_identity_agent_pinning(
         sign_limits: SignLimits::PROTOCOL,
         clock: Arc::new(MonotonicClock),
     });
-    let kex_identity = kernel.p2p_kex_identity(pins).await?;
+    let kex_identity = kernel.p2p_kex_identity(kex).await?;
     let mut builder = NodeBuilder::<StackedRatchet>::default();
     let node = common::test_stun_servers()
         .apply(&mut builder)

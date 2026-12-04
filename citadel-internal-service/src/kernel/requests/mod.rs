@@ -16,6 +16,7 @@ pub(crate) struct HandledRequestResult {
     pub uuid: Uuid,
 }
 
+mod account_devices;
 mod agent_own;
 mod app_notices;
 mod app_session;
@@ -305,6 +306,12 @@ where
         InternalServiceRequest::GetPeerIdentity { .. }
         | InternalServiceRequest::AcceptPeerIdentityKey { .. } => {
             peer::identity::handle(this, uuid, command)
+        }
+
+        InternalServiceRequest::GetDeviceStanding { .. }
+        | InternalServiceRequest::ListAccountDevices { .. }
+        | InternalServiceRequest::RevokeAccountDevice { .. } => {
+            account_devices::handle(this, uuid, command).await
         }
 
         InternalServiceRequest::ListAllPeers { .. } => {
@@ -845,6 +852,15 @@ fn refusal_response(
         } => InternalServiceResponse::LocalDBClearAllKVFailure(LocalDBClearAllKVFailure {
             cid: *cid,
             peer_cid: *peer_cid,
+            message: message.to_string(),
+            request_id: Some(*request_id),
+        }),
+        InternalServiceRequest::GetDeviceStanding { request_id, cid }
+        | InternalServiceRequest::ListAccountDevices { request_id, cid }
+        | InternalServiceRequest::RevokeAccountDevice {
+            request_id, cid, ..
+        } => InternalServiceResponse::AccountDevicesFailure(AccountDevicesFailure {
+            cid: *cid,
             message: message.to_string(),
             request_id: Some(*request_id),
         }),

@@ -63,6 +63,13 @@ export interface InPageAgentConfig {
      * peer on the server relay.
      */
     webrtc: 'page_host' | 'none';
+    /**
+     * When a direct P2P route carries traffic: only once a sealed probe has round-tripped over
+     * it; it is demoted to the relay (which re-sends whatever it had not delivered) when no
+     * probe is answered for `probe_timeout_ms` or a message waits `ack_timeout_ms` for its ack.
+     * `probe_interval_ms` must be below `probe_timeout_ms`.
+     */
+    direct_path: { probe_interval_ms: number; probe_timeout_ms: number; ack_timeout_ms: number };
 }
 
 /** What the transport needs of a Worker; a `Worker` satisfies it. */

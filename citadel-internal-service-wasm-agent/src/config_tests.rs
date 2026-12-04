@@ -11,6 +11,7 @@ fn valid() -> serde_json::Value {
         "backend": "in_memory",
         "server_certificate": "self_signed_accepted",
         "webrtc": "page_host",
+        "direct_path": { "probe_interval_ms": 2000, "probe_timeout_ms": 10000, "ack_timeout_ms": 10000 },
     })
 }
 
@@ -32,7 +33,7 @@ fn a_required_certificate_stays_required() {
 
 #[test]
 fn every_field_is_required() {
-    for field in ["stun_servers", "backend", "server_certificate", "webrtc"] {
+    for field in ["stun_servers", "backend", "server_certificate", "webrtc", "direct_path"] {
         let mut value = valid();
         value.as_object_mut().unwrap().remove(field);
         let err = parse(value).expect_err(field);
@@ -71,4 +72,19 @@ fn webrtc_is_the_page_host_or_none_and_nothing_else() {
     let mut value = valid();
     value["webrtc"] = json!("worker");
     assert!(parse(value).is_err());
+}
+
+#[test]
+fn the_direct_path_thresholds_are_all_required_and_checked() {
+    let resolved = parse(valid()).unwrap().resolve().unwrap();
+    assert_eq!(resolved.direct_path, DirectPathPolicy::CONSERVATIVE);
+    for field in ["probe_interval_ms", "probe_timeout_ms", "ack_timeout_ms"] {
+        let mut value = valid();
+        value["direct_path"].as_object_mut().unwrap().remove(field);
+        assert!(parse(value).unwrap_err().contains(field), "{field}");
+    }
+    let mut value = valid();
+    value["direct_path"]["probe_interval_ms"] = json!(10000);
+    let err = parse(value).unwrap().resolve().unwrap_err();
+    assert!(err.starts_with("invalid direct_path"), "{err}");
 }

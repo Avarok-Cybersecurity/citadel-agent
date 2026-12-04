@@ -162,6 +162,7 @@ async fn serve(
         endpoint: None,
         pre_built_stream: None,
         rtc_host,
+        direct_path: config.direct_path,
     });
     citadel_internal_service::agent_node::configure(
         &mut builder,

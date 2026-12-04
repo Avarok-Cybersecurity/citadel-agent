@@ -80,16 +80,16 @@ citadel-ihttp-types = { path = "citadel-ihttp-types", version = "0.1.0" }
 # Without default features: a native member names "std" and "filesystem" itself; the in-page
 # agent (wasm32) must not have them, as the SDK's own browser build does not (argon2's
 # parallel mode, under "std", spawns threads a browser does not have).
-citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
-citadel_logging = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
-citadel_types = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
-citadel_crypt = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
-citadel_io = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
-citadel_proto = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
+citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
+citadel_logging = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
+citadel_types = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
+citadel_crypt = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
+citadel_io = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
+citadel_proto = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
 # Tests only: a Flat group's application ciphertext, measured against the topic cap (app_topic.rs).
-citadel_treekem = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "8c3110c9" }
+citadel_treekem = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "ef90e44a" }
 # Tests only: the server-side post-quantum sign-in settings (tests/common/src/pq.rs).
-citadel_user = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8c3110c9" }
+citadel_user = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "ef90e44a" }
 
 # Standard deps
 serde = { version = "1.0.104", features = ["derive"] }
@@ -124,3 +124,5 @@ rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-po
 # quinn-proto 0.11.20+ or quinn 0.12 (see https://github.com/Avarok-Cybersecurity/quinn).
 [patch.crates-io]
 quinn-proto = { git = "https://github.com/Avarok-Cybersecurity/quinn", rev = "5413bbaa53a1df59b25b75da5f572369a0c811f7" }
+
+

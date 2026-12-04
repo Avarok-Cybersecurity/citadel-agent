@@ -22,10 +22,17 @@ async function pump() {
 const kind = (message) => Object.keys(message)[0];
 
 const channelMessages = { reliable: 0, unreliable: 0 };
+// Test-only: when set, every send on this page's data channels is silently dropped while the
+// channels stay open, as a broken page host or a blackholing middlebox would.
+let blackholed = false;
 function countChannels(pc) {
-    const count = (dc) => dc.addEventListener('message', () => {
-        channelMessages[dc.label === 'citadel-udp' ? 'unreliable' : 'reliable'] += 1;
-    });
+    const count = (dc) => {
+        dc.addEventListener('message', () => {
+            channelMessages[dc.label === 'citadel-udp' ? 'unreliable' : 'reliable'] += 1;
+        });
+        const send = dc.send.bind(dc);
+        dc.send = (data) => { if (!blackholed) send(data); };
+    };
     const create = pc.createDataChannel.bind(pc);
     pc.createDataChannel = (label, init) => { const dc = create(label, init); count(dc); return dc; };
     pc.addEventListener('datachannel', (event) => count(event.channel));
@@ -91,5 +98,6 @@ window.e2e = {
     /** Every P2P path reported so far, in order. */
     paths: () => responses.map(pathOf).filter((p) => p !== undefined),
     channelMessages: () => ({ ...channelMessages }),
+    blackhole(on) { blackholed = on; },
 };
 show('page loaded');

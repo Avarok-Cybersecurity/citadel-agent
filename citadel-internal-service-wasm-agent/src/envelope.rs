@@ -60,7 +60,8 @@ mod tests {
         assert_eq!(frame, PageToAgent::Frame { data: "a".into() });
         let start: PageToAgent = serde_json::from_value(json!({"kind": "start", "config": {
             "stun_servers": ["a:1", "b:2", "c:3"], "backend": "in_memory",
-            "server_certificate": "required", "webrtc": "none"}}))
+            "server_certificate": "required", "webrtc": "none",
+            "direct_path": {"probe_interval_ms": 2000, "probe_timeout_ms": 10000, "ack_timeout_ms": 10000}}}))
         .unwrap();
         assert!(matches!(start, PageToAgent::Start { .. }));
     }

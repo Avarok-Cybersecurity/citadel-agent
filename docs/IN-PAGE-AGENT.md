@@ -95,7 +95,9 @@ src/transport/agent-envelope.ts`):
 ```
 page  -> agent  {kind:'start', config:{stun_servers:[3], backend:'in_memory',
                                        server_certificate:'required'|'self_signed_accepted',
-                                       webrtc:'page_host'|'none'},
+                                       webrtc:'page_host'|'none',
+                                       direct_path:{probe_interval_ms, probe_timeout_ms,
+                                                    ack_timeout_ms}},
                  rtc_port?: MessagePort}   // transferred; present exactly when page_host
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}
@@ -176,47 +178,35 @@ against scripted peer connections, including that a received buffer is transferr
 The relay fallback is unchanged: a failed punch (no host, no page answer, ICE failure) is
 reported `PunchFailed`, and the connection stays on `server_relay`.
 
-## Evidence (2026-12-03, macOS, Playwright 1.59.1)
+A later option, where a browser supports it: transfer the `RTCDataChannel` itself to the worker
+(transferable data channels) instead of bridging each send over the port. The `RtcHost` seam
+would take it without changing the SDK's hole punch; WebKit and Chromium do not both ship it yet.
 
-No Docker, no tilt, all on loopback, on ports this lane owns:
+### A direct path is earned, and lost, by probes
 
-```
-cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- 127.0.0.1:25641 127.0.0.1:25642
-node e2e/stun.mjs 25645 25646 25647                      # STUN answers for the browsers' ICE
-e2e/assemble.sh <root> <agent-pkg> <client-pkg>          # static page + pkgs + compiled transport
-node e2e/serve.mjs <root> 18751
-# for wss://: a throwaway certificate in the run's temp dir, and a TLS edge in front of the ws port
-SPKI=$(e2e/make-cert.sh <tmp> citadel-e2e.test); node e2e/tls-edge.mjs 25643 25642 <tmp>/cert.pem <tmp>/key.pem
-PLAYWRIGHT_FROM=<dir with playwright>/package.json node e2e/run.mjs http://127.0.0.1:18751 <server> <engine> \
-  --webrtc page_host|none --expect direct|relay --certificate required|self_signed_accepted \
-  --stun 127.0.0.1:25645,127.0.0.1:25646,127.0.0.1:25647 [--resolve citadel-e2e.test --trust-spki $SPKI]
-```
+An open data channel proves nothing (a page host that drops sends, a middlebox that passes the
+handshake and blackholes the rest). So a channel starts as a candidate that carries no traffic
+and is not the connection's route (Citadel-Protocol `peer::direct_probe`, `direct_probe_link`,
+`misc::wasm_direct_probe`):
 
-`run.mjs` opens two pages, each with its own worker agent and WASM client bound through the
-production `WorkerAgentTransport`: register and connect both, PeerRegister, PeerConnect, a message
-each way, then it waits (60 s bound) for both sides to report the expected path, sends a message
-each way again, and checks the page-held data channels' message counters.
+- Promotion: a probe, an 8-byte nonce sealed under the peer session's ratchet, goes out over
+  the channel; the peer answers it over its own end of the same channel; only that answer
+  promotes the channel to `direct`. A forged, altered or replayed probe fails the seal. No
+  answer within `probe_timeout`: the candidate is closed, the attempt reports `ProbeFailed`, and
+  traffic stays on the relay throughout.
+- Demotion: after promotion the probes go on. When no probe has been answered for
+  `probe_timeout`, or a message has waited `ack_timeout` for its ack, or the channel closes, the
+  route falls back to the relay (`fall_back_to_server_relay`), which re-sends every message not
+  yet acknowledged (the existing direct journal, re-sealed); the receiver drops copies it
+  already delivered, so nothing is lost and nothing arrives twice.
+- Thresholds are explicit config (`direct_path`, required). The values used here are the SDK's
+  `DirectPathPolicy::CONSERVATIVE`: probe every 2 s, timeouts 10 s for probes and acks (five
+  missed probes before a demotion, so a briefly stalled mobile link does not flap; a message
+  waits at most about 10 s for its re-send). The SDK's browser default config uses the same.
 
-| Run | Result |
-|-----|--------|
-| Chromium, `page_host`, `ip:port`, expect direct | pass: both sides `["server_relay","direct"]` +0.5 s after connect; bob's page channels received 12 messages |
-| WebKit, same | pass in 10 of 11 runs; the first run after a build failed with "the page did not answer within 45s" (not reproduced since) |
-| Chromium, `wss://citadel-e2e.test:25643/`, `required`, name mapped by `--host-resolver-rules`, cert trusted by SPKI | pass, path direct; the TLS edge saw SNI `citadel-e2e.test` |
-| WebKit, `wss://localhost:25644/`, `required`, `ignoreHTTPSErrors` (WebKit has no SPKI trust) | pass, path direct |
+## Evidence
 
-Negative controls:
-
-| Control | Result |
-|---------|--------|
-| `--webrtc none --expect direct` (bridge off), Chromium and WebKit | fail: "never went direct ... stayed server_relay"; agent logs "this node has no WebRTC host" |
-| `--webrtc none --expect relay` | pass: messages flow, 0 data channel messages |
-| page host's `send` dropped in the served copy | fail: path reports direct, then "no MessageNotification" (bytes lost) |
-| wss without trusting the cert (Chromium; WebKit without `ignoreHTTPSErrors`) | fail: RegisterFailure "WebSocket error"; the TLS edge logs "alert certificate unknown" |
-| `ws://` under `required` | fail: "requires a verified TLS certificate, and the server offered none" |
-
-The `send` control shows the SDK reports a direct path once the data channel opens, before any
-byte has crossed it: a channel that opens and then black-holes loses messages rather than falling
-back. That is a property of the SDK's attach, not of the bridge.
+How it was proven, and the negative controls: [IN-PAGE-AGENT-EVIDENCE.md](IN-PAGE-AGENT-EVIDENCE.md).
 
 ## Assumptions
 

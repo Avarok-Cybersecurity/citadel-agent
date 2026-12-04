@@ -19,6 +19,7 @@ const AGENT: InPageAgentConfig = {
     backend: 'in_memory',
     server_certificate: 'self_signed_accepted',
     webrtc: 'none',
+    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
 };
 // Test bound (PCND): long enough for a loaded runner, short enough to fail fast.
 const READY_TIMEOUT_MS = 500;

@@ -33,7 +33,13 @@ fn a_required_certificate_stays_required() {
 
 #[test]
 fn every_field_is_required() {
-    for field in ["stun_servers", "backend", "server_certificate", "webrtc", "direct_path"] {
+    for field in [
+        "stun_servers",
+        "backend",
+        "server_certificate",
+        "webrtc",
+        "direct_path",
+    ] {
         let mut value = valid();
         value.as_object_mut().unwrap().remove(field);
         let err = parse(value).expect_err(field);

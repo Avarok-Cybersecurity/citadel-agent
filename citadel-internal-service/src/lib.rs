@@ -5,6 +5,7 @@
 
 pub mod agent_node;
 pub mod data_format;
+pub mod direct_path;
 pub mod kernel;
 pub mod path_policy;
 pub(crate) mod rt;

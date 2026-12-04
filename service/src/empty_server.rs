@@ -21,6 +21,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut builder = NodeBuilder::default();
     let mut builder = stun_servers
         .apply(&mut builder)
+        .with_direct_path(citadel_sdk::prelude::PRODUCTION_DIRECT_PATH_POLICY)
         .with_backend(BackendType::InMemory)
         .with_node_type(NodeType::server(opts.bind)?)
         .with_path_policy(citadel_internal_service::path_policy::every_path_policy()?)

@@ -202,11 +202,14 @@ and is not the connection's route (Citadel-Protocol `peer::direct_probe`, `direc
 - Thresholds are explicit config (`direct_path`, required). The values used here are the SDK's
   `DirectPathPolicy::CONSERVATIVE`: probe every 2 s, timeouts 10 s for probes and acks (five
   missed probes before a demotion, so a briefly stalled mobile link does not flap; a message
-  waits at most about 10 s for its re-send). The SDK's browser default config uses the same.
+  waits at most about 10 s for its re-send). The SDK has no default: every node is built with
+  a policy (`NodeBuilder::with_direct_path`), and production nodes pass
+  `PRODUCTION_DIRECT_PATH_POLICY`, these values.
 - Native routes take the same policy (`NodeBuilder::with_direct_path`). Their hole punch is
   already a sealed round trip, so the policy sets the P2P QUIC keep-alive (every probe
   interval) and idle timeout (the shorter timeout); a silent route closes, falls back and
-  re-sends its journal. The desktop agent does not set one yet, so it runs `CONSERVATIVE`.
+  re-sends its journal. The desktop agent takes the policy on `--direct-path`
+  (`INTERNAL_SERVICE_DIRECT_PATH`), required; its installers ship the production values.
 
 ## Evidence
 

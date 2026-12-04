@@ -1,13 +1,15 @@
 //! Making the new device the primary, on the old primary. Pure.
 //!
 //! The old primary hands over the root and every device the root approved, and becomes a
-//! certified device under a fresh key. It keeps the root until the new device reports that it
-//! joined (`DeviceHandoverComplete`): a grant lost on the way loses nothing.
+//! certified device under a fresh key. It keeps the root until the new device proves it joined
+//! holding it (`DeviceHandoverComplete` with a proof): the installed root's signature over this
+//! pairing's offer digest and the device id the grant was sealed for. A grant lost on the way,
+//! or a tap before the new device is up, loses nothing.
 
 use crate::kernel::p2p_kex::standing::{ApprovedDevice, CertifiedStanding, Standing};
 use crate::kernel::pairing::approve::ONLY_THE_PRIMARY;
 use crate::kernel::pairing::codec::HandoverBlob;
-use citadel_sdk::prelude::device_cert::DeviceCertificate;
+use citadel_sdk::prelude::device_cert::{verify_device_signature, DeviceCertificate, DeviceId};
 use citadel_sdk::prelude::AccountSigningKey;
 
 #[cfg(test)]
@@ -15,6 +17,41 @@ use citadel_sdk::prelude::AccountSigningKey;
 mod tests;
 
 pub(crate) const NOT_HANDING: &str = "this device holds no identity to hand over";
+pub(crate) const HANDOVER_DOMAIN: &[u8] = b"citadel-device-handover-v1";
+
+fn proof_body(offer_digest: &[u8; 32], device_id: &DeviceId) -> Vec<u8> {
+    let mut body = Vec::with_capacity(HANDOVER_DOMAIN.len() + 1 + 32 + device_id.len());
+    body.extend_from_slice(HANDOVER_DOMAIN);
+    body.push(0);
+    body.extend_from_slice(offer_digest);
+    body.extend_from_slice(device_id);
+    body
+}
+
+/// On the new primary, once it installed `root`: the proof that it holds it, for this pairing
+/// and this device.
+pub(crate) fn prove(
+    root: &AccountSigningKey,
+    offer_digest: &[u8; 32],
+    device_id: &DeviceId,
+) -> Vec<u8> {
+    root.sign(&proof_body(offer_digest, device_id))
+}
+
+/// On the old primary: whether `proof` is its own root's, over the pairing it answered and the
+/// device it sealed for. Anything else keeps the root here.
+pub(crate) fn verify_proof(
+    root_key: &[u8],
+    offer_digest: &[u8; 32],
+    device_id: &DeviceId,
+    proof: Option<&[u8]>,
+) -> Result<(), String> {
+    let proof = proof
+        .ok_or("the new device's handover proof is missing; this device keeps the identity")?;
+    verify_device_signature(root_key, proof_body(offer_digest, device_id), proof).map_err(|_| {
+        "the handover proof is not this identity's for this pairing; this device keeps the identity".to_string()
+    })
+}
 
 /// What the old primary becomes once the new device has the root.
 pub(crate) struct Handing {

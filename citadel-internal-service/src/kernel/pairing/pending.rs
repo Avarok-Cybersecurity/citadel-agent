@@ -1,9 +1,11 @@
 //! The pairings under way on this agent, in memory only: a restart ends them, and both people
 //! start again. Each belongs to the window connection that began it (no other connection can
 //! advance it), lives at most as long as the offer can be answered, and is taken out for each
-//! step and put back only when the step succeeds, so any refusal ends it.
+//! step and put back only when the step succeeds, so any refusal ends it. The one exception is a
+//! handover's proof: a refused one puts the handover back, so it cannot end the real one.
 
 use super::handover::Handing;
+use citadel_sdk::prelude::device_cert::DeviceId;
 use citadel_sdk::prelude::device_pairing::{
     ApproverPairing, ConfirmedJoin, HeardPairing, JoiningDevice, OFFER_LIFETIME_S,
 };
@@ -27,10 +29,11 @@ pub(crate) enum Step {
         pairing: ApproverPairing,
         handover: bool,
     },
-    /// Sealed with the root; waits for `DeviceHandoverComplete`.
+    /// Sealed with the root for `device_id`; waits for `DeviceHandoverComplete` and its proof.
     HandingOver {
         cid: u64,
         handing: Handing,
+        device_id: DeviceId,
     },
 }
 
@@ -38,6 +41,8 @@ pub(crate) struct Pairing {
     pub(crate) step: Step,
     /// What the new device calls itself.
     pub(crate) label: String,
+    /// The offer's digest (the QR code's), which a handover proof signs.
+    pub(crate) offer_digest: [u8; 32],
 }
 
 struct Entry {

@@ -57,7 +57,9 @@ pub struct DeviceJoinConfirmed {
 
 /// The new device is enrolled in the account and signed in, with no password. The session's
 /// own `ConnectSuccess` follows under the same request id. `primary` is set when the grant
-/// handed this device the identity root: tell the old primary (`DeviceHandoverComplete`).
+/// handed this device the identity root: tell the old primary (`DeviceHandoverComplete`) and
+/// hand it `handover_proof_b64`, the installed root's signature over this pairing and this
+/// device, which is what lets the old primary delete its copy.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[cfg_attr(feature = "typescript", ts(export))]
@@ -67,6 +69,8 @@ pub struct DeviceJoined {
     pub username: String,
     pub server_addr: String,
     pub primary: bool,
+    /// Set only when `primary`: base64url of the proof for `DeviceHandoverComplete.proof_b64`.
+    pub handover_proof_b64: Option<String>,
     pub request_id: Option<Uuid>,
 }
 

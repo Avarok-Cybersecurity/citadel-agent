@@ -80,6 +80,7 @@ pub(crate) fn names(request: &InternalServiceRequest) -> Option<(u64, Option<Uui
             request_id,
             cid,
             pairing_id,
+            ..
         } => (*cid, Some(*pairing_id), *request_id),
         _ => return None,
     })

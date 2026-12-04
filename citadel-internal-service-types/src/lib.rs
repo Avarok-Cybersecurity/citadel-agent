@@ -2455,13 +2455,16 @@ pub enum InternalServiceRequest {
         pairing_id: Uuid,
         codes_match: bool,
     },
-    /// The new primary said `DeviceJoined { primary: true }`: this device deletes the root and
-    /// signs as a certified device from now on (`DeviceHandedOver`).
+    /// The new primary said `DeviceJoined { primary: true }`: with its `handover_proof_b64` as
+    /// `proof_b64`, verified under this device's root for this pairing and the device it sealed
+    /// for, this device deletes the root and signs as a certified device from now on
+    /// (`DeviceHandedOver`). Without a valid proof it keeps the root.
     DeviceHandoverComplete {
         request_id: Uuid,
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
         pairing_id: Uuid,
+        proof_b64: Option<String>,
     },
 }
 

@@ -49,7 +49,7 @@ pub(super) async fn handle<T: IOInterface + Sync, R: Ratchet>(
     else {
         unreachable!("matched above")
     };
-    let opened = match open(this, uuid, pairing_id, &grant_b64) {
+    let (opened, offer_digest) = match open(this, uuid, pairing_id, &grant_b64) {
         Ok(opened) => opened,
         Err(message) => return refused(message),
     };
@@ -61,11 +61,16 @@ pub(super) async fn handle<T: IOInterface + Sync, R: Ratchet>(
         Ok(enrolled) => enrolled,
         Err(message) => return refused(message),
     };
+    let handover_proof_b64 = match handover_proof(this, cid, &opened, &offer_digest).await {
+        Ok(proof) => proof,
+        Err(message) => return refused(message),
+    };
     let joined = InternalServiceResponse::DeviceJoined(DeviceJoined {
         cid,
         username: opened.account.username.clone(),
         server_addr: opened.account.server_addr.clone(),
         primary: opened.primary(),
+        handover_proof_b64,
         request_id: Some(request_id),
     });
     if deliver(&this.tx_to_localhost_clients, &[uuid], joined).is_empty() {
@@ -111,6 +116,7 @@ fn step<T, R: Ratchet>(
             let pairing = Pairing {
                 step: Step::JoinOffered(joining),
                 label: offer.label.clone(),
+                offer_digest: code.offer_digest,
             };
             let pairing_id = this.pairings.start(uuid, pairing, now)?;
             Ok(InternalServiceResponse::DeviceJoinOffer(DeviceJoinOffer {
@@ -178,11 +184,33 @@ fn open<T, R: Ratchet>(
     uuid: Uuid,
     pairing_id: Uuid,
     grant_b64: &str,
-) -> Result<Opened, String> {
+) -> Result<(Opened, [u8; 32]), String> {
     let (pairing, _) = this.pairings.take(pairing_id, uuid, now_s()?)?;
     let Step::JoinConfirmed(confirmed) = pairing.step else {
         return Err("confirm that the codes match before opening a grant".into());
     };
     let grant = base64url_decode(grant_b64).map_err(|_| "the grant is not base64url")?;
-    join::open(confirmed, &grant, pairing.label)
+    Ok((
+        join::open(confirmed, &grant, pairing.label)?,
+        pairing.offer_digest,
+    ))
+}
+
+/// A new primary's proof, signed with the key its saved account record now holds (the
+/// installed root, not the copy in the grant), so the old primary deletes its root only once
+/// this one has it.
+async fn handover_proof<T: IOInterface + Sync, R: Ratchet>(
+    this: &CitadelWorkspaceService<T, R>,
+    cid: u64,
+    opened: &Opened,
+    offer_digest: &[u8; 32],
+) -> Result<Option<String>, String> {
+    if !opened.primary() {
+        return Ok(None);
+    }
+    let root = crate::kernel::p2p_kex::account_key::account_key(this.remote(), cid)
+        .await
+        .ok_or("this device's account record holds no key to prove the handover with")?;
+    let proof = crate::kernel::pairing::handover::prove(&root, offer_digest, &opened.device_id);
+    Ok(Some(citadel_identity::base64url_encode(&proof)))
 }

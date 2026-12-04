@@ -12,7 +12,7 @@
 //! key changed is refused until the person accepts the new key: the windows of the session hear
 //! `PeerIdentityKeyChangedNotification`, and only `AcceptPeerIdentityKey` re-pins.
 
-mod account_key;
+pub(crate) mod account_key;
 mod book;
 pub(crate) mod pins;
 pub(crate) mod standing;

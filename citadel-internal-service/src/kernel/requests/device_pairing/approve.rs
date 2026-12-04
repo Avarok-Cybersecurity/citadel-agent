@@ -57,6 +57,7 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
             let pairing = Pairing {
                 step,
                 label: device_label.clone(),
+                offer_digest: code.offer_digest,
             };
             let pairing_id = this.pairings.start(uuid, pairing, now)?;
             Ok(InternalServiceResponse::DeviceApproveShortCode(
@@ -131,7 +132,11 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
                 .await?;
             citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: approved device {} (handover: {handover})", hex::encode(device_id));
             if let Some(handing) = handing {
-                let step = Step::HandingOver { cid, handing };
+                let step = Step::HandingOver {
+                    cid,
+                    handing,
+                    device_id,
+                };
                 let waiting = Pairing { step, ..pairing };
                 this.pairings.put(pairing_id, uuid, waiting, started);
             }
@@ -149,7 +154,11 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
             request_id,
             cid,
             pairing_id,
-        } => super::handover::complete(this, uuid, cid, pairing_id, request_id).await,
+            proof_b64,
+        } => {
+            let proof = proof_b64.as_deref();
+            super::handover::complete(this, uuid, (cid, pairing_id), proof, request_id).await
+        }
         _ => Err("not a device approval request".into()),
     }
 }

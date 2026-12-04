@@ -9,6 +9,11 @@
 //!   device of the same identity: still verified at the peer, and it can no longer revoke.
 //!   Control: skip `install_account_key` in `complete` (requests/device_pairing/handover.rs)
 //!   → it signs with the root as a device its certificate does not name, and is refused.
+//! - The old primary gives the root up only on the new primary's proof, moved through the drop
+//!   box's `done` slot: with none, or one that is not the root's for this pairing, it stays the
+//!   primary and the handover still completes with the real proof.
+//!   Controls: `verify_proof` accepting `None`; `prove` (pairing/handover.rs) signing with
+//!   another key; `prove` over another digest → this test fails.
 
 #[allow(dead_code)]
 #[path = "identity_support/mod.rs"]
@@ -69,6 +74,7 @@ async fn a_handover_makes_the_new_device_the_primary_under_the_same_identity(
     };
     let drop_box = DropBox::default();
     let (join_id, approve_id, _, _) = answered(&mut alice, &mut phone, &drop_box, true).await?;
+    let digest = drop_box.digest();
     let confirm = join_confirm(join_id, true);
     ask(&mut phone.sink, &mut phone.stream, confirm, confirmed).await??;
     let confirm = approve_confirm(alice.cid, approve_id, true);
@@ -83,6 +89,10 @@ async fn a_handover_makes_the_new_device_the_primary_under_the_same_identity(
     })
     .await??;
     assert!(joined.primary, "the grant handed the root over");
+    let proof = joined
+        .handover_proof_b64
+        .expect("a new primary proves it holds the root");
+    drop_box.put(&digest, "done", proof);
     phone.cid = signed_in(&mut phone.stream, join_request).await??.cid;
     assert_eq!(standing(&mut phone).await?, DeviceRole::Primary);
     let [_, at_bob] = connect(&mut phone, &mut bob).await?;
@@ -93,13 +103,20 @@ async fn a_handover_makes_the_new_device_the_primary_under_the_same_identity(
     );
     disconnect(&mut phone.sink, &mut phone.stream, phone.cid).await?;
 
-    // The old primary learns the new device joined, and gives up the root.
+    // A tap with no proof, or a proof that is not the root's for this pairing, keeps the root.
     sign_back_in(&mut alice, &server.addr).await?;
-    let complete = InternalServiceRequest::DeviceHandoverComplete {
-        request_id: Uuid::new_v4(),
-        cid: alice.cid,
-        pairing_id: approve_id,
-    };
+    let early = handover_complete(alice.cid, approve_id, None);
+    let early = ask(&mut alice.sink, &mut alice.stream, early, |_| None::<()>).await?;
+    assert!(early.is_err(), "the root was given up with no proof");
+    let forged = Some(citadel_identity::base64url_encode(&[7; 3309]));
+    let forged = handover_complete(alice.cid, approve_id, forged);
+    let forged = ask(&mut alice.sink, &mut alice.stream, forged, |_| None::<()>).await?;
+    assert!(forged.is_err(), "the root was given up on a forged proof");
+    assert_eq!(standing(&mut alice).await?, DeviceRole::Primary);
+
+    // The page moves the new primary's proof; the old primary gives up the root.
+    let proof = Some(drop_box.get(&digest, "done"));
+    let complete = handover_complete(alice.cid, approve_id, proof.clone());
     let handed = ask(&mut alice.sink, &mut alice.stream, complete, |r| match r {
         InternalServiceResponse::DeviceHandedOver(h) => Some(h),
         _ => None,
@@ -109,11 +126,7 @@ async fn a_handover_makes_the_new_device_the_primary_under_the_same_identity(
     let [_, at_bob] = connect(&mut alice, &mut bob).await?;
     assert_eq!(at_bob, verified(&alice_fp), "a device of the same identity");
 
-    let again = InternalServiceRequest::DeviceHandoverComplete {
-        request_id: Uuid::new_v4(),
-        cid: alice.cid,
-        pairing_id: approve_id,
-    };
+    let again = handover_complete(alice.cid, approve_id, proof);
     let twice = ask(&mut alice.sink, &mut alice.stream, again, |_| None::<()>).await?;
     assert!(twice.is_err(), "handed over twice");
     let revoke = InternalServiceRequest::RevokeAccountDevice {

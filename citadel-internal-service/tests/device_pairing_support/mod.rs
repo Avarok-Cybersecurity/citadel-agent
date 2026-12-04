@@ -15,14 +15,26 @@ use uuid::Uuid;
 
 pub const ORIGIN: &str = "https://acme.example";
 
-/// `PUT /pair/v1/<digest>/<slot>` (write-once) and `GET` (first read wins).
+/// `PUT /pair/v1/<digest>/<slot>` (write-once) and `GET` (first read wins). Slots: `offer`,
+/// `hello`, `grant`, and `done` (a new primary's handover proof).
 #[derive(Default)]
-pub struct DropBox(Mutex<HashMap<(String, &'static str), String>>);
+pub struct DropBox(
+    Mutex<HashMap<(String, &'static str), String>>,
+    Mutex<Option<String>>,
+);
 
 impl DropBox {
     pub fn put(&self, digest: &str, slot: &'static str, blob: String) {
         let previous = self.0.lock().insert((digest.to_string(), slot), blob);
         assert!(previous.is_none(), "a drop box slot is written once");
+        if slot == "offer" {
+            *self.1.lock() = Some(digest.to_string());
+        }
+    }
+
+    /// The digest of the last offer put here: what the page read from the QR code.
+    pub fn digest(&self) -> String {
+        self.1.lock().clone().expect("an offer was put")
     }
 
     pub fn get(&self, digest: &str, slot: &'static str) -> String {
@@ -208,6 +220,20 @@ pub async fn answered(
         joiner_saw,
         answer.short_code,
     ))
+}
+
+/// The handover's last step on the old primary, with `proof_b64` as the page moved it.
+pub fn handover_complete(
+    cid: u64,
+    pairing_id: Uuid,
+    proof_b64: Option<String>,
+) -> InternalServiceRequest {
+    InternalServiceRequest::DeviceHandoverComplete {
+        request_id: Uuid::new_v4(),
+        cid,
+        pairing_id,
+        proof_b64,
+    }
 }
 
 pub async fn standing(end: &mut End) -> Result<DeviceRole, Box<dyn Error>> {

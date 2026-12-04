@@ -38,3 +38,22 @@ fn only_the_primary_hands_over() {
     assert!(hand_over(Some(&certified), root().public_key(), &handing).is_err());
     assert!(hand_over(None, root().public_key(), &handing).is_err());
 }
+
+const DIGEST: [u8; 32] = [7; 32];
+const DEVICE: [u8; 16] = [0xBB; 16];
+
+/// The new primary's proof opens the old primary's root only for the pairing it answered and the
+/// device it sealed for. Controls: sign with another key, or over another digest, in `prove` →
+/// the first assertion fails; accept `None` in `verify_proof` → the missing case passes.
+#[test]
+fn only_the_roots_proof_for_this_pairing_and_device_completes_a_handover() {
+    let proof = prove(&root(), &DIGEST, &DEVICE);
+    let key = root().public_key();
+    assert!(verify_proof(&key, &DIGEST, &DEVICE, Some(&proof)).is_ok());
+    assert!(verify_proof(&key, &DIGEST, &DEVICE, None).is_err());
+    let forged = prove(&AccountSigningKey::from_seed([9; 32]), &DIGEST, &DEVICE);
+    assert!(verify_proof(&key, &DIGEST, &DEVICE, Some(&forged)).is_err());
+    assert!(verify_proof(&key, &[8; 32], &DEVICE, Some(&proof)).is_err());
+    assert!(verify_proof(&key, &DIGEST, &[0xCC; 16], Some(&proof)).is_err());
+    assert!(verify_proof(&key, &DIGEST, &DEVICE, Some(&proof[1..])).is_err());
+}

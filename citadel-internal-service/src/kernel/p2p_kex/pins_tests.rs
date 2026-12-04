@@ -54,7 +54,7 @@ async fn a_first_pin_is_saved_before_it_is_read_as_pinned() {
         saved: Mutex::default(),
     });
     let pins = PeerKeyPins::load(store.clone()).await.unwrap();
-    let pinning = tokio::spawn({
+    let pinning = crate::rt::spawn({
         let pins = pins.clone();
         async move { pins.pin_first(BOB, ALICE, KEY).await }
     });

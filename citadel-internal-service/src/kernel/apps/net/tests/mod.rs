@@ -21,9 +21,9 @@ use super::ports::NetPorts;
 use super::rate::InstallKey;
 use super::{AppNet, AppNetConfig, FetchInput};
 use citadel_internal_service_types::{AppHttpHeader, AppHttpRequest, AppNetGrant};
+use citadel_io::time::Instant;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::Instant;
 
 pub(super) const PAGE: &str = "acme.work.avarok.net";
 pub(super) const APP: &str = "com.acme.kanban";

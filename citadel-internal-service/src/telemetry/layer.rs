@@ -13,10 +13,10 @@ use citadel_sdk::logging::tracing::span::{Attributes, Id, Record};
 use citadel_sdk::logging::tracing::{Event, Level, Subscriber};
 use std::fmt::Write;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tracing_log::NormalizeEvent;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 pub struct TelemetryLayer {
     collector: Arc<TelemetryCollector>,

@@ -24,11 +24,10 @@ use crate::kernel::reconnect::sign_in::{self, SignIn};
 use crate::kernel::reconnect::LinkState;
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::revfs_seed;
-use crate::kernel::session_route::SessionRoute;
+use crate::kernel::sign_in as pq_sign_in;
 use crate::kernel::sign_in::factors;
 use crate::kernel::sign_in::key_relay::Asker;
-use crate::kernel::sign_in::{self as pq_sign_in, SessionSignIn};
-use crate::kernel::{create_client_server_remote, CitadelWorkspaceService, Connection};
+use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
     ConnectFailure, InternalServiceRequest, InternalServiceResponse,
@@ -285,7 +284,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 this.server_connection_map.write().remove(&cid);
                 this.prune_cid_scoped_state(cid, None);
                 // Allow SDK protocol layer to stabilize after stale session cleanup
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                citadel_io::time::sleep(std::time::Duration::from_millis(200)).await;
             }
         }
     }
@@ -367,224 +366,24 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 server_password,
                 connect_request_id: request_id,
             };
-            let (sink, stream, handle) = match pq_sign_in::open(conn_success) {
-                Ok(opened) => opened,
-                Err(err) => {
-                    cleanup_username(this, &username_for_cleanup);
-                    let response = InternalServiceResponse::ConnectFailure(ConnectFailure {
-                        cid,
-                        message: err.into_string(),
-                        request_id: Some(request_id),
-                        reason_code: None,
-                        admission_challenge: None,
-                    });
-                    return Some(HandledRequestResult { response, uuid });
-                }
-            };
-            let client_server_remote = create_client_server_remote(
-                stream.vconn_type,
-                remote.clone(),
-                session_security_settings,
-            );
-
-            // Refuse, for the same reason the server-address read below refuses.
-            //
-            // This was `.ok().flatten().unwrap_or_else(|| "#INVALID_USERNAME")`,
-            // and the session is RECORDED under whatever this produces. GUARD 2
-            // above compares the next Connect's username against
-            // `conn.username`, so a session stored as `#INVALID_USERNAME` matches
-            // nothing: the guard sees no existing session, and a second SDK
-            // connect runs against a live one -- which is the ratchet reset that
-            // guard exists to prevent.
-            //
-            // The fix landed on the `server_address` read fifteen lines down and
-            // not on this one, which is the same shape of miss: an unreadable
-            // value replaced by a placeholder that every later comparison fails
-            // against.
-            let username = match remote.account_manager().get_username_by_cid(cid).await {
-                Ok(Some(username)) => username,
-                Ok(None) | Err(_) => {
-                    citadel_sdk::logging::warn!(
-                        target: "citadel",
-                        "[Connect] Could not read the username for {}; reporting the connect as \
-                         failed rather than recording the session under a placeholder no later \
-                         request will match",
-                        cid
-                    );
-                    cleanup_username(this, &username_for_cleanup);
-                    let response = InternalServiceResponse::ConnectFailure(ConnectFailure {
-                        cid,
-                        message: format!(
-                            "Connected, but could not determine the username for session {}. \
-                             Nothing is recorded under a name that would not match; try again.",
-                            cid
-                        ),
-                        request_id: Some(request_id),
-                        reason_code: None,
-                        admission_challenge: None,
-                    });
-                    return Some(HandledRequestResult { response, uuid });
-                }
-            };
-
-            // Get server address from the CNAC's connection info.
-            //
-            // `.ok().flatten()...unwrap_or_default()` turned an unreadable CNAC
-            // into an EMPTY address, right after a connect the server had
-            // accepted. The UI keys every stored session on
-            // `username@serverAddress` -- auto-reconnect, sign-out records and
-            // findSessionForServer all do -- so an empty one never matches its
-            // stored record: the live session reads as "not active", gets
-            // reconnected, is answered SessionAlreadyActive, and the account
-            // ends up in the dead state auto-reconnect used to leave behind.
-            //
-            // Refuse instead. The session is up either way; what we cannot do
-            // is report it under a name nothing will match.
-            //
-            // An account registered to a WebSocket URL is reported under the URL: its
-            // CNAC address is one of the HTTP edge's, shared by every workspace behind
-            // it, so two sessions on two workspaces would carry the same address.
-            let server_address = match remote.server_endpoint(cid).await {
-                Ok(Some(endpoint)) => Ok(Some(endpoint.to_string())),
-                Ok(None) => remote
-                    .account_manager()
-                    .get_persistence_handler()
-                    .get_cnac_by_cid(cid)
-                    .await
-                    .map(|cnac| cnac.map(|cnac| cnac.get_connect_info().addr.to_string()))
-                    .map_err(|err| err.into_string()),
-                Err(err) => Err(err.into_string()),
-            };
-            let server_address = match server_address {
-                Ok(Some(server_address)) => server_address,
-                Ok(None) | Err(_) => {
-                    citadel_sdk::logging::warn!(
-                        target: "citadel",
-                        "[Connect] Could not read the server address for {}; reporting the \
-                         connect as failed rather than under an address nothing matches",
-                        cid
-                    );
-                    // `username_for_cleanup`, not the shadowed `username`.
-                    //
-                    // GUARD 1 inserted the REQUEST's username into
-                    // `connecting_usernames`; the binding in scope here is the
-                    // SDK-derived one that shadows it. Removing the wrong key
-                    // leaves the request's username in the set, and GUARD 1 then
-                    // refuses that user every subsequent attempt until the agent
-                    // restarts. The two other exits below already use it.
-                    cleanup_username(this, &username_for_cleanup);
-                    let response = InternalServiceResponse::ConnectFailure(ConnectFailure {
-                        cid,
-                        message: format!(
-                            "Connected, but could not determine the server address for session \
-                             {}. Nothing is recorded under a name that would not match; try again.",
-                            cid
-                        ),
-                        request_id: Some(request_id),
-                        reason_code: None,
-                        admission_challenge: None,
-                    });
-                    return Some(HandledRequestResult { response, uuid });
-                }
-            };
-
-            // best-effort: the host is informational (a label for the account),
-            // and a session must not be refused over a label. An unreadable one
-            // is reported as absent and logged.
-            let server_host = match crate::kernel::server_host::load(remote, cid).await {
-                Ok(server_host) => server_host,
-                Err(err) => {
-                    citadel_sdk::logging::warn!(
-                        target: "citadel",
-                        "[Connect] Could not read the recorded server host for {}: {}; reporting none",
-                        cid, err
-                    );
-                    None
-                }
-            };
-
-            // Recorded from the password the SERVER just accepted, so a later
-            // reuse request has something to prove itself against -- and only when the
-            // password is all the sign-in proved. A session a key or the recovery phrase opened
-            // records none, so neither a reuse nor an attach can reach it on a password.
-            let fingerprint = match kept.proved_alone {
-                Some(password) => {
-                    crate::kernel::credential_fingerprint::derive(remote, &username, password).await
-                }
-                None => None,
-            };
-
-            let p2p_kex_signer = crate::kernel::p2p_kex::account_key(remote, cid).await;
-            let subscribers = crate::kernel::session_subscribers::SessionSubscribers::new(uuid);
-            let mut connection_struct = Connection::new(
-                sink,
-                client_server_remote,
-                subscribers.clone(),
-                username,
-                server_address,
-                server_host,
-                fingerprint,
-                reconnect_credentials,
-                SessionSignIn { handle, scope },
-                revfs_key,
-            );
-            connection_struct.p2p_kex_signer = p2p_kex_signer;
-            {
-                let mut map = this.server_connection_map.write();
-                map.insert(cid, connection_struct);
-                // Signed in again: no longer signed out by the server. Under the map's
-                // lock, as the give-up records it (reconnect/report.rs).
-                this.signed_out.clear(cid);
-            }
-
-            let response = InternalServiceResponse::ConnectSuccess(
-                citadel_internal_service_types::ConnectSuccess {
-                    cid,
-                    request_id: Some(request_id),
-                    identity: None,
-                    resume_valid_until_utc: granted.as_ref().map(|c| c.valid_until_utc()),
+            let installed = super::connect_install::install(
+                this,
+                conn_success,
+                super::connect_install::Install {
+                    uuid,
+                    scope,
+                    credentials: reconnect_credentials,
+                    proved_alone: kept.proved_alone,
+                    held: granted,
                     resume_max_lifetime_s,
+                    revfs_key,
+                    unrooted,
                 },
-            );
-            if let Some(credential) = granted {
-                crate::kernel::resume::watch::spawn(this, cid, credential);
-            }
-
-            crate::kernel::c2s_reader::spawn(
-                SessionRoute::new(subscribers, this.tx_to_localhost_clients.clone()),
-                cid,
-                stream,
-                request_id,
-                this.telemetry.clone(),
-                this.apps.net.as_ref().map(|net| net.grants.clone()),
-                this.identity.as_ref().map(|id| id.waiters.clone()),
-            );
-
-            if let Some(seed) = unrooted {
-                let adopted = revfs_seed::adopt_phrase(
-                    this.revfs_vault.get(),
-                    remote,
-                    cid,
-                    &seed,
-                    revfs_seed::Adopt::IfAbsent,
-                )
-                .await;
-                if let Err(err) = adopted {
-                    citadel_sdk::logging::warn!(target: "citadel", "[Connect] {cid}'s phrase signed in, but its RE-VFS root was not stored: {err}");
-                }
-            }
-            // A recovery session may not message or store: the server drops both, so no ILM is
-            // hosted, and a re-key after a phrase regeneration waits for a full session.
-            if scope == SessionScope::Full {
-                this.host_ilm_for(cid).await;
-                revfs_seed::resume(this, cid);
-            }
-            // Off the Connect's path: the answer to the window must not wait on the server.
-            let telemetry = this.clone();
-            drop(crate::telemetry::span::spawn_in_current_span(async move {
-                telemetry.telemetry_session_started(cid).await;
-            }));
+            )
+            .await;
             cleanup_username(this, &username_for_cleanup);
+            let (super::connect_install::Installed::Recorded(response)
+            | super::connect_install::Installed::Refused(response)) = installed;
             Some(HandledRequestResult { response, uuid })
         }
 

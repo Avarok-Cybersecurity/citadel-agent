@@ -1,0 +1,199 @@
+/**
+ * The Worker transport against a real MessageChannel standing in for the Worker.
+ *
+ * Why a channel and not the real worker: node has no Web Worker and cannot load the
+ * wasm agent. A MessagePort has the same postMessage/onmessage surface a Worker does,
+ * so everything here is the production transport code; only the agent on the far end
+ * is a scripted test double. The real worker agent is exercised end to end by
+ * citadel-internal-service-wasm-agent/e2e (docs/IN-PAGE-AGENT.md).
+ */
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { createAgentTransport } from './agent-transport.js';
+import { AgentStoreHeldError } from './worker-agent.js';
+import type { AgentFramePort, InPageAgentConfig, WasmTransportBindings, WorkerLike } from './agent-transport.js';
+
+const AGENT: InPageAgentConfig = {
+    stun_servers: ['127.0.0.1:25530', '127.0.0.1:25531', '127.0.0.1:25532'],
+    backend: { kind: 'in_memory' },
+    server_certificate: 'self_signed_accepted',
+    // Test bound (PCND): no store is shared here, so the wait is never reached.
+    store_lock_wait_ms: 1000,
+};
+// Test bound (PCND): long enough for a loaded runner, short enough to fail fast.
+const READY_TIMEOUT_MS = 500;
+
+const open: MessagePort[] = [];
+afterEach(() => open.splice(0).forEach((p) => p.close()));
+
+/** A Worker-shaped page end, and the agent end the test scripts. */
+function channel(): { worker: WorkerLike & { terminated: boolean }; agent: MessagePort; received: unknown[] } {
+    const { port1, port2 } = new MessageChannel();
+    open.push(port1, port2);
+    const received: unknown[] = [];
+    port2.on('message', (m: unknown) => received.push(m));
+    const worker = {
+        terminated: false,
+        onmessage: null as WorkerLike['onmessage'],
+        onerror: null as WorkerLike['onerror'],
+        postMessage: (m: unknown) => port1.postMessage(m),
+        terminate() { this.terminated = true; port1.close(); },
+    };
+    port1.on('message', (data: unknown) => worker.onmessage?.({ data }));
+    return { worker, agent: port2, received };
+}
+
+/** Records what the WASM client is asked to bind; the port is then driven as Rust drives it. */
+function wasmRecorder(): WasmTransportBindings & { ports: AgentFramePort[]; calls: string[] } {
+    const rec = {
+        ports: [] as AgentFramePort[],
+        calls: [] as string[],
+        init: async (url: string) => { rec.calls.push(`init ${url}`); },
+        restart: async (url: string) => { rec.calls.push(`restart ${url}`); },
+        init_with_port: async (port: AgentFramePort) => { rec.calls.push('init_with_port'); rec.ports.push(port); },
+        restart_with_port: async (port: AgentFramePort) => { rec.calls.push('restart_with_port'); rec.ports.push(port); },
+    };
+    return rec;
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+
+describe('worker agent transport', () => {
+    it('starts the agent with its config, then binds the client once the agent is ready', async () => {
+        const { worker, agent, received } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        await tick();
+        assert.deepEqual(received, [{ kind: 'start', config: AGENT }]);
+        assert.deepEqual(wasm.calls, [], 'not bound before ready');
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        assert.deepEqual(wasm.calls, ['init_with_port']);
+    });
+
+    it('carries frames both ways, wrapped in the envelope on the wire', async () => {
+        const { worker, agent, received } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const frames: string[] = [];
+        wasm.ports[0].attach((f) => frames.push(f), () => assert.fail('closed'));
+        wasm.ports[0].send('{"Request":1}');
+        agent.postMessage({ kind: 'frame', data: '{"Response":2}' });
+        await tick();
+        assert.deepEqual(received.slice(1), [{ kind: 'frame', data: '{"Request":1}' }]);
+        assert.deepEqual(frames, ['{"Response":2}']);
+    });
+
+    it('holds frames that arrive before the client attaches, and delivers them in order', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        agent.postMessage({ kind: 'frame', data: 'a' });
+        agent.postMessage({ kind: 'frame', data: 'b' });
+        await connecting;
+        await tick();
+        const frames: string[] = [];
+        wasm.ports[0].attach((f) => frames.push(f), () => {});
+        assert.deepEqual(frames, ['a', 'b']);
+    });
+
+    it('holds frames while the client is detached for a restart, then delivers them', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const before: string[] = [];
+        wasm.ports[0].attach((f) => before.push(f), () => {});
+        wasm.ports[0].detach();
+        agent.postMessage({ kind: 'frame', data: 'during restart' });
+        await tick();
+        const after: string[] = [];
+        wasm.ports[0].attach((f) => after.push(f), () => {});
+        assert.deepEqual(before, []);
+        assert.deepEqual(after, ['during restart']);
+    });
+
+    it('rejects, and stops the worker, when the agent reports a fatal error before ready', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'fatal', reason: 'invalid --stun-servers' });
+        await assert.rejects(connecting, /invalid --stun-servers/);
+        assert.equal(worker.terminated, true);
+        assert.deepEqual(wasm.calls, []);
+    });
+
+    it('rejects with AgentStoreHeldError, and stops the worker, when another agent holds the store', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'store_held', store: 'citadel-agent-store/opfs/x' });
+        await assert.rejects(connecting, (err: unknown) => err instanceof AgentStoreHeldError && err.store === 'citadel-agent-store/opfs/x');
+        assert.equal(worker.terminated, true);
+        assert.deepEqual(wasm.calls, []);
+    });
+
+    it('rejects, and stops the worker, when the agent never says ready', async () => {
+        const { worker } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: 50 });
+        await assert.rejects(transport.connect(wasmRecorder()), /not ready within 50 ms/);
+        assert.equal(worker.terminated, true);
+    });
+
+    it('tells the client the agent is gone when it dies after ready, and refuses later sends', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const closed: string[] = [];
+        wasm.ports[0].attach(() => {}, (why) => closed.push(why));
+        agent.postMessage({ kind: 'fatal', reason: 'node ended' });
+        await tick();
+        assert.deepEqual(closed, ['node ended']);
+        assert.throws(() => wasm.ports[0].send('x'), /closed/);
+    });
+
+    it('treats a message outside the envelope as a dead agent, not as a frame', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const frames: string[] = [];
+        const closed: string[] = [];
+        wasm.ports[0].attach((f) => frames.push(f), (why) => closed.push(why));
+        agent.postMessage({ kind: 'frame', data: 42 });
+        await tick();
+        assert.deepEqual(frames, []);
+        assert.equal(closed.length, 1);
+        assert.match(closed[0], /outside the envelope/);
+    });
+
+    it('re-binds the same live agent on reconnect instead of starting a second one', async () => {
+        let created = 0;
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => { created += 1; return worker; }, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        await transport.reconnect(wasm);
+        assert.equal(created, 1);
+        assert.deepEqual(wasm.calls, ['init_with_port', 'restart_with_port']);
+        assert.equal(wasm.ports[0], wasm.ports[1]);
+    });
+});

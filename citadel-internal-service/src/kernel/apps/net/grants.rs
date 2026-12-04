@@ -9,13 +9,13 @@
 use super::authority::{AuthoritySignal, HostNetAuthority, KernelGrant};
 use crate::kernel::server_link::SessionLink;
 use citadel_app_net_policy::{GRANT_ANSWER_TIMEOUT_MS, GRANT_TTL_MS};
+use citadel_io::time::Instant;
 use citadel_sdk::logging::info;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 /// Why the server's word could not be had.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +107,7 @@ impl GrantCache {
             return Err(GrantFault::Send(err));
         }
         let waited =
-            tokio::time::timeout(Duration::from_millis(GRANT_ANSWER_TIMEOUT_MS), answer).await;
+            citadel_io::time::timeout(Duration::from_millis(GRANT_ANSWER_TIMEOUT_MS), answer).await;
         match waited {
             Ok(Ok(grant)) => Ok(grant),
             Ok(Err(_)) => Err(GrantFault::Abandoned),

@@ -14,10 +14,10 @@ use citadel_internal_service_types::{
     AppFetchFailure, AppFetchRefusal, AppFetchResponse, AppFetchUnavailable, AppNetUsage,
     InternalServiceRequest, InternalServiceResponse,
 };
+use citadel_io::time::Instant;
 use citadel_sdk::prelude::Ratchet;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 /// A stream's events, to the one connection that opened it.
@@ -180,7 +180,7 @@ async fn open_stream<T: IOInterface + Sync, R: Ratchet>(
         clients: this.tx_to_localhost_clients.clone(),
         connection: uuid,
     };
-    drop(tokio::spawn(async move {
+    drop(crate::rt::spawn(async move {
         let ids = StreamIds {
             cid,
             fetch_id: request_id,

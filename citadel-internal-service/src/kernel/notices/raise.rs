@@ -64,7 +64,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         // What the user had in front of them when it happened, not later.
         let focused = self.notices.focused_on(cid);
         let this = self.clone();
-        tokio::task::spawn(async move {
+        crate::rt::spawn(async move {
             let source = this.named(cid, source);
             if let Some(ctx) = this.notice_context(cid, focused).await {
                 if let Some(notice) = decide(&source, &ctx) {
@@ -80,7 +80,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
             return;
         }
         let this = self.clone();
-        tokio::task::spawn(async move {
+        crate::rt::spawn(async move {
             let rows = NoticeRows {
                 cid: 0,
                 rows: this.notice_rows().await,

@@ -145,7 +145,7 @@ pub(crate) fn declare_p2p_interest<T: IOInterface + Sync, R: Ratchet>(
         cid,
         Signal::Interest {
             peer: peer_cid,
-            ttl: std::time::Duration::from_millis(until.saturating_sub(unix_ms())),
+            ttl: web_time::Duration::from_millis(until.saturating_sub(unix_ms())),
         },
     );
     Some(HandledRequestResult {
@@ -162,8 +162,8 @@ pub(crate) fn declare_p2p_interest<T: IOInterface + Sync, R: Ratchet>(
 
 /// The wall clock, at the request edge: the supervisor's own time is monotonic and relative.
 fn unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })

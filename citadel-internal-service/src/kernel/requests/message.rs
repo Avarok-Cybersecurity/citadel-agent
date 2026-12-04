@@ -75,7 +75,7 @@ pub async fn handle<T: IOInterface, R: Ratchet>(
             // Bounded, both halves. The lock is shared by every message to this
             // peer and the send can block on a wedged link; see PEER_SEND_TIMEOUT
             // for why an unbounded wait accumulates tasks instead of failing.
-            let send_result = tokio::time::timeout(PEER_SEND_TIMEOUT, async {
+            let send_result = citadel_io::time::timeout(PEER_SEND_TIMEOUT, async {
                 let mut sink_guard = sink.lock().await;
                 sink_guard.set_security_level(security_level);
                 info!(target: "citadel", "[P2P-MSG] About to call sink.send() for message from {} to {:?}", cid, peer_cid);

@@ -14,8 +14,8 @@ use citadel_sdk::prelude::{
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 use uuid::Uuid;
+use web_time::Duration;
 
 /// Maximum accepted payload size for `FileSource::ByteContents`.
 ///
@@ -471,8 +471,8 @@ fn sweep_browser_transfers_in(root: &Path, max_age: Duration) {
 /// We remove the per-request directory rather than just the file so a
 /// stray subdirectory doesn't leak even on partial cleanup failure.
 pub(super) fn schedule_temp_dir_cleanup(dir: PathBuf) {
-    tokio::spawn(async move {
-        tokio::time::sleep(TEMP_FILE_TTL).await;
+    crate::rt::spawn(async move {
+        citadel_io::time::sleep(TEMP_FILE_TTL).await;
         // Usually already gone: removed when its transfer ended.
         super::browser_payload::remove_request_dir(&dir).await;
     });
@@ -509,7 +509,7 @@ async fn materialize_byte_contents(
     let temp_path_for_blocking = temp_path.clone();
     let bytes_len = data.len();
 
-    let write_result = tokio::task::spawn_blocking(move || {
+    let write_result = crate::rt::spawn_blocking(move || {
         // Secure the shared root, then create the per-request subdir (0700)
         // and write the payload (0600) so the materialised upload is private
         // end to end (see classify_root / ensure_private_root).
@@ -699,7 +699,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     Some(conn) => crate::kernel::picked_files::was_picked(
                         &conn.picked_files,
                         &path,
-                        std::time::Instant::now(),
+                        web_time::Instant::now(),
                     ),
                     None => false,
                 };
@@ -734,7 +734,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     match crate::kernel::picked_files::lookup(
                         &conn.picked_files,
                         &pick_file_request_id,
-                        std::time::Instant::now(),
+                        web_time::Instant::now(),
                     ) {
                         Ok(picked_info) => {
                             info!(target: "citadel", "Resolved PickFileRef {:?} to path {:?}",
@@ -824,7 +824,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                             // P2P initiator. Same shape we already use for
                             // messaging via the sink works for SendObject too.
                             Ok(NodeRequest::SendObject(SendObject {
-                                source: Box::new(file_path),
+                                source: Box::new(crate::rt::fs::path_source(file_path)),
                                 chunk_size,
                                 session_cid: cid,
                                 v_conn_type: VirtualTargetType::LocalGroupPeer {
@@ -838,7 +838,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                         }
                     } else {
                         Ok(NodeRequest::SendObject(SendObject {
-                            source: Box::new(file_path),
+                            source: Box::new(crate::rt::fs::path_source(file_path)),
                             chunk_size,
                             session_cid: cid,
                             v_conn_type: VirtualTargetType::LocalGroupServer { session_cid: cid },
@@ -893,9 +893,11 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     let this = this.clone();
                     crate::telemetry::span::spawn_in_current_span(async move {
                         use futures::StreamExt;
-                        let first =
-                            tokio::time::timeout(super::FIRST_EVENT_TIMEOUT, subscription.next())
-                                .await;
+                        let first = citadel_io::time::timeout(
+                            super::FIRST_EVENT_TIMEOUT,
+                            subscription.next(),
+                        )
+                        .await;
                         let Ok(first) = first else {
                             warn!(target: "citadel", "upload: no event from the transfer within {:?}; no longer waiting for it", super::FIRST_EVENT_TIMEOUT);
                             return;
@@ -1114,7 +1116,7 @@ mod tests {
     #[test]
     fn sweep_refuses_symlinked_root() {
         use super::sweep_browser_transfers_in;
-        use std::time::Duration;
+        use web_time::Duration;
 
         let (base, _guard) = isolated_sweep_root("sweep_symlink");
         std::fs::create_dir_all(&base).expect("create base");
@@ -1292,7 +1294,7 @@ mod tests {
     #[test]
     fn sweep_preserves_fresh_request_dirs() {
         use super::sweep_browser_transfers_in;
-        use std::time::Duration;
+        use web_time::Duration;
 
         let (root, _guard) = isolated_private_root("preserves_fresh");
 
@@ -1316,7 +1318,7 @@ mod tests {
     #[test]
     fn sweep_removes_stale_request_dirs() {
         use super::sweep_browser_transfers_in;
-        use std::time::Duration;
+        use web_time::Duration;
 
         let (root, _guard) = isolated_private_root("removes_stale");
 
@@ -1341,7 +1343,7 @@ mod tests {
     #[test]
     fn sweep_is_a_noop_when_root_is_absent() {
         use super::sweep_browser_transfers_in;
-        use std::time::Duration;
+        use web_time::Duration;
 
         let (root, _guard) = isolated_sweep_root("absent_root");
         // Deliberately do NOT create `root` — it's the missing-root

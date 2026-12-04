@@ -3,7 +3,6 @@ use crate::kernel::CitadelWorkspaceService;
 use async_recursion::async_recursion;
 use citadel_internal_service_types::*;
 use citadel_sdk::logging::info;
-use citadel_sdk::logging::tracing::log;
 
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_sdk::prelude::*;
@@ -26,6 +25,7 @@ mod apps_net;
 mod apps_settings;
 mod browser_console;
 mod connect;
+pub(crate) mod connect_install;
 pub(crate) mod connect_mode;
 mod conversation;
 mod deregister;
@@ -33,6 +33,8 @@ mod disconnect;
 mod get_account_information;
 mod get_sessions;
 mod identity;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod in_page;
 mod media;
 pub(crate) mod message;
 mod notices;
@@ -41,6 +43,10 @@ mod register;
 mod security_key;
 mod send_reliable;
 mod sign_in_management;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
+#[cfg(target_arch = "wasm32")]
+#[path = "update_in_page.rs"]
 mod update;
 pub(crate) use agent_own::{answer_local_db, send_message};
 

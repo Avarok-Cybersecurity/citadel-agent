@@ -161,6 +161,7 @@ async fn keep_what_now_signs_in<T: IOInterface + Sync, R: Ratchet>(
         conn.reconnect.reauth = reauth_change::kept_after(current, change, reissued);
         (conn.username.clone(), fingerprint)
     };
+    this.keep_session(cid);
     let fingerprint = match fingerprint {
         Fingerprint::Unchanged => return,
         Fingerprint::None => None,

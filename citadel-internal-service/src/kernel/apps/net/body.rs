@@ -3,6 +3,7 @@
 use super::fetch::Opened;
 use super::rate::InstallKey;
 use super::{AppNet, FetchInput};
+use crate::rt::time::{timeout_at, Instant};
 use citadel_app_net_policy::{
     response_header_ok, MAX_HEADERS, MAX_HEADER_BYTES, MAX_RESPONSE_BODY_BYTES,
 };
@@ -10,7 +11,6 @@ use citadel_internal_service_types::{
     AppFetchLimit, AppFetchRefusal, AppFetchUnavailable, AppHttpHeader,
 };
 use citadel_sdk::logging::info;
-use tokio::time::{timeout_at, Instant};
 
 /// A whole response.
 #[derive(Debug, Clone, PartialEq, Eq)]

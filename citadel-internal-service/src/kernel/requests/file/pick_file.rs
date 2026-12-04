@@ -7,9 +7,9 @@ use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, PickFileFailure,
 };
 use citadel_sdk::prelude::Ratchet;
-#[cfg(feature = "native-dialogs")]
-use std::time::Instant;
 use uuid::Uuid;
+#[cfg(feature = "native-dialogs")]
+use web_time::Instant;
 
 #[cfg(feature = "native-dialogs")]
 use citadel_internal_service_types::PickFileSuccess;
@@ -37,7 +37,7 @@ pub async fn handle<T: IOInterface, R: Ratchet>(
     {
         // Use spawn_blocking because rfd doesn't have async support on macOS
         // Wrap in catch_unwind because rfd panics on macOS when running in non-windowed CLI mode
-        let result = tokio::task::spawn_blocking(move || {
+        let result = crate::rt::spawn_blocking(move || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut dialog = rfd::FileDialog::new();
 
@@ -126,7 +126,7 @@ pub async fn handle<T: IOInterface, R: Ratchet>(
                                     &mut conn.picked_files,
                                     request_id,
                                     picked_info,
-                                    std::time::Instant::now(),
+                                    web_time::Instant::now(),
                                 );
                                 info!(target: "citadel", "PickFile stored for request_id: {:?}", request_id);
                             }

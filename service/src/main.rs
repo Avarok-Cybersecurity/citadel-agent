@@ -1,13 +1,10 @@
 mod backend_choice;
 
 use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
-use citadel_internal_service::kernel::{p2p_kex, revfs_seed, CitadelWorkspaceService};
+use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
 use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
-use citadel_sdk::prelude::{
-    BackendType, CertVerification, LinkManagerMode, MaxSecurityLevel, NodeBuilder, NodeType,
-    SecurityLevel, StackedRatchet,
-};
+use citadel_sdk::prelude::{BackendType, CertVerification, NodeBuilder, StackedRatchet};
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -82,25 +79,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let revfs_keys = service.revfs_key_source(revfs_seed::vault_for(&backend)?)?;
-    let kex_identity = service
-        .p2p_kex_identity(p2p_kex::peer_key_store_for(&backend)?)
-        .await?;
-
     let mut builder = NodeBuilder::default();
-    let mut builder = stun_servers
-        .apply(&mut builder)
-        .with_backend(backend)
-        .with_node_type(NodeType::Peer)
-        // The owner's production maximum for the agent (2026-11-18); the SDK has no default.
-        .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)
-        // Managed links are not switched on in this release.
-        .with_link_manager(LinkManagerMode::Legacy)
-        .with_revfs_key_source(revfs_keys)
-        .with_p2p_kex_identity(kex_identity);
+    let builder = citadel_internal_service::agent_node::configure(
+        &mut builder,
+        &service,
+        &stun_servers,
+        backend,
+    )
+    .await?;
 
     if opts.dangerous.unwrap_or(false) {
-        builder = builder.with_insecure_skip_cert_verification()
+        builder.with_insecure_skip_cert_verification();
     }
 
     builder.build(service)?.await?;

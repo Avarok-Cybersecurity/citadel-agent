@@ -48,7 +48,7 @@ pub(super) async fn once<T: IOInterface + Sync, R: Ratchet>(
         credentials.server_password,
         this.server_certificate,
     );
-    match tokio::time::timeout(policy.attempt_timeout, connect).await {
+    match citadel_io::time::timeout(policy.attempt_timeout, connect).await {
         Ok(result) => result,
         Err(_) => Err(NetworkError::timeout(policy.attempt_timeout.as_secs())),
     }

@@ -24,8 +24,8 @@
 //! user to re-open a picker.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 use uuid::Uuid;
+use web_time::{Duration, Instant};
 
 use super::PickedFileInfo;
 

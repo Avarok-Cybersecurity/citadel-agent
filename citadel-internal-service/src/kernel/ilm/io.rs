@@ -63,7 +63,7 @@ where
                     // Sent from a task of its own: this runs inside ILM's delivery, and
                     // queueing a send on the same ILM here would wait on itself.
                     if let Some(host) = this.ilm_hosts.get(cid) {
-                        drop(tokio::spawn(async move {
+                        drop(crate::rt::spawn(async move {
                             let sent = host
                                 .send(
                                     peer_cid,

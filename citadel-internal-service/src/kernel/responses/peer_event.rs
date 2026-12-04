@@ -234,7 +234,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
             // agent answers (kernel/inbound_connect), so no window answers too.
             // Off the event loop, as a window's answer is.
             let this = this.clone();
-            drop(tokio::spawn(async move {
+            drop(crate::rt::spawn(async move {
                 let answer = this
                     .agent_answer_for(
                         session_cid,

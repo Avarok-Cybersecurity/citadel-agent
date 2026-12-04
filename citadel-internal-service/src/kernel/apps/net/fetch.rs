@@ -2,6 +2,7 @@
 
 use super::ports::{PinnedRequest, Upstream};
 use super::{AppNet, FetchInput};
+use crate::rt::time::{timeout_at, Instant};
 use citadel_app_net_policy::{
     decide, decide_redirect, Allowed, DenyReason, Egress, EgressRequest, NetGrant, Scheme,
     TargetUrl, Verdict,
@@ -9,7 +10,6 @@ use citadel_app_net_policy::{
 use citadel_internal_service_types::{AppFetchLimit, AppFetchRefusal, AppFetchUnavailable};
 use citadel_sdk::logging::info;
 use std::net::IpAddr;
-use tokio::time::{timeout_at, Instant};
 
 /// Statuses whose `location` is followed (and decided again).
 const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];

@@ -207,8 +207,8 @@ pub(crate) async fn binding<T: IOInterface, R: Ratchet>(
         };
         (refusal, message)
     })?;
-    let now_s = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now_s = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_err(|err| (IdentityRefusal::Storage, err.to_string()))?
         .as_secs();
     let blob = identity

@@ -8,8 +8,8 @@ use citadel_internal_service_types::{AppNotice, AppNoticeRefusal};
 use citadel_sdk::logging::warn;
 use futures::future::BoxFuture;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use web_time::Duration;
 
 /// The longest a runner waits before it reads the wall clock again.
 pub(crate) const RECHECK_MS: u64 = 60_000;
@@ -23,8 +23,8 @@ pub(crate) struct SystemClock;
 
 impl WallClock for SystemClock {
     fn now_ms(&self) -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(0, |since| {
                 u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
             })
@@ -84,7 +84,7 @@ pub(crate) async fn run(
                 Some(sync) => { apply(&*io, cid, &mut book, sync).await; true }
                 None => return,
             },
-            _ = tokio::time::sleep(Duration::from_millis(wait)) => false,
+            _ = citadel_io::time::sleep(Duration::from_millis(wait)) => false,
         };
         if !io.signed_in(cid) {
             return;

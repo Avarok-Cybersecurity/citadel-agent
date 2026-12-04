@@ -15,7 +15,7 @@
 use super::PickedFileInfo;
 use citadel_sdk::prelude::ObjectTransferStatus;
 use std::path::PathBuf;
-use std::time::Instant;
+use web_time::Instant;
 
 /// Watches one pull's tick stream for the file it completes.
 #[derive(Default)]
@@ -68,8 +68,8 @@ mod tests {
     use citadel_sdk::prelude::{ObjectTransferStatus, TransferType, VirtualObjectMetadata};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
-    use std::time::Instant;
     use uuid::Uuid;
+    use web_time::Instant;
 
     fn beginning(path: &str) -> ObjectTransferStatus {
         ObjectTransferStatus::ReceptionBeginning(

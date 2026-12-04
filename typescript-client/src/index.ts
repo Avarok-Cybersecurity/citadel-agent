@@ -5,6 +5,20 @@
 // Export the WASM-based client for browser environments
 export { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 export { loadWasmModule } from './wasm-module.js';
+export { createAgentTransport } from './transport/agent-transport.js';
+export { AgentStoreHeldError } from './transport/worker-agent.js';
+export { probeAgentStore, requestPersistentStorage, storagePersistence } from './transport/agent-store.js';
+export type { StoragePersistence, StorageProbeSurface, PersistenceSurface, IndexedDbSurface } from './transport/agent-store.js';
+export type {
+    AgentTransport,
+    AgentTransportConfig,
+    AgentTransportKind,
+    AgentFramePort,
+    AgentStoreChoice,
+    InPageAgentConfig,
+    WasmTransportBindings,
+    WorkerLike,
+} from './transport/agent-transport.js';
 export type {
     WasmClientConfig,
     WasmModule,

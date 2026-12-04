@@ -47,6 +47,7 @@ impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// Its state is durable in LocalDB, so the next sign-in's ILM resumes it.
     pub fn prune_cid_scoped_state(&self, cid: u64, peer_cid: Option<u64>) -> PrunedCidState {
         if peer_cid.is_none() {
+            self.forget_kept_session(cid);
             self.ilm_hosts.stop(cid);
             self.supervisors.stop(cid);
             self.telemetry_forget_session(cid);

@@ -63,7 +63,7 @@ async fn start(chunks: Vec<Vec<u8>>) -> Running {
     let opened = w.net.open(input, deadline()).await.expect("allowed");
     let sink = Arc::new(Recorded::default());
     let (net, task_sink) = (w.net.clone(), sink.clone());
-    let task = tokio::spawn(async move {
+    let task = crate::rt::spawn(async move {
         let ids = StreamIds {
             cid: 42,
             fetch_id,
@@ -82,7 +82,7 @@ async fn start(chunks: Vec<Vec<u8>>) -> Running {
 }
 
 async fn settle() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    citadel_io::time::sleep(Duration::from_millis(50)).await;
 }
 
 #[tokio::test]

@@ -22,8 +22,8 @@ use citadel_internal_service_types::{
 use citadel_sdk::prelude::Ratchet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
@@ -97,7 +97,7 @@ async fn stage<T: IOInterface + Sync, R: Ratchet>(
     match plan {
         None => start(this, cid, upload_id, file_name, total, data).await,
         Some(path) => {
-            let written = tokio::task::spawn_blocking(move || append(&path, &data)).await;
+            let written = crate::rt::spawn_blocking(move || append(&path, &data)).await;
             let mut lock = this.server_connection_map.write();
             let uploads = &mut lock
                 .get_mut(&cid)
@@ -141,7 +141,7 @@ async fn start<T: IOInterface + Sync, R: Ratchet>(
     let path = dir.join(sanitize_file_name(file_name));
     let (dir_w, path_w) = (dir.clone(), path.clone());
     let len = data.len() as u64;
-    let created = tokio::task::spawn_blocking(move || -> Result<Reservation, String> {
+    let created = crate::rt::spawn_blocking(move || -> Result<Reservation, String> {
         ensure_private_root(&root).map_err(|e| e.to_string())?;
         // The whole file is reserved up front, so concurrent uploads cannot all
         // see the same free space; each chunk that lands moves its bytes from the

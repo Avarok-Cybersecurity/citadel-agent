@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use uuid::Uuid;
+use web_time::{Duration, Instant};
 
 /// The largest browser file the agent stages: THE ceiling on a file sent from the
 /// browser. It is also the browser-transfer root's aggregate cap, so one file at the

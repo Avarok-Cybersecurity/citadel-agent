@@ -4,7 +4,7 @@ use crate::ids::{Cid, Cursor, DeviceId, Instant, Pointer, Ttl};
 use crate::link::{FrameLink, LinkError};
 use crate::plan::Presence;
 use crate::server::Expired;
-use crate::wire::{encode_versioned, SealedEnvelope};
+use crate::wire::{decode_versioned, encode_versioned, SealedEnvelope, WireError};
 use alloc::vec::Vec;
 use minicbor::{Decode, Encode};
 
@@ -65,6 +65,15 @@ pub enum Held {
 }
 
 impl Held {
+    /// Versioned CBOR, for a store that keeps items as bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        encode_versioned(self)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
+        decode_versioned(bytes)
+    }
+
     /// What the item counts against the mailbox's byte totals: its encoding.
     pub fn bytes(&self) -> u64 {
         match self {

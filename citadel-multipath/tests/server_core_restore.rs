@@ -71,3 +71,18 @@ fn an_emptied_box_restores_its_last_cursor_so_none_is_reused() {
     let next = restored.deposit(dev(3), env(dev(1), dev(3), 7, None, 8), Instant(100));
     assert_eq!(next.unwrap().pointer.cursor, Cursor(3));
 }
+
+#[test]
+fn a_held_item_survives_its_encoding() {
+    use citadel_multipath::path::Held;
+    use citadel_multipath::server::Expired;
+    let receipt = Held::Expired(Expired {
+        id: citadel_multipath::MessageId([4; 16]),
+        from_device: dev(1),
+        to_device: dev(2),
+    });
+    for held in [Held::Envelope(env(dev(1), dev(2), 4, None, 8)), receipt] {
+        assert_eq!(Held::decode(&held.encode()), Ok(held));
+    }
+    assert!(Held::decode(&[0xff]).is_err());
+}

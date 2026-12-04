@@ -51,7 +51,7 @@ pub(super) fn heal_notice(event: &LinkHealEvent) -> Option<SupervisorNotificatio
             *next_retry_in,
         ),
         HealStep::Reattached => (SupervisorState::Healed, None, None),
-        HealStep::Refused => (
+        HealStep::Refused { .. } => (
             SupervisorState::SigningInAgain,
             Some(RetryReason::Refused),
             None,

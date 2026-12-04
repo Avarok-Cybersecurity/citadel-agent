@@ -6,7 +6,7 @@ use crate::kernel::supervisor::LinkStatus;
 use citadel_internal_service_types::{
     InternalServiceResponse, RetryReason, RetryTarget, SupervisorNotification, SupervisorState,
 };
-use citadel_sdk::prelude::{HealFailure, HealStep, LinkHealEvent};
+use citadel_sdk::prelude::{HealFailure, HealStep, LinkHealEvent, ReattachRefusal};
 use std::time::Duration;
 
 const CID: u64 = 41;
@@ -75,7 +75,24 @@ fn each_ending_is_its_own_state() {
     let ends = [
         (HealStep::Reattached, SupervisorState::Healed, None),
         (
-            HealStep::Refused,
+            HealStep::Refused {
+                reason: ReattachRefusal::NotHeld,
+            },
+            SupervisorState::SigningInAgain,
+            Some(RetryReason::Refused),
+        ),
+        // The session could not carry on whole: the server ended it, and it signs in afresh.
+        (
+            HealStep::Refused {
+                reason: ReattachRefusal::JournalOverflow,
+            },
+            SupervisorState::SigningInAgain,
+            Some(RetryReason::Refused),
+        ),
+        (
+            HealStep::Refused {
+                reason: ReattachRefusal::RekeyAbandoned,
+            },
             SupervisorState::SigningInAgain,
             Some(RetryReason::Refused),
         ),
@@ -102,6 +119,9 @@ fn the_supervisor_follows_the_heal_and_leaves_its_end_to_the_drop() {
     };
     assert_eq!(link_status_of(&failed), Some(LinkStatus::Reconnecting));
     assert_eq!(link_status_of(&HealStep::Reattached), Some(LinkStatus::Up));
-    assert_eq!(link_status_of(&HealStep::Refused), None);
+    let refused = HealStep::Refused {
+        reason: ReattachRefusal::RekeyAbandoned,
+    };
+    assert_eq!(link_status_of(&refused), None);
     assert_eq!(link_status_of(&HealStep::GaveUp), None);
 }

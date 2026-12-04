@@ -44,7 +44,7 @@ describe('transport selection', () => {
                 () => createAgentTransport({
                     kind: 'worker',
                     createWorker: () => { throw new Error('not reached'); },
-                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: 'in_memory', server_certificate: 'required' },
+                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000 },
                     readyTimeoutMs,
                 }),
                 /readyTimeoutMs/,

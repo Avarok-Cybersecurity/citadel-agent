@@ -48,11 +48,25 @@ export interface AgentTransport {
 export interface InPageAgentConfig {
     /** Exactly three `host:port` STUN servers, as the installed agent's `--stun-servers`. */
     stun_servers: [string, string, string];
-    /** Where the SDK keeps accounts. Only the in-memory store is ported so far. */
-    backend: 'in_memory';
+    /** Where the agent keeps accounts and its own records; see `probeAgentStore`. */
+    backend: AgentStoreChoice;
     /** What the agent demands of a server's certificate. */
     server_certificate: 'required' | 'self_signed_accepted';
+    /**
+     * How long the agent waits for another one over the same store (a reloading tab's) to let
+     * it go before it refuses to start beside it (`AgentStoreHeldError`).
+     */
+    store_lock_wait_ms: number;
 }
+
+/**
+ * Mirrors `AgentBackend` in config.rs. A browser store outlives the worker, so the agent keeps
+ * its sessions in it and signs them in again on the next start; memory keeps nothing.
+ */
+export type AgentStoreChoice =
+    | { kind: 'in_memory' }
+    | { kind: 'opfs'; root: string }
+    | { kind: 'indexeddb'; database: string };
 
 /** What the transport needs of a Worker; a `Worker` satisfies it. */
 export interface WorkerLike {

@@ -10,4 +10,6 @@ mod console;
 #[cfg(target_arch = "wasm32")]
 mod port_io;
 #[cfg(target_arch = "wasm32")]
+mod store_lock;
+#[cfg(target_arch = "wasm32")]
 mod worker;

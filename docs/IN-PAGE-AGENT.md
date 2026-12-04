@@ -73,8 +73,9 @@ wasm-pack build citadel-internal-service-wasm-agent --target web --release
 | Native piece | In the worker | Production follow-up |
 |--------------|---------------|----------------------|
 | Network monitor (`if-watch`, supervisor `NetworkWatch`) | `network_watch` warns and returns `NoWatch` | the page forwards `online`/`offline` and `navigator.connection` changes as a watch |
-| Account store (SDK filesystem backend) | `BackendType::InMemory`; config accepts only `in_memory` | SDK `opfs` backend (exists at rev 89c713bc), plus `storage.persist()` |
-| Agent's own on-disk records: RE-VFS vault, peer key pins, local DB, browser upload staging | `rt::fs` returns `Unsupported`; uploads by path fail cleanly | an IndexedDB/OPFS store behind the same calls |
+| Account store (SDK filesystem backend) | SDK `BackendType::Opfs` or `IndexedDb` (see Storage); `in_memory` for a session nothing should outlive | none |
+| Agent's own on-disk records: RE-VFS vault, peer key pins | `kernel/browser_records.rs`, beside the accounts in the same store | none |
+| Browser upload staging | `rt::fs` returns `Unsupported`; uploads by path fail cleanly | an OPFS staging area |
 | Process spawning: updater, `updates_handoff`, app host ports | not compiled; `updates_in_page.rs` never fires, and `UpdateGetStatus` reports "updated with the page that serves it" | none: the deploy is the update |
 | App egress (`apps/net/system`) and well-known identity fetch (`HttpsWellKnownFetch`) | not compiled | browser `fetch` behind the existing traits |
 | `wss://` URL endpoints in Register/Recover | refused with an explicit message (`requests/in_page.rs`); SDK `register_to_endpoint_admitted` and `recover_at_endpoint` are native-only | SDK: dial a URL on wasm |
@@ -89,11 +90,46 @@ the frames is an envelope (`wasm-agent/src/envelope.rs` and `typescript-client
 src/transport/agent-envelope.ts`):
 
 ```
-page  -> agent  {kind:'start', config:{stun_servers:[3], backend:'in_memory',
-                                       server_certificate:'required'|'self_signed_accepted'}}
+page  -> agent  {kind:'start', config:{stun_servers:[3],
+                   backend:{kind:'opfs',root}|{kind:'indexeddb',database}|{kind:'in_memory'},
+                   server_certificate:'required'|'self_signed_accepted', store_lock_wait_ms}}
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}
+              | {kind:'store_held', store}
 ```
+
+## Storage
+
+A desktop agent keeps its accounts, ratchets, conversations, ILM queues, peer key pins and
+RE-VFS vault on disk, and its sessions in one long-lived process. The in-page agent keeps the
+same things in the browser, so a reload, a closed tab or a killed PWA reopens signed in.
+
+- **Where.** The page chooses with `probeAgentStore` (typescript-client
+  `transport/agent-store.ts`): OPFS where a file in it can be written, IndexedDB where it cannot
+  (WebKit refuses OPFS in some contexts, private windows among them), and `null` where neither
+  exists. The SDK's `citadel_user::backend::browser` implements its `FileIO` over both, in a
+  window or a Worker. Everything the account backend persists, including LocalDB (and so the
+  conversation store and ILM queues) and the R1 client resume token, lands there.
+- **The agent's own records** (`kernel/browser_records.rs`) sit under `agent/` in the same
+  store: peer key pins, the RE-VFS vault key, and kept sessions.
+- **Kept sessions** (`kernel/kept_sessions`). The installed agent keeps a resume credential in
+  memory only. The in-page agent cannot: its process ends with the tab. It therefore stores, per
+  full session holding a resume credential, the credential (`ResumeCredential::to_stored`, SDK)
+  and the connect parameters. At start it signs each one in again with `SignInFactors::resume`,
+  with no password and nobody to ask, and records the session with no window attached. The page
+  claims it with `ClaimSession`, as it claims any orphan. The shelf follows the session map: a
+  session is put on it after a sign-in or a reauth change, and taken off when it ends
+  (`prune_cid_scoped_state`). An expired or refused credential is dropped. One writer applies
+  changes in order.
+- **One agent per store.** Before it builds the node, the worker takes the Web Lock
+  `citadel-agent-store/<kind>/<name>` (`src/store_lock.rs`) and holds it until it ends. A
+  second tab's worker over the same store waits `store_lock_wait_ms` (a reloading tab lets go
+  as its old worker ends), then answers `store_held` and never starts. The page reaches the
+  existing agent through the leader tab instead (`AgentStoreHeldError`).
+- **Eviction.** `storagePersistence` reports whether the store is persistent, and
+  `requestPersistentStorage` asks for it. Call that only on a user's decision, such as "keep me
+  signed in on this device", because some browsers prompt or grant only on a gesture. The answer
+  `may_be_evicted` is the UI's cue to say the device may clear the account.
 
 ### Worker side
 
@@ -188,13 +224,13 @@ RegisterSuccess within 90000 ms"). With `send` restored, the run passed again.
   background is not something this spike tested.
 - `self_signed_accepted` is only for loopback test servers. Production uses `required`,
   which means `wss://` only; the SDK refuses `ws://` under `required`.
-- Accounts are in memory until OPFS is wired. A reload loses the session. This is
-  acceptable for a spike, but not for mobile.
+- A resume credential stored at rest in origin storage is as strong as the browser's
+  protection of that origin's data. It is bound to the device key inside it, lasts at most the
+  server's resume lifetime, and is revocable server-side.
 
 ## Remaining for production mobile
 
 - Direct P2P via page-hosted WebRTC (above).
-- OPFS/IndexedDB stores, and `navigator.storage.persist()`.
 - Web Push to wake the agent: a closed tab has no worker.
 - iOS Add to Home Screen onboarding, which push and persistent storage need.
 - Cross-signing a new device by QR from an existing one (approved as next).

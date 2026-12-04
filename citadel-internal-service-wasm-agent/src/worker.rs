@@ -5,6 +5,7 @@
 use crate::config::AgentConfig;
 use crate::envelope::{AgentToPage, PageToAgent};
 use crate::port_io::WorkerPortInterface;
+use citadel_internal_service::kernel::browser_records::BrowserShelf;
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_RECONNECT};
 use citadel_internal_service_types::InternalServicePayload;
@@ -14,6 +15,7 @@ use citadel_sdk::prelude::{NodeBuilder, StackedRatchet};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use tracing_subscriber::filter::LevelFilter;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -105,6 +107,14 @@ async fn run(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) {
 
 async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Result<(), String> {
     let config = config.resolve()?;
+    if let Some(lock) = config.store.lock_name() {
+        if !crate::store_lock::hold(&lock, config.store_lock_wait_ms).await? {
+            post(&AgentToPage::StoreHeld { store: lock });
+            // Not an error of this agent's: it never started, and must not report a fatal.
+            return std::future::pending().await;
+        }
+    }
+    let backend = config.store.backend_type();
     let origin = scope().location().origin();
     let (to_page, mut for_page) = unbounded_channel::<InternalServicePayload>();
     let io = WorkerPortInterface::new(to_page, from_page, origin);
@@ -115,13 +125,17 @@ async fn serve(config: AgentConfig, from_page: UnboundedReceiver<Inbound>) -> Re
         config.server_certificate,
     )
     .with_supervisor(AGENT_SUPERVISOR);
+    let service = match config.store.keeps_sessions() {
+        true => service.with_kept_sessions(Arc::new(BrowserShelf::beside(&backend)?)),
+        false => service,
+    };
 
     let mut builder = NodeBuilder::default();
     citadel_internal_service::agent_node::configure(
         &mut builder,
         &service,
         &config.stun_servers,
-        config.backend,
+        backend,
     )
     .await?;
     let node = builder.build(service).map_err(|err| err.to_string())?;

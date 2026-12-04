@@ -11,12 +11,15 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { createAgentTransport } from './agent-transport.js';
+import { AgentStoreHeldError } from './worker-agent.js';
 import type { AgentFramePort, InPageAgentConfig, WasmTransportBindings, WorkerLike } from './agent-transport.js';
 
 const AGENT: InPageAgentConfig = {
     stun_servers: ['127.0.0.1:25530', '127.0.0.1:25531', '127.0.0.1:25532'],
-    backend: 'in_memory',
+    backend: { kind: 'in_memory' },
     server_certificate: 'self_signed_accepted',
+    // Test bound (PCND): no store is shared here, so the wait is never reached.
+    store_lock_wait_ms: 1000,
 };
 // Test bound (PCND): long enough for a loaded runner, short enough to fail fast.
 const READY_TIMEOUT_MS = 500;
@@ -126,6 +129,17 @@ describe('worker agent transport', () => {
         const connecting = transport.connect(wasm);
         agent.postMessage({ kind: 'fatal', reason: 'invalid --stun-servers' });
         await assert.rejects(connecting, /invalid --stun-servers/);
+        assert.equal(worker.terminated, true);
+        assert.deepEqual(wasm.calls, []);
+    });
+
+    it('rejects with AgentStoreHeldError, and stops the worker, when another agent holds the store', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'store_held', store: 'citadel-agent-store/opfs/x' });
+        await assert.rejects(connecting, (err: unknown) => err instanceof AgentStoreHeldError && err.store === 'citadel-agent-store/opfs/x');
         assert.equal(worker.terminated, true);
         assert.deepEqual(wasm.calls, []);
     });

@@ -15,6 +15,17 @@ import type {
 } from './agent-transport.js';
 import { parseAgentMessage, type PageToAgent } from './agent-envelope.js';
 
+/**
+ * Another tab's agent holds the store this one was to run over. Only one agent may run per
+ * store, so this tab reaches that agent through the tab that holds it, as a follower does.
+ */
+export class AgentStoreHeldError extends Error {
+    constructor(readonly store: string) {
+        super(`another tab's agent holds the store ${store}`);
+        this.name = 'AgentStoreHeldError';
+    }
+}
+
 /** One live worker agent, as the frame duplex the WASM client attaches to. */
 class WorkerFramePort implements AgentFramePort {
     private onFrame: ((frame: string) => void) | null = null;
@@ -89,10 +100,10 @@ export class WorkerAgentTransport implements AgentTransport {
         const port = new WorkerFramePort(worker);
         return new Promise<WorkerFramePort>((resolve, reject) => {
             let ready = false;
-            const fail = (reason: string) => {
+            const fail = (reason: string, error?: Error) => {
                 clearTimeout(timer);
                 port.close(reason);
-                reject(new Error(`in-page agent failed to start: ${reason}`));
+                reject(error ?? new Error(`in-page agent failed to start: ${reason}`));
             };
             const timer = setTimeout(
                 () => fail(`not ready within ${this.readyTimeoutMs} ms`),
@@ -112,6 +123,10 @@ export class WorkerAgentTransport implements AgentTransport {
                 } else if (message.kind === 'fatal') {
                     if (ready) port.close(message.reason);
                     else fail(message.reason);
+                } else if (message.kind === 'store_held') {
+                    const error = new AgentStoreHeldError(message.store);
+                    if (ready) port.close(error.message);
+                    else fail(error.message, error);
                 } else if (message.kind === 'ready') {
                     ready = true;
                     clearTimeout(timer);

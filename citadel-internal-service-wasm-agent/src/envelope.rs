@@ -30,6 +30,12 @@ pub enum AgentToPage {
     Fatal {
         reason: String,
     },
+    /// Another agent in this origin (another tab's) runs over the same store, and did not let
+    /// it go in time. This one never started: the page uses that agent, through the tab that
+    /// holds it, rather than a second one over the same accounts.
+    StoreHeld {
+        store: String,
+    },
 }
 
 #[cfg(test)]
@@ -51,6 +57,10 @@ mod tests {
             serde_json::to_value(AgentToPage::Fatal { reason: "x".into() }).unwrap(),
             json!({"kind": "fatal", "reason": "x"})
         );
+        assert_eq!(
+            serde_json::to_value(AgentToPage::StoreHeld { store: "s".into() }).unwrap(),
+            json!({"kind": "store_held", "store": "s"})
+        );
     }
 
     #[test]
@@ -59,8 +69,8 @@ mod tests {
             serde_json::from_value(json!({"kind": "frame", "data": "a"})).unwrap();
         assert_eq!(frame, PageToAgent::Frame { data: "a".into() });
         let start: PageToAgent = serde_json::from_value(json!({"kind": "start", "config": {
-            "stun_servers": ["a:1", "b:2", "c:3"], "backend": "in_memory",
-            "server_certificate": "required"}}))
+            "stun_servers": ["a:1", "b:2", "c:3"], "backend": {"kind": "in_memory"},
+            "server_certificate": "required", "store_lock_wait_ms": 1}}))
         .unwrap();
         assert!(matches!(start, PageToAgent::Start { .. }));
     }

@@ -3,7 +3,9 @@
 //! in typescript-client/src/transport/agent-transport.ts.
 
 use citadel_internal_service::StunServers;
-use citadel_sdk::prelude::{BackendType, CertVerification};
+#[cfg(target_arch = "wasm32")]
+use citadel_sdk::prelude::BackendType;
+use citadel_sdk::prelude::CertVerification;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -13,14 +15,75 @@ pub struct AgentConfig {
     pub stun_servers: Vec<String>,
     pub backend: AgentBackend,
     pub server_certificate: ServerCertificate,
+    /// How long to wait for another agent over the same store to let it go (a tab being
+    /// reloaded) before refusing to start beside it.
+    pub store_lock_wait_ms: u32,
 }
 
-/// Where the SDK keeps accounts. Only memory is ported: the SDK has an OPFS backend, but
-/// the agent's own stores beside it (RE-VFS vault, peer key pins) are not (IN-PAGE-AGENT.md).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Where the agent keeps accounts, and its own records beside them. The page chooses: OPFS
+/// where it is writable, IndexedDB where it is not (`probeAgentStore` in the TypeScript client),
+/// memory for a session nothing should outlive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentBackend {
     InMemory,
+    /// The Origin Private File System, under the directory `root`.
+    Opfs {
+        root: String,
+    },
+    /// The IndexedDB database named `database`.
+    Indexeddb {
+        database: String,
+    },
+}
+
+/// A store's name: one path segment, so two names cannot overlap.
+fn store_name(name: &str) -> Result<&str, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    match valid {
+        true => Ok(name),
+        false => Err(format!(
+            "invalid store name {name:?}: 1-64 of A-Z, a-z, 0-9, '-' and '_'"
+        )),
+    }
+}
+
+/// The resolved store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentStore {
+    InMemory,
+    Opfs(String),
+    IndexedDb(String),
+}
+
+impl AgentStore {
+    /// The Web Lock that makes the agent over this store the only one in the origin, or `None`
+    /// for memory, which no other agent can share.
+    pub fn lock_name(&self) -> Option<String> {
+        match self {
+            Self::InMemory => None,
+            Self::Opfs(root) => Some(format!("citadel-agent-store/opfs/{root}")),
+            Self::IndexedDb(database) => Some(format!("citadel-agent-store/indexeddb/{database}")),
+        }
+    }
+
+    /// Whether the agent keeps its sessions across a restart: exactly when its store outlives it.
+    pub fn keeps_sessions(&self) -> bool {
+        !matches!(self, Self::InMemory)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn backend_type(&self) -> BackendType {
+        match self {
+            Self::InMemory => BackendType::InMemory,
+            Self::Opfs(root) => BackendType::Opfs(root.clone()),
+            Self::IndexedDb(database) => BackendType::IndexedDb(database.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,25 +97,34 @@ pub enum ServerCertificate {
 #[derive(Debug)]
 pub struct ResolvedConfig {
     pub stun_servers: StunServers,
-    pub backend: BackendType,
+    pub store: AgentStore,
     pub server_certificate: CertVerification,
+    pub store_lock_wait_ms: u32,
 }
 
 impl AgentConfig {
     pub fn resolve(self) -> Result<ResolvedConfig, String> {
         let stun_servers = StunServers::parse(&self.stun_servers.join(","))
             .map_err(|why| format!("invalid stun_servers: {why}"))?;
-        let backend = match self.backend {
-            AgentBackend::InMemory => BackendType::InMemory,
+        let store = match &self.backend {
+            AgentBackend::InMemory => AgentStore::InMemory,
+            AgentBackend::Opfs { root } => AgentStore::Opfs(store_name(root)?.to_string()),
+            AgentBackend::Indexeddb { database } => {
+                AgentStore::IndexedDb(store_name(database)?.to_string())
+            }
         };
+        if self.store_lock_wait_ms == 0 {
+            return Err("store_lock_wait_ms must be positive".into());
+        }
         let server_certificate = match self.server_certificate {
             ServerCertificate::Required => CertVerification::Required,
             ServerCertificate::SelfSignedAccepted => CertVerification::SelfSignedAccepted,
         };
         Ok(ResolvedConfig {
             stun_servers,
-            backend,
+            store,
             server_certificate,
+            store_lock_wait_ms: self.store_lock_wait_ms,
         })
     }
 }

@@ -12,7 +12,9 @@ export type PageToAgent =
 export type AgentToPage =
     | { kind: 'ready' }
     | { kind: 'frame'; data: string }
-    | { kind: 'fatal'; reason: string };
+    | { kind: 'fatal'; reason: string }
+    /** Another agent in this origin holds the store; this one never started. */
+    | { kind: 'store_held'; store: string };
 
 /** `message` as an AgentToPage, or `null` when it is not one. */
 export function parseAgentMessage(message: unknown): AgentToPage | null {
@@ -25,6 +27,8 @@ export function parseAgentMessage(message: unknown): AgentToPage | null {
             return typeof m.data === 'string' ? { kind: 'frame', data: m.data } : null;
         case 'fatal':
             return typeof m.reason === 'string' ? { kind: 'fatal', reason: m.reason } : null;
+        case 'store_held':
+            return typeof m.store === 'string' ? { kind: 'store_held', store: m.store } : null;
         default:
             return null;
     }

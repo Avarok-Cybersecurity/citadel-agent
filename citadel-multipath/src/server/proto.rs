@@ -106,6 +106,9 @@ pub enum Refusal {
         #[n(0)]
         max: u64,
     },
+    /// This server hosts no mailbox.
+    #[n(4)]
+    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
@@ -145,6 +148,21 @@ impl ServerFrame {
             Some(_) => Err(WireError::Malformed),
             None => Err(WireError::Empty),
         }
+    }
+}
+
+/// The reply refusing the request in `frame`, without a service: for a server
+/// that cannot answer it at all. `None` if `frame` is not a request.
+pub fn refuse(frame: &[u8], refusal: Refusal) -> Option<Vec<u8>> {
+    match ServerFrame::decode(frame) {
+        Ok(ServerFrame::Request { id, .. }) => Some(
+            ServerFrame::Reply {
+                id,
+                answer: Err(refusal),
+            }
+            .encode(),
+        ),
+        _ => None,
     }
 }
 

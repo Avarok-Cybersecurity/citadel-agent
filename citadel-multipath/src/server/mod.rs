@@ -14,7 +14,7 @@ pub use mailbox::{
     expires_at, item_bytes, Expired, MailboxLimits, MailboxStore, Quota, QuotaKind, StoreError,
 };
 pub use proto::{
-    is_server_frame, Answer, Conversation, Op, Refusal, ServerFrame, SERVER_FRAME_TAG,
+    is_server_frame, refuse, Answer, Conversation, Op, Refusal, ServerFrame, SERVER_FRAME_TAG,
 };
 pub use service::{DepositNotifier, NoDepositNotifier, Router, Service};
 #[cfg(feature = "std")]

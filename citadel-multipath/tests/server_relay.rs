@@ -4,7 +4,9 @@ mod server;
 
 use citadel_multipath::path::{DeviceKey, RelayOutcome};
 use citadel_multipath::plan::Presence;
-use citadel_multipath::server::{is_server_frame, Answer, Conversation, Op, Refusal, ServerFrame};
+use citadel_multipath::server::{
+    is_server_frame, refuse, Answer, Conversation, Op, Refusal, ServerFrame,
+};
 use citadel_multipath::{Cid, Cursor};
 use futures::executor::block_on;
 use server::{dev, env, Server, Told, ROOMY};
@@ -211,4 +213,23 @@ fn the_notifier_is_told_whose_conversation_a_deposit_is() {
         s.told().as_slice(),
         [Told::Deposited(_, _, _, Conversation::Group)]
     ));
+}
+
+#[test]
+fn a_server_without_a_mailbox_refuses_requests_and_nothing_else() {
+    let request = ServerFrame::Request {
+        id: 9,
+        op: Op::Ack { up_to: Cursor(1) },
+    }
+    .encode();
+    let reply = refuse(&request, Refusal::Unavailable).expect("a request is answered");
+    assert_eq!(
+        ServerFrame::decode(&reply),
+        Ok(ServerFrame::Reply {
+            id: 9,
+            answer: Err(Refusal::Unavailable)
+        })
+    );
+    let relayed = ServerFrame::Relayed(env(dev(1), dev(2), 1, None, 8)).encode();
+    assert_eq!(refuse(&relayed, Refusal::Unavailable), None);
 }

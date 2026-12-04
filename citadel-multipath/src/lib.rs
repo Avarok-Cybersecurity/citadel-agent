@@ -21,6 +21,7 @@ pub mod messenger;
 pub mod outbox;
 pub mod path;
 pub mod plan;
+pub mod server;
 pub mod state;
 pub mod wire;
 

@@ -1,0 +1,175 @@
+//! The server side of `ServerPath`: one request from one authenticated
+//! session in, one reply out. Pure decisions over three ports: the store, the
+//! live sessions (`Router`) and the notifier (`DepositNotifier`).
+
+use super::mailbox::{expires_at, Expired, MailboxLimits, MailboxStore};
+use super::proto::{Answer, Op, Refusal, ServerFrame};
+use crate::ids::{Cursor, DeviceId, Instant};
+use crate::messenger::Clock;
+use crate::path::{DeviceEntry, DeviceSet, RelayOutcome};
+use crate::plan::Presence;
+use crate::wire::SealedEnvelope;
+use alloc::vec::Vec;
+
+/// The server's live sessions, by device.
+pub trait Router {
+    fn online(&self, device: DeviceId) -> bool;
+    /// Hand `frame` to `device`'s live session. False if it has none, or it
+    /// would not take the frame.
+    fn forward(&self, device: DeviceId, frame: Vec<u8>) -> bool;
+}
+
+/// What wakes a device that has no live session (part 3.4). The server's
+/// alone: clients never push.
+pub trait DepositNotifier {
+    /// An item was deposited for `to`, which has no live session.
+    async fn deposited(&self, to: DeviceId, up_to: Cursor, expires_at: Instant);
+    /// `device` acked its mailbox through `up_to`.
+    async fn acked(&self, device: DeviceId, up_to: Cursor);
+}
+
+/// A server with no notification subsystem says so. Never a default.
+#[derive(Copy, Clone, Debug)]
+pub struct NoDepositNotifier;
+
+impl DepositNotifier for NoDepositNotifier {
+    async fn deposited(&self, _: DeviceId, _: Cursor, _: Instant) {}
+    async fn acked(&self, _: DeviceId, _: Cursor) {}
+}
+
+pub struct Service<S, R, N, K> {
+    pub store: S,
+    pub router: R,
+    pub notifier: N,
+    pub clock: K,
+    pub limits: MailboxLimits,
+}
+
+impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, K> {
+    /// Answer `frame` from the session authenticated as `session`. `None` for
+    /// a frame that is not a request: nothing to answer.
+    pub async fn handle(&self, session: DeviceId, frame: &[u8]) -> Option<Vec<u8>> {
+        let (id, op) = match ServerFrame::decode(frame) {
+            Ok(ServerFrame::Request { id, op }) => (id, op),
+            _ => return None,
+        };
+        let answer = self.answer(session, op).await;
+        Some(ServerFrame::Reply { id, answer }.encode())
+    }
+
+    async fn answer(&self, session: DeviceId, op: Op) -> Result<Answer, Refusal> {
+        match op {
+            Op::Relay { to, env } => {
+                owned(session, to, &env)?;
+                self.relay(to, env).await.map(Answer::Relayed)
+            }
+            Op::Deposit { to, env, ttl } => {
+                owned(session, to, &env)?;
+                self.store_for(to, env, ttl).await.map(Answer::Deposited)
+            }
+            Op::Devices { cid } => {
+                let found = self.store.devices(cid).await.map_err(Refusal::Store)?;
+                let entries = found.into_iter().map(|(device, key)| DeviceEntry {
+                    device,
+                    key,
+                    presence: self.presence(device),
+                });
+                Ok(Answer::Devices(DeviceSet(entries.collect())))
+            }
+            Op::Take { after, max } => {
+                self.expire().await?;
+                let max = max.min(self.limits.max_take);
+                let batch = self.store.take(session, after, max).await;
+                batch.map(Answer::Taken).map_err(Refusal::Store)
+            }
+            Op::Ack { up_to } => {
+                self.store
+                    .ack(session, up_to)
+                    .await
+                    .map_err(Refusal::Store)?;
+                self.notifier.acked(session, up_to).await;
+                Ok(Answer::Acked)
+            }
+            Op::Publish { key } => {
+                let max = self.limits.max_key_bytes;
+                if key.0.len() as u64 > max {
+                    return Err(Refusal::KeyTooLarge { max });
+                }
+                self.store
+                    .publish(session, key)
+                    .await
+                    .map_err(Refusal::Store)?;
+                Ok(Answer::Published)
+            }
+        }
+    }
+
+    /// Live if the device has a session that takes the frame; otherwise the
+    /// server decides it is offline and deposits (M5).
+    async fn relay(&self, to: DeviceId, env: SealedEnvelope) -> Result<RelayOutcome, Refusal> {
+        if self.router.online(to)
+            && self
+                .router
+                .forward(to, ServerFrame::Relayed(env.clone()).encode())
+        {
+            return Ok(RelayOutcome::Forwarded);
+        }
+        let ttl = env.header.ttl;
+        self.store_for(to, env, ttl).await.map(RelayOutcome::Stored)
+    }
+
+    async fn store_for(
+        &self,
+        to: DeviceId,
+        env: SealedEnvelope,
+        ttl: Option<crate::ids::Ttl>,
+    ) -> Result<crate::path::Deposit, Refusal> {
+        self.expire().await?;
+        let at = expires_at(self.clock.now(), ttl, self.limits.max_ttl_ms);
+        let deposit = self
+            .store
+            .deposit(to, env, at)
+            .await
+            .map_err(Refusal::Store)?;
+        if !self.router.online(to) {
+            self.notifier
+                .deposited(to, deposit.pointer.cursor, deposit.expires_at)
+                .await;
+        }
+        Ok(deposit)
+    }
+
+    /// Purge what has expired, telling each live sender. A sender that is not
+    /// connected learns it from its own outbox's clock (`Event::Expired`).
+    pub async fn expire(&self) -> Result<Vec<Expired>, Refusal> {
+        let expired = self
+            .store
+            .expire(self.clock.now())
+            .await
+            .map_err(Refusal::Store)?;
+        for receipt in &expired {
+            if self.router.online(receipt.from_device) {
+                let frame = ServerFrame::Expired(*receipt).encode();
+                self.router.forward(receipt.from_device, frame);
+            }
+        }
+        Ok(expired)
+    }
+
+    fn presence(&self, device: DeviceId) -> Presence {
+        if self.router.online(device) {
+            Presence::Online
+        } else {
+            Presence::Offline
+        }
+    }
+}
+
+/// The envelope is this session's, to the device the operation names.
+fn owned(session: DeviceId, to: DeviceId, env: &SealedEnvelope) -> Result<(), Refusal> {
+    if env.header.from_device == session && env.header.to_device == to {
+        Ok(())
+    } else {
+        Err(Refusal::NotYours)
+    }
+}

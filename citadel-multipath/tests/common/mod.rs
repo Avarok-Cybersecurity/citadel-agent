@@ -10,6 +10,7 @@ use citadel_multipath::memory::{
 };
 use citadel_multipath::messenger::{Inbound, Limits, Messenger};
 use citadel_multipath::outbox::RetryPolicy;
+use citadel_multipath::server::{MailboxLimits, Quota};
 use citadel_multipath::{Cid, DeviceId, LinkHealth, MessageId, PathId};
 use crypto::{key_of, TestCrypto};
 use futures::executor::block_on;
@@ -31,6 +32,19 @@ pub const LIMITS: Limits = Limits {
     commit_attempts: 8,
 };
 pub const MAX_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+/// Test values: far above what any test here deposits, so only the quota
+/// tests ever meet a cap.
+pub const MAILBOX: MailboxLimits = MailboxLimits {
+    max_ttl_ms: MAX_TTL_MS,
+    max_key_bytes: 8192,
+    max_take: 1024,
+    quota: Quota {
+        device_items: 100_000,
+        device_bytes: 1 << 30,
+        total_items: 1_000_000,
+        total_bytes: 1 << 32,
+    },
+};
 
 pub fn dev(cid: u64, slot: u32) -> DeviceId {
     DeviceId {
@@ -59,7 +73,7 @@ pub struct World {
 impl World {
     pub fn new() -> Self {
         let clock = MemClock::default();
-        let server = MemServer::new(MAX_TTL_MS, clock.clone());
+        let server = MemServer::new(MAILBOX, clock.clone());
         Self {
             clock,
             server,

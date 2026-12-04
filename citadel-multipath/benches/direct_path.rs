@@ -22,6 +22,7 @@ use citadel_multipath::memory::{
 };
 use citadel_multipath::messenger::{Limits, Messenger, SendOpts};
 use citadel_multipath::outbox::RetryPolicy;
+use citadel_multipath::server::{MailboxLimits, Quota};
 use citadel_multipath::{Cid, DeviceId, Frame, FrameLink, PathId};
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use crypto::{key_of, TestCrypto};
@@ -56,9 +57,22 @@ const LIMITS: Limits = Limits {
     commit_attempts: 8,
 };
 
+/// Bench values: the mailbox is never used on the direct path.
+const MAILBOX: MailboxLimits = MailboxLimits {
+    max_ttl_ms: 60_000,
+    max_key_bytes: 8192,
+    max_take: 16,
+    quota: Quota {
+        device_items: 1 << 20,
+        device_bytes: 1 << 30,
+        total_items: 1 << 20,
+        total_bytes: 1 << 30,
+    },
+};
+
 fn two_nodes() -> (Node, Node) {
     let clock = MemClock::default();
-    let server = MemServer::new(60_000, clock.clone());
+    let server = MemServer::new(MAILBOX, clock.clone());
     let open = |d: DeviceId, stream| {
         let path = server.register(d, key_of(d));
         let env = MemEnv::new(clock.clone(), stream);

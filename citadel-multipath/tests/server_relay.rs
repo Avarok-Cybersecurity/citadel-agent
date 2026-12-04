@@ -1,0 +1,192 @@
+//! Relay, the directory, who may do what, and what the notifier is told.
+
+mod server;
+
+use citadel_multipath::path::{DeviceKey, RelayOutcome};
+use citadel_multipath::plan::Presence;
+use citadel_multipath::server::{is_server_frame, Answer, Op, Refusal, ServerFrame};
+use citadel_multipath::{Cid, Cursor};
+use futures::executor::block_on;
+use server::{dev, env, Server, Told, ROOMY};
+
+fn answer(frame: ServerFrame) -> Result<Answer, Refusal> {
+    match frame {
+        ServerFrame::Reply { answer, .. } => answer,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn relay(s: &mut Server, n: u8) -> Result<Answer, Refusal> {
+    let op = Op::Relay {
+        to: dev(2),
+        env: env(dev(1), dev(2), n, None, 8),
+    };
+    answer(s.call(dev(1), op))
+}
+
+#[test]
+fn a_relay_to_a_live_device_is_forwarded_and_stores_nothing() {
+    let mut s = Server::new(ROOMY);
+    s.online(dev(2), true);
+    assert_eq!(
+        relay(&mut s, 1),
+        Ok(Answer::Relayed(RelayOutcome::Forwarded))
+    );
+    let forwarded = s.service.router.forwarded.borrow();
+    assert!(
+        matches!(forwarded[&dev(2)].as_slice(), [ServerFrame::Relayed(e)] if e.header.id.0 == [1; 16])
+    );
+    assert_eq!(s.service.store.len(dev(2)), 0);
+    assert!(s.told().is_empty(), "a live device is not woken");
+}
+
+#[test]
+fn a_relay_to_an_offline_device_is_stored_and_wakes_it() {
+    let mut s = Server::new(ROOMY);
+    match relay(&mut s, 1) {
+        Ok(Answer::Relayed(RelayOutcome::Stored(d))) => assert_eq!(d.pointer.cursor, Cursor(1)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.service.store.len(dev(2)), 1);
+    assert!(matches!(s.told().as_slice(), [Told::Deposited(d, Cursor(1), _)] if *d == dev(2)));
+}
+
+#[test]
+fn every_deposit_for_an_offline_device_is_told_with_its_cursor() {
+    let mut s = Server::new(ROOMY);
+    for n in 1..=3 {
+        relay(&mut s, n).expect("stored");
+    }
+    let cursors: Vec<u64> = s
+        .told()
+        .iter()
+        .map(|t| match t {
+            Told::Deposited(_, c, _) => c.0,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        cursors,
+        [1, 2, 3],
+        "the notifier coalesces; the server tells it every one"
+    );
+}
+
+#[test]
+fn a_deposit_for_a_live_device_does_not_wake_it() {
+    let mut s = Server::new(ROOMY);
+    s.online(dev(2), true);
+    let op = Op::Deposit {
+        to: dev(2),
+        env: env(dev(1), dev(2), 1, None, 8),
+        ttl: None,
+    };
+    answer(s.call(dev(1), op)).expect("stored");
+    assert!(s.told().is_empty());
+}
+
+#[test]
+fn an_ack_is_told_to_the_notifier() {
+    let mut s = Server::new(ROOMY);
+    relay(&mut s, 1).expect("stored");
+    answer(s.call(dev(2), Op::Ack { up_to: Cursor(1) })).expect("acked");
+    assert_eq!(s.told().last(), Some(&Told::Acked(dev(2), Cursor(1))));
+}
+
+#[test]
+fn nobody_deposits_or_relays_in_another_devices_name() {
+    let mut s = Server::new(ROOMY);
+    let spoofed = env(dev(3), dev(2), 1, None, 8);
+    for op in [
+        Op::Relay {
+            to: dev(2),
+            env: spoofed.clone(),
+        },
+        Op::Deposit {
+            to: dev(2),
+            env: spoofed,
+            ttl: None,
+        },
+        Op::Deposit {
+            to: dev(3),
+            env: env(dev(1), dev(2), 2, None, 8),
+            ttl: None,
+        },
+    ] {
+        assert_eq!(answer(s.call(dev(1), op)), Err(Refusal::NotYours));
+    }
+    assert_eq!(s.service.store.len(dev(2)), 0);
+    assert_eq!(s.service.store.len(dev(3)), 0);
+}
+
+#[test]
+fn a_device_takes_and_acks_only_its_own_mailbox() {
+    let mut s = Server::new(ROOMY);
+    relay(&mut s, 1).expect("stored for 2");
+    match answer(s.call(
+        dev(3),
+        Op::Take {
+            after: Cursor(0),
+            max: 10,
+        },
+    )) {
+        Ok(Answer::Taken(batch)) => assert!(batch.0.is_empty(), "3 sees nothing of 2's"),
+        other => panic!("{other:?}"),
+    }
+    answer(s.call(dev(3), Op::Ack { up_to: Cursor(10) })).expect("acks its own, empty, box");
+    assert_eq!(s.service.store.len(dev(2)), 1, "2's item is untouched");
+}
+
+#[test]
+fn the_directory_lists_published_keys_with_presence() {
+    let mut s = Server::new(ROOMY);
+    answer(s.call(
+        dev(2),
+        Op::Publish {
+            key: DeviceKey(vec![9; 64]),
+        },
+    ))
+    .expect("published");
+    s.online(dev(2), true);
+    match answer(s.call(dev(1), Op::Devices { cid: Cid(2) })) {
+        Ok(Answer::Devices(set)) => {
+            assert_eq!(set.0.len(), 1);
+            assert_eq!(set.0[0].key, DeviceKey(vec![9; 64]), "the newest key");
+            assert_eq!(set.0[0].presence, Presence::Online);
+        }
+        other => panic!("{other:?}"),
+    }
+    s.online(dev(2), false);
+    match answer(s.call(dev(1), Op::Devices { cid: Cid(2) })) {
+        Ok(Answer::Devices(set)) => assert_eq!(set.0[0].presence, Presence::Offline),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_key_over_the_servers_bound_is_refused() {
+    let mut s = Server::new(ROOMY);
+    let op = Op::Publish {
+        key: DeviceKey(vec![0; 65]),
+    };
+    assert_eq!(
+        answer(s.call(dev(2), op)),
+        Err(Refusal::KeyTooLarge { max: 64 })
+    );
+}
+
+#[test]
+fn only_tagged_requests_are_answered() {
+    let s = Server::new(ROOMY);
+    assert!(
+        !is_server_frame(br#"{"Request":{}}"#),
+        "workspace JSON is not ours"
+    );
+    assert!(block_on(s.service.handle(dev(1), br#"{"Request":{}}"#)).is_none());
+    let relayed = ServerFrame::Relayed(env(dev(1), dev(2), 1, None, 8)).encode();
+    assert!(is_server_frame(&relayed));
+    assert!(
+        block_on(s.service.handle(dev(1), &relayed)).is_none(),
+        "not a request"
+    );
+}

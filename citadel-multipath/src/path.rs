@@ -5,6 +5,7 @@ use crate::link::{FrameLink, LinkError};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
 use alloc::vec::Vec;
+use minicbor::{Decode, Encode};
 
 /// Direct to one device of the recipient.
 pub trait PeerPath: FrameLink {
@@ -12,38 +13,48 @@ pub trait PeerPath: FrameLink {
 }
 
 /// A device's long-term public key, as published in the device directory.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeviceKey(pub Vec<u8>);
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(transparent)]
+pub struct DeviceKey(#[cbor(n(0), with = "minicbor::bytes")] pub Vec<u8>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct DeviceEntry {
+    #[n(0)]
     pub device: DeviceId,
+    #[n(1)]
     pub key: DeviceKey,
+    #[n(2)]
     pub presence: Presence,
 }
 
 /// Every device of one account, with keys and presence.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeviceSet(pub Vec<DeviceEntry>);
+#[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
+#[cbor(transparent)]
+pub struct DeviceSet(#[n(0)] pub Vec<DeviceEntry>);
 
 /// A durable deposit, and the expiry the server actually applied.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Deposit {
+    #[n(0)]
     pub pointer: Pointer,
+    #[n(1)]
     pub expires_at: Instant,
 }
 
 /// What the server did with a relay: forwarded it live, or decided the device
 /// is offline and deposited it (M5).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum RelayOutcome {
+    #[n(0)]
     Forwarded,
-    Stored(Deposit),
+    #[n(1)]
+    Stored(#[n(0)] Deposit),
 }
 
 /// Items taken from this device's mailbox, in cursor order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Batch(pub Vec<(Cursor, SealedEnvelope)>);
+#[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
+#[cbor(transparent)]
+pub struct Batch(#[n(0)] pub Vec<(Cursor, SealedEnvelope)>);
 
 /// To the central server: relay, presence, device directory, mailbox.
 ///

@@ -32,3 +32,21 @@ impl MailboxCore {
         }
     }
 }
+
+impl MailboxCore {
+    /// Drops `dev`'s box and every item in it: the device was revoked. A deposit to it is then
+    /// refused as `UnknownDevice`. Returns the cursors removed, so a persistent store deletes
+    /// exactly those rows, then the device's own. A revoked device id is never enrolled again,
+    /// so a later box under it would be a new device's, and its cursors start afresh.
+    pub fn revoke(&mut self, dev: DeviceId) -> Vec<Cursor> {
+        let Some(b) = self.boxes.get(&dev) else {
+            return Vec::new();
+        };
+        let gone: Vec<Cursor> = b.items.keys().copied().collect();
+        for cursor in &gone {
+            self.remove(dev, *cursor);
+        }
+        self.boxes.remove(&dev);
+        gone
+    }
+}

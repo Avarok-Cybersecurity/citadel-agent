@@ -38,6 +38,11 @@ describe('agent store probe', () => {
     it('answers null, not memory, when the browser can keep neither', async () => {
         assert.equal(await probeAgentStore({}, undefined, 'a'), null);
     });
+
+    it('falls back to IndexedDB where the page has no navigator.storage at all (Linux WebKit)', async () => {
+        assert.deepEqual(await probeAgentStore(undefined, idb, 'a'), { kind: 'indexeddb', database: 'a' });
+        assert.equal(await probeAgentStore(undefined, undefined, 'a'), null);
+    });
 });
 
 describe('storage persistence', () => {
@@ -61,5 +66,10 @@ describe('storage persistence', () => {
 
     it('says unsupported where the browser offers no way to ask', async () => {
         assert.equal(await requestPersistentStorage({}), 'unsupported');
+    });
+
+    it('says unsupported where the page has no navigator.storage at all', async () => {
+        assert.equal(await storagePersistence(undefined), 'unsupported');
+        assert.equal(await requestPersistentStorage(undefined), 'unsupported');
     });
 });

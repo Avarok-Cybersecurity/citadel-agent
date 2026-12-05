@@ -25,7 +25,7 @@ const PROBE_FILE = '.citadel-agent-store-probe';
  * whether to run an agent that forgets everything at reload.
  */
 export async function probeAgentStore(
-    storage: StorageProbeSurface,
+    storage: StorageProbeSurface | undefined,
     indexedDb: IndexedDbSurface,
     name: string,
 ): Promise<AgentStoreChoice | null> {
@@ -34,8 +34,9 @@ export async function probeAgentStore(
     return null;
 }
 
-async function opfsWritable(storage: StorageProbeSurface): Promise<boolean> {
-    if (typeof storage.getDirectory !== 'function') return false;
+async function opfsWritable(storage: StorageProbeSurface | undefined): Promise<boolean> {
+    // `navigator.storage` itself is absent in some engines (Linux WebKit) and webviews.
+    if (typeof storage?.getDirectory !== 'function') return false;
     try {
         const root = await storage.getDirectory();
         const file = await root.getFileHandle(PROBE_FILE, { create: true });
@@ -64,8 +65,8 @@ export interface PersistenceSurface {
 export type StoragePersistence = 'persistent' | 'may_be_evicted' | 'unsupported';
 
 /** Whether the store is already persistent, without asking for anything. */
-export async function storagePersistence(storage: PersistenceSurface): Promise<StoragePersistence> {
-    if (typeof storage.persisted !== 'function') return 'unsupported';
+export async function storagePersistence(storage: PersistenceSurface | undefined): Promise<StoragePersistence> {
+    if (typeof storage?.persisted !== 'function') return 'unsupported';
     return (await storage.persisted()) ? 'persistent' : 'may_be_evicted';
 }
 
@@ -73,8 +74,8 @@ export async function storagePersistence(storage: PersistenceSurface): Promise<S
  * Asks the browser to keep the store. Call only on a user's decision (a sign-in or an explicit
  * "keep me signed in on this device"): some browsers prompt, and some grant only on a gesture.
  */
-export async function requestPersistentStorage(storage: PersistenceSurface): Promise<StoragePersistence> {
+export async function requestPersistentStorage(storage: PersistenceSurface | undefined): Promise<StoragePersistence> {
     const already = await storagePersistence(storage);
-    if (already !== 'may_be_evicted' || typeof storage.persist !== 'function') return already;
+    if (already !== 'may_be_evicted' || typeof storage?.persist !== 'function') return already;
     return (await storage.persist()) ? 'persistent' : 'may_be_evicted';
 }

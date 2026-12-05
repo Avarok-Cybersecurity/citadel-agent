@@ -39,11 +39,11 @@ type Node = Messenger<MemServerPath, MemLink, MemAccountState, TestCrypto, MemEn
 const PAYLOAD: &[u8] = &[0x42; 256];
 const A: DeviceId = DeviceId {
     cid: Cid(1),
-    slot: 0,
+    device: [0; 16],
 };
 const B: DeviceId = DeviceId {
     cid: Cid(2),
-    slot: 0,
+    device: [0; 16],
 };
 /// Bench values: the outbox never fills and no retry fires during a run.
 const LIMITS: Limits = Limits {

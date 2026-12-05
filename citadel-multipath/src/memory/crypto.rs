@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 pub fn key_of(device: DeviceId) -> DeviceKey {
     let mut k = device.cid.0.to_be_bytes().to_vec();
-    k.extend_from_slice(&device.slot.to_be_bytes());
+    k.extend_from_slice(&device.device);
     DeviceKey(k)
 }
 

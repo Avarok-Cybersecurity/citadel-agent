@@ -10,11 +10,11 @@ use futures::executor::block_on;
 
 const ALICE: DeviceId = DeviceId {
     cid: Cid(1),
-    slot: 0,
+    device: [0; 16],
 };
 const BOB: DeviceId = DeviceId {
     cid: Cid(2),
-    slot: 0,
+    device: [0; 16],
 };
 
 /// Small on purpose, so the cap check fills a mailbox in a few deposits.

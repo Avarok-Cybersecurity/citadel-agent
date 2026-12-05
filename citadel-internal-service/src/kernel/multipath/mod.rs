@@ -2,9 +2,8 @@
 //!
 //! A peer channel becomes a `PeerPath`, and the C2S channel a `ServerPath` that speaks the
 //! workspace server's forwarding, directory and mailbox operations (`C2sServerPath`). The C2S
-//! reader hands a session's server-operation frames to its attached path (`c2s_demux`). Device
-//! identity is the CID with slot 0, because the SDK keeps one session per CID
-//! until device-keyed sessions land.
+//! reader hands a session's server-operation frames to its attached path (`c2s_demux`). A device
+//! is the CID with the device id its session signed in as (`ConnectSuccess::device`).
 
 mod c2s_demux;
 mod channel_link;

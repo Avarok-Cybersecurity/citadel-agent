@@ -46,10 +46,11 @@ pub const MAILBOX: MailboxLimits = MailboxLimits {
     },
 };
 
-pub fn dev(cid: u64, slot: u32) -> DeviceId {
+/// Device `n` of account `cid`; device 0 is the account's first device (all zeros).
+pub fn dev(cid: u64, n: u8) -> DeviceId {
     DeviceId {
         cid: Cid(cid),
-        slot,
+        device: [n; 16],
     }
 }
 

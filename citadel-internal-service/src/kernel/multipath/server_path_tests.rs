@@ -67,7 +67,7 @@ pub(super) fn service(device_items: u64) -> Rc<TestService> {
 pub(super) fn dev(cid: u64) -> DeviceId {
     DeviceId {
         cid: Cid(cid),
-        slot: 0,
+        device: [0; 16],
     }
 }
 

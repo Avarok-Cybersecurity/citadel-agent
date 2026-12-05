@@ -90,7 +90,7 @@ pub struct Server {
 pub fn dev(cid: u64) -> DeviceId {
     DeviceId {
         cid: Cid(cid),
-        slot: 0,
+        device: [0; 16],
     }
 }
 

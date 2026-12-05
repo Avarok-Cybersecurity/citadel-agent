@@ -5,11 +5,11 @@ use citadel_multipath::{Cid, DeviceId, MessageId, Seq};
 
 const A: DeviceId = DeviceId {
     cid: Cid(1),
-    slot: 0,
+    device: [0; 16],
 };
 const B: DeviceId = DeviceId {
     cid: Cid(2),
-    slot: 0,
+    device: [0; 16],
 };
 
 fn id(n: u8) -> MessageId {

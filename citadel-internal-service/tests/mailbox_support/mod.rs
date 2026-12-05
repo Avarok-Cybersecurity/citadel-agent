@@ -76,7 +76,7 @@ impl NetKernel<StackedRatchet> for MailboxKernel {
         };
         let device = DeviceId {
             cid: Cid(success.session_cid),
-            slot: 0,
+            device: [0; 16],
         };
         let (mut tx, mut rx) = success.channel.split();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
@@ -188,7 +188,7 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
         path: C2sServerPath::new(link, BACKOFF, IoSleeper),
         device: DeviceId {
             cid: Cid(cid),
-            slot: 0,
+            device: [0; 16],
         },
         close,
     }

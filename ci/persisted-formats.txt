@@ -35,3 +35,11 @@ root RevfsIndex citadel-internal-service/src/kernel/revfs_seed/index.rs INDEX_FO
 # Each account's standing on this device and its device sign-in, read back by every later build
 # (kernel/p2p_kex/standing.rs). The SDK's certificate, list and offer record inside are its own.
 root StandingBook citadel-internal-service/src/kernel/p2p_kex/standing.rs BOOK_FORMAT_V
+
+# Both roots above that name `DeviceId` (WireWrapper's device certificates and revocations,
+# StandingBook's standings) hold Citadel-Protocol's `device_cert::DeviceId`, which is
+# `pub type DeviceId = [u8; 16]` (citadel_user/src/device_cert.rs) and encodes as those 16
+# bytes. The walk matches by name and lands on citadel-multipath's `DeviceId { cid, device }`,
+# which neither root reaches: citadel-internal-service-connector and -types do not depend on
+# citadel-multipath, and kernel/p2p_kex/standing.rs imports `device_cert::DeviceId`.
+opaque DeviceId

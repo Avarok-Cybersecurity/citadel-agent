@@ -51,7 +51,7 @@ export interface InPageAgentSettings {
      */
     readonly directPathPolicy: { readonly probeIntervalMs: number; readonly probeTimeoutMs: number; readonly ackTimeoutMs: number };
     /** `navigator.storage` and `indexedDB`, read for the probe only. */
-    readonly browser: { readonly storage: StorageProbeSurface; readonly indexedDb: IndexedDbSurface };
+    readonly browser: { readonly storage: StorageProbeSurface | undefined; readonly indexedDb: IndexedDbSurface };
 }
 
 /** The worker transport's provision (`kind: 'worker'` without the kind), and a standby. */

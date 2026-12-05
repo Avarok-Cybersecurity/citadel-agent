@@ -61,6 +61,12 @@ pub(crate) enum StoredContents {
         peer_cid: Option<u64>,
         security_level: u8,
     },
+    InboundNotificationV0 {
+        message: Vec<u8>,
+        cid: u64,
+        peer_cid: u64,
+        request_id: Option<Uuid>,
+    },
     InboundNotification {
         message: Vec<u8>,
         cid: u64,
@@ -146,7 +152,13 @@ fn from_stored(contents: StoredContents) -> InternalServicePayload {
             peer_cid,
             security_level: security_level.into(),
         }),
-        StoredContents::InboundNotification {
+        StoredContents::InboundNotificationV0 {
+            message,
+            cid,
+            peer_cid,
+            request_id,
+        }
+        | StoredContents::InboundNotification {
             message,
             cid,
             peer_cid,

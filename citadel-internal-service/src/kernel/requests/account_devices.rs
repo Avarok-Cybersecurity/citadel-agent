@@ -3,6 +3,7 @@
 
 use crate::kernel::p2p_kex::grouped_fingerprint_of;
 use crate::kernel::p2p_kex::standing::{CertifiedStanding, RevokeRefused, Standing};
+use crate::kernel::requests::device_identity_publish::publish_revocations;
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_types::{
@@ -10,7 +11,7 @@ use citadel_internal_service_types::{
     DeviceStandingInfo, InternalServiceRequest, InternalServiceResponse,
 };
 use citadel_sdk::prelude::device_cert::{DeviceId, RevocationList};
-use citadel_sdk::prelude::{AccountSigningKey, DeviceManagementExt, Ratchet};
+use citadel_sdk::prelude::{AccountSigningKey, Ratchet};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -97,35 +98,6 @@ fn request_cid(request: &InternalServiceRequest) -> u64 {
     request
         .session_cid()
         .unwrap_or_else(|| unreachable!("every device request names its session"))
-}
-
-/// Gives the server the list: it refuses the revoked device's sign-in from now on (its bundle
-/// is removed) and keeps the list for peers that never meet this device. The list is saved
-/// here first, so a refusal (a server that is unreachable, or holds a newer list) leaves it in
-/// force on this device and in its key exchanges, and the answer says why.
-async fn publish_revocations<T, R: Ratchet>(
-    this: &CitadelWorkspaceService<T, R>,
-    cid: u64,
-    identity_key: Vec<u8>,
-    list: &RevocationList,
-) -> Result<(), String> {
-    let handle = this
-        .server_connection_map
-        .read()
-        .get(&cid)
-        .map(|session| session.sign_in.handle.clone())
-        .ok_or("this session is gone")?;
-    match handle.publish_revocations(identity_key, list.clone()).await {
-        Ok(removed) => {
-            citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: the server holds revocation list epoch {}; it removed {} device(s)", list.epoch, removed.len());
-            Ok(())
-        }
-        Err(err) => {
-            let why = err.into_string();
-            citadel_sdk::logging::warn!(target: "citadel", "[Devices] {cid}: revocation list epoch {} was not published: {why}", list.epoch);
-            Err(why)
-        }
-    }
 }
 
 pub(crate) fn parse_device_id(hex_id: &str) -> Result<DeviceId, String> {

@@ -91,6 +91,22 @@ impl IdentityStanding {
             .filter(|device| !self.is_revoked(&device.certificate.device_id))
     }
 
+    /// The list the server is to hold, which also gives it the identity key every certificate
+    /// is checked against: the root's current list, or before it revoked anything an empty one
+    /// at epoch 0, kept from then on as the current list.
+    pub(crate) fn published_list(
+        &self,
+        root: &AccountSigningKey,
+    ) -> Result<(Self, RevocationList), DeviceCertError> {
+        let list = match &self.revocations {
+            Some(list) => list.clone(),
+            None => RevocationList::issue(root, 0, Vec::new())?,
+        };
+        let mut next = self.clone();
+        next.revocations = Some(list.clone());
+        Ok((next, list))
+    }
+
     /// A new list, one epoch on, revoking `device_id` as well. Refuses a device the root never
     /// approved, and one already revoked: a revoke changes something or is refused.
     pub(crate) fn revoke(

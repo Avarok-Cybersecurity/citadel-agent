@@ -3,6 +3,7 @@
 //! root vouching for its own device's wake key.
 
 use crate::kernel::p2p_kex::wake;
+use crate::kernel::requests::device_identity_publish::publish_identity;
 use crate::kernel::requests::device_pairing::now_s;
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::CitadelWorkspaceService;
@@ -61,6 +62,7 @@ async fn answer<T, R: Ratchet>(
                 })
                 .await?;
             citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: the root certified this device's wake key");
+            publish_identity(this, cid, &key).await?;
             Ok(certificate)
         }
         _ => Err("not a device certificate request".into()),

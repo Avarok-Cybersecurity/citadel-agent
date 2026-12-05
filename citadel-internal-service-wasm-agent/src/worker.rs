@@ -192,6 +192,8 @@ async fn serve(
         endpoint: None,
         pre_built_stream: None,
         rtc_host,
+        // The WebSocket alone until the in-page agent learns servers' WebTransport routes (R6).
+        webtransport: None,
     });
     citadel_internal_service::agent_node::configure(
         &mut builder,

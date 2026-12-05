@@ -60,6 +60,7 @@ sha3 = "0.10"
 # messenger runs, so frames and stored state are identical.
 intersession-layer-messaging = { workspace = true }
 citadel-multipath = { workspace = true }
+citadel-kem-seal = { workspace = true }
 async-trait = { workspace = true }
 # The conversation store's on-disk format is the web UI's JSON (kernel/conversations/stored.rs).
 serde = { workspace = true }

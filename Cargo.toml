@@ -21,6 +21,7 @@ members = [
     "citadel-internal-service-wasm-client",
     "citadel-internal-service-wasm-agent",
     "citadel-multipath",
+    "citadel-kem-seal",
 ]
 
 exclude = [
@@ -69,6 +70,7 @@ citadel-internal-service-macros = { path = "./citadel-internal-service-macros", 
 intersession-layer-messaging = { path = "intersession-layer-messaging", default-features = false, version = "0.2.0" }
 citadel-internal-service-wasm-client = { path = "citadel-internal-service-wasm-client", default-features = false, version = "0.1.0" }
 citadel-multipath = { path = "citadel-multipath", default-features = false, version = "0.1.0" }
+citadel-kem-seal = { path = "citadel-kem-seal", version = "0.1.0" }
 citadel-release-signature = { path = "citadel-release-signature", version = "0.1.0" }
 citadel-app-id = { path = "citadel-app-id", version = "0.1.0" }
 citadel-app-signature = { path = "citadel-app-signature", version = "0.1.0" }

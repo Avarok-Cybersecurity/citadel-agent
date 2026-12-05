@@ -12,7 +12,7 @@
 
 use super::standing::{IdentityStanding, Standing};
 use citadel_identity::{base64url_decode, base64url_encode};
-use citadel_sdk::prelude::device_cert::{DeviceCertificate, FIRST_DEVICE};
+use citadel_sdk::prelude::device_cert::{DeviceCertificate, DeviceId, FIRST_DEVICE};
 use citadel_sdk::prelude::AccountSigningKey;
 use citadel_user::device_cert_wake::wake_key_digest;
 
@@ -71,6 +71,45 @@ pub(crate) fn certify(
     .map_err(|err| format!("the certificate was not issued: {err}"))?;
     identity.own_certificate = Some(certificate.clone());
     Ok((Standing::Identity(identity), certificate))
+}
+
+/// This device's own certificate, the root issuing its own on first need: what a mailbox key is
+/// published under (`multipath::mailbox_key`). A certified device has the one its root made; a
+/// root that never certified a wake key issues one for itself now, vouching for no wake key, and
+/// returns the standing to keep. Only the root issues, and only for the device it signed in as.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "multipath::mailbox_key calls it next")
+)]
+pub(crate) fn own_certificate_or_issue(
+    standing: Option<&Standing>,
+    root: &AccountSigningKey,
+    signed_in_as: DeviceId,
+    now_s: u64,
+) -> Result<(Option<Standing>, DeviceCertificate), String> {
+    let identity = match standing {
+        Some(Standing::Certified(device)) => return Ok((None, device.certificate.clone())),
+        Some(Standing::Identity(identity)) => identity.clone(),
+        None => IdentityStanding::first_device(FIRST_DEVICE),
+    };
+    if identity.device_id != signed_in_as {
+        return Err(ONLY_THE_PRIMARY.into());
+    }
+    if let Some(own) = &identity.own_certificate {
+        return Ok((None, own.clone()));
+    }
+    let certificate = DeviceCertificate::issue(
+        root,
+        identity.device_id,
+        root.public_key(),
+        now_s,
+        identity.epoch(),
+        None,
+    )
+    .map_err(|err| format!("the certificate was not issued: {err}"))?;
+    let mut issued = identity;
+    issued.own_certificate = Some(certificate.clone());
+    Ok((Some(Standing::Identity(issued)), certificate))
 }
 
 /// This device's own certificate from the root.

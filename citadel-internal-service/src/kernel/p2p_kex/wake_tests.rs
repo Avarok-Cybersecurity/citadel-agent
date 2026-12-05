@@ -108,3 +108,40 @@ fn the_book_keeps_the_roots_own_certificate() {
     assert_eq!(read.get(7), Some(&standing));
     assert_ne!(book.encode().unwrap()[0], BOOK_FORMAT_V1);
 }
+
+/// A fresh root issues its own certificate on first need, once: asked again with the standing it
+/// returned, it hands back the same certificate and nothing new to keep.
+/// Control: drop the `own_certificate` early return → the second call issues again (Some).
+#[test]
+fn a_root_issues_its_own_certificate_once() {
+    let (kept, first) = own_certificate_or_issue(None, &root(), FRESH, 100).unwrap();
+    let kept = kept.expect("a new standing to keep");
+    assert_eq!((first.device_id, first.wake_key_digest), (FRESH, None));
+    first
+        .verify(&root().public_key())
+        .expect("under the identity");
+    let (again, second) = own_certificate_or_issue(Some(&kept), &root(), FRESH, 200).unwrap();
+    assert_eq!((again, second), (None, first));
+}
+
+/// A device that is not the root never issues: signed in as another device than the root's, or
+/// certified (it hands back its root's certificate and keeps nothing new).
+/// Control: drop the device-id check → the call for [7; 16] issues a certificate for FRESH.
+#[test]
+fn a_device_that_is_not_the_root_issues_nothing() {
+    let not_root: DeviceId = [7; 16];
+    assert_eq!(
+        own_certificate_or_issue(None, &root(), not_root, 1).unwrap_err(),
+        ONLY_THE_PRIMARY
+    );
+    let (_, certificate) = certify(None, &root(), &wake(5), 100).unwrap();
+    let device = Standing::Certified(CertifiedStanding {
+        label: "phone".into(),
+        identity_key: root().public_key(),
+        certificate: certificate.clone(),
+        revocations: None,
+    });
+    let phone = AccountSigningKey::from_seed([2; 32]);
+    let (kept, handed) = own_certificate_or_issue(Some(&device), &phone, not_root, 1).unwrap();
+    assert_eq!((kept, handed), (None, certificate));
+}

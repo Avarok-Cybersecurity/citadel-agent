@@ -12,11 +12,11 @@ use std::task::{Context, Poll};
 
 const A: DeviceId = DeviceId {
     cid: Cid(1),
-    slot: 0,
+    device: [0; 16],
 };
 const B: DeviceId = DeviceId {
     cid: Cid(2),
-    slot: 0,
+    device: [0; 16],
 };
 
 #[test]

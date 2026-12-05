@@ -50,7 +50,7 @@ pub(super) async fn await_invitation_outcome<R: Ratchet, S>(
 where
     S: Stream<Item = NodeResult<R>> + Unpin,
 {
-    let outcome = tokio::time::timeout(wait, async {
+    let outcome = citadel_io::time::timeout(wait, async {
         while let Some(evt) = events.next().await {
             match evt {
                 // When accepting an invite, we expect a GroupChannelCreated in response
@@ -117,7 +117,7 @@ mod tests {
     #[tokio::test]
     async fn unanswered_subscription_times_out_instead_of_hanging() {
         let mut events = futures::stream::pending::<NodeResult<StackedRatchet>>();
-        let outcome = tokio::time::timeout(
+        let outcome = citadel_io::time::timeout(
             Duration::from_secs(5),
             await_invitation_outcome(&mut events, Duration::from_millis(100)),
         )

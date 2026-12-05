@@ -3,10 +3,10 @@
 //! `Identity` keeps only the expanded signing key and the password key.
 
 use citadel_identity::Identity;
+use citadel_io::time::Instant;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::Instant;
 
 pub(crate) struct Unlocked {
     idle: Duration,

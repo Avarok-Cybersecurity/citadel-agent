@@ -21,8 +21,8 @@ fn random<const N: usize>() -> Result<[u8; N], Refused> {
 }
 
 fn now_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
@@ -30,7 +30,7 @@ fn now_s() -> u64 {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Refused> {
-    tokio::task::spawn_blocking(work)
+    crate::rt::spawn_blocking(work)
         .await
         .map_err(|err| storage(err.to_string()))
 }

@@ -33,10 +33,17 @@ pub use app_notices::{
 };
 mod app_session;
 pub use app_session::*;
+mod handover;
 mod identity;
 pub use identity::*;
 mod peer_identity;
 pub use peer_identity::*;
+mod account_devices;
+pub use account_devices::*;
+mod mailbox;
+pub use mailbox::*;
+mod device_pairing;
+pub use device_pairing::*;
 mod apps_ihttp;
 mod apps_kv;
 mod apps_net;
@@ -88,6 +95,11 @@ pub use group_delivery::{
 };
 pub use group_drop::GroupMessageDroppedNotification;
 pub use group_refusal::GroupMessageRefusedNotification;
+pub use handover::{
+    AccountRecord, AccountRecordKey, AccountRecords, AccountRecordsExported,
+    AccountRecordsImported, HandoverFailure, HandoverRefusal, LeaseHolder, LeaseIntent,
+    RecordGeneration, WriterLease, WriterLeaseState,
+};
 pub use multi_window::{
     AgentCapabilities, AttachProof, ClientCapabilities, SendReliableAccepted, SessionAttached,
     SessionRole, SessionRoleNotification,
@@ -1354,6 +1366,28 @@ pub enum InternalServiceResponse {
     PeerIdentityFailure(PeerIdentityFailure),
     RecoverAccountSuccess(RecoverAccountSuccess),
     RecoverAccountFailure(RecoverAccountFailure),
+    DeviceStanding(DeviceStandingInfo),
+    AccountDevices(AccountDevicesInfo),
+    AccountDeviceRevoked(AccountDeviceRevoked),
+    AccountDevicesFailure(AccountDevicesFailure),
+    DeviceCertificate(DeviceCertificateInfo),
+    DeviceJoinOffer(DeviceJoinOffer),
+    DeviceJoinShortCode(DeviceJoinShortCode),
+    DeviceJoinConfirmed(DeviceJoinConfirmed),
+    DeviceJoined(DeviceJoined),
+    DeviceApproveShortCode(DeviceApproveShortCode),
+    DeviceApproveGrant(DeviceApproveGrant),
+    DeviceHandedOver(DeviceHandedOver),
+    DevicePairingFailure(DevicePairingFailure),
+    MailboxSent(MailboxSent),
+    MailboxTaken(MailboxTaken),
+    MailboxCommitted(MailboxCommitted),
+    MailboxState(MailboxState),
+    MailboxFailure(MailboxFailure),
+    AccountRecordsExported(Box<AccountRecordsExported>),
+    AccountRecordsImported(AccountRecordsImported),
+    WriterLeaseState(WriterLeaseState),
+    HandoverFailure(HandoverFailure),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, RequestId)]
@@ -2368,6 +2402,164 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "PreSharedKey | null"))]
         server_password: Option<PreSharedKey>,
     },
+    /// What this device is to the account (`DeviceStanding`).
+    GetDeviceStanding {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// The devices the account's identity root approved (`AccountDevices`).
+    ListAccountDevices {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// Revoke one of them (`AccountDeviceRevoked`). Only on the primary, which signs the new
+    /// list; refused on any other device, and for a device the root never approved.
+    RevokeAccountDevice {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        device_id_hex: String,
+    },
+    /// This device's certificate from the identity root (`DeviceCertificateInfo`). Refused on
+    /// a primary that has not certified a wake key yet, since it holds no certificate of its own.
+    GetDeviceCertificate {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// Seal `body` for every device of every account in `to` and send it by the best path, or
+    /// deposit it in each sleeping device's mailbox (`MailboxSent`). `ttl_ms` bounds how long
+    /// an undelivered copy is worth delivering; `None` retries until acknowledged.
+    MailboxSend {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        #[cfg_attr(feature = "typescript", ts(type = "Array<bigint>"))]
+        to: Vec<u64>,
+        #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
+        #[debug(with = plaintext_debug_fmt)]
+        #[serde(with = "crate::wire_bytes")]
+        body: Vec<u8>,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]
+        ttl_ms: Option<u64>,
+    },
+    /// What arrived for this device, from its mailbox and its live paths (`MailboxTaken`).
+    MailboxTake {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// The items up to each position are kept: acknowledge them (`MailboxCommitted`).
+    MailboxCommit {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        through: Vec<MailboxPosition>,
+    },
+    /// This session's messenger: its device and what waits for an ack (`MailboxState`).
+    GetMailboxState {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// On the primary: re-issue its own certificate vouching for this device's push wake key
+    /// (an ML-KEM-768 public key, base64url), and answer with it (`DeviceCertificateInfo`).
+    /// Refused on any other device: only the root certifies.
+    CertifyWakeKey {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        wake_key_b64: String,
+    },
+    /// On a device that holds no account yet: start a pairing (`DeviceJoinOffer`). `label` is
+    /// what to call this device (1 to 64 characters); `tenant_origin` is the page's origin, which
+    /// the QR code names so the approving page reads the same drop box.
+    DeviceJoinBegin {
+        request_id: Uuid,
+        label: String,
+        tenant_origin: String,
+        /// This device's push wake key (ML-KEM-768 public key, base64url), when it has one: the
+        /// root certifies it with the device, so a push registration can be checked against it.
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        wake_key_b64: Option<String>,
+    },
+    /// The approver's hello, from the drop box (`DeviceJoinShortCode`).
+    DeviceJoinHello {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        hello_b64: String,
+    },
+    /// Whether the person saw the same code on both screens (`DeviceJoinConfirmed`). `false`
+    /// ends the pairing.
+    DeviceJoinConfirm {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        codes_match: bool,
+    },
+    /// The sealed grant, from the drop box: open it, enrol this device, and sign in
+    /// (`DeviceJoined`, then `ConnectSuccess`). Refused unless the codes were confirmed here.
+    DeviceJoinGrant {
+        request_id: Uuid,
+        pairing_id: Uuid,
+        grant_b64: String,
+        #[cfg_attr(feature = "typescript", ts(type = "SessionSecuritySettings"))]
+        session_security_settings: SessionSecuritySettings,
+        #[cfg_attr(feature = "typescript", ts(type = "PreSharedKey | null"))]
+        server_password: Option<PreSharedKey>,
+    },
+    /// On the primary: answer a new device's offer, scanned as `qr_text` and fetched as
+    /// `offer_b64` (`DeviceApproveShortCode`). `handover` hands the new device the identity root.
+    DeviceApproveBegin {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        qr_text: String,
+        offer_b64: String,
+        handover: bool,
+    },
+    /// Whether the person saw the same code on both screens. Only `true` seals a grant
+    /// (`DeviceApproveGrant`); `false` ends the pairing with nothing sealed.
+    DeviceApproveConfirm {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        pairing_id: Uuid,
+        codes_match: bool,
+    },
+    /// The new primary said `DeviceJoined { primary: true }`: with its `handover_proof_b64` as
+    /// `proof_b64`, verified under this device's root for this pairing and the device it sealed
+    /// for, this device deletes the root and signs as a certified device from now on
+    /// (`DeviceHandedOver`). Without a valid proof it keeps the root.
+    DeviceHandoverComplete {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        pairing_id: Uuid,
+        proof_b64: Option<String>,
+    },
+    /// Every account record this agent holds, stamped, with the lease it knows of
+    /// (docs/AGENT-HANDOVER.md). Answered with `AccountRecordsExported` or `HandoverFailure`.
+    ExportAccountRecords {
+        request_id: Uuid,
+        /// When this agent holds the lease, extend it this long from now: the page mirroring
+        /// it says how long it may go unheard from. `None` reads without renewing.
+        #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]
+        renew_lease_for_ms: Option<u64>,
+    },
+    /// Merge `records` newest-wins and take or follow the lease. Answered with
+    /// `AccountRecordsImported` or `HandoverFailure`.
+    ImportAccountRecords {
+        request_id: Uuid,
+        records: AccountRecords,
+        lease: LeaseIntent,
+    },
+    /// The lease this agent knows of; answered with `WriterLeaseState` or `HandoverFailure`.
+    GetWriterLease {
+        request_id: Uuid,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2594,6 +2786,18 @@ impl InternalServiceRequest {
             Self::Message { cid, .. } => Some(*cid),
             Self::GetPeerIdentity { cid, .. } => Some(*cid),
             Self::AcceptPeerIdentityKey { cid, .. } => Some(*cid),
+            Self::GetDeviceStanding { cid, .. } => Some(*cid),
+            Self::ListAccountDevices { cid, .. } => Some(*cid),
+            Self::RevokeAccountDevice { cid, .. } => Some(*cid),
+            Self::GetDeviceCertificate { cid, .. } => Some(*cid),
+            Self::MailboxSend { cid, .. } => Some(*cid),
+            Self::MailboxTake { cid, .. } => Some(*cid),
+            Self::MailboxCommit { cid, .. } => Some(*cid),
+            Self::GetMailboxState { cid, .. } => Some(*cid),
+            Self::CertifyWakeKey { cid, .. } => Some(*cid),
+            Self::DeviceApproveBegin { cid, .. } => Some(*cid),
+            Self::DeviceApproveConfirm { cid, .. } => Some(*cid),
+            Self::DeviceHandoverComplete { cid, .. } => Some(*cid),
             Self::Disconnect { cid, .. } => Some(*cid),
             Self::MediaOpen { cid, .. } => Some(*cid),
             Self::MediaSend { cid, .. } => Some(*cid),
@@ -2669,7 +2873,8 @@ impl InternalServiceRequest {
             //
             // These six legitimately precede or span a session:
             //   Connect / Register /
-            //   RecoverAccount         — there is no session yet.
+            //   RecoverAccount /
+            //   DeviceJoin*            — there is no session yet.
             //   Batched                — the inner requests are gated one by one.
             //   ConnectionManagement   — carries its target inside
             //                            `management_command`; gated in
@@ -2679,6 +2884,9 @@ impl InternalServiceRequest {
             //   NoticeSubscribe /
             //   NoticeSetMuted         — the native app's plane, gated by its
             //                            launch token (kernel/notices).
+            //   *AccountRecords /
+            //   GetWriterLease         — the agent's handover (kernel/handover): every
+            //                            account at once, gated to an admitted page.
             //   Update*                — the agent's own updater: no session's
             //                            (kernel/updates); UpdateInstallResult is
             //                            gated by the launch token.
@@ -2693,6 +2901,10 @@ impl InternalServiceRequest {
             Self::Connect { .. }
             | Self::Register { .. }
             | Self::RecoverAccount { .. }
+            | Self::DeviceJoinBegin { .. }
+            | Self::DeviceJoinHello { .. }
+            | Self::DeviceJoinConfirm { .. }
+            | Self::DeviceJoinGrant { .. }
             | Self::IdentityStatus { .. }
             | Self::IdentityCreate { .. }
             | Self::IdentityUnlock { .. }
@@ -2709,6 +2921,9 @@ impl InternalServiceRequest {
             | Self::GetAccountInformation { .. }
             | Self::NoticeSubscribe { .. }
             | Self::NoticeSetMuted { .. }
+            | Self::ExportAccountRecords { .. }
+            | Self::ImportAccountRecords { .. }
+            | Self::GetWriterLease { .. }
             | Self::UpdateGetStatus { .. }
             | Self::UpdateCheckNow { .. }
             | Self::UpdateApply { .. }

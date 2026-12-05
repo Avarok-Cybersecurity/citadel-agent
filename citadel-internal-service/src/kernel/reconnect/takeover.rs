@@ -144,6 +144,7 @@ pub(crate) async fn take_over<T: IOInterface + Sync, R: Ratchet>(
     };
     if put_link(this, cid, connected, settings, request_id, admit).await {
         info!(target: LOG_TARGET, "[Reconnect] {cid} is back through a sign-in");
+        this.keep_session(cid);
         success
     } else {
         failure(format!("Session {cid} was ended during the sign-in"))

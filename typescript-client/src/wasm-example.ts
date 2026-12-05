@@ -1,5 +1,5 @@
 import { defaultKemAlgorithm } from '@avarok/citadel-protocol-types';
-import { InternalServiceWasmClient, InternalServiceResponse, isResponseType } from './index.js';
+import { InternalServiceWasmClient, InternalServiceResponse, isResponseType, createAgentTransport } from './index.js';
 
 /**
  * Example usage of the InternalServiceWasmClient
@@ -7,7 +7,7 @@ import { InternalServiceWasmClient, InternalServiceResponse, isResponseType } fr
 async function wasmClientExample() {
     // Create the WASM client
     const client = new InternalServiceWasmClient({
-        websocketUrl: 'ws://127.0.0.1:8080',
+        transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
         messageHandler: (message: InternalServiceResponse) => {
             console.log('Received message:', message);
 
@@ -108,7 +108,7 @@ async function p2pExample() {
 
     // Create two clients (Alice and Bob)
     const alice = new InternalServiceWasmClient({
-        websocketUrl: 'ws://127.0.0.1:8080',
+        transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
         messageHandler: (message: InternalServiceResponse) => {
             if (isResponseType(message, 'MessageNotification')) {
                 const notification = message.MessageNotification;
@@ -119,7 +119,7 @@ async function p2pExample() {
     });
 
     const bob = new InternalServiceWasmClient({
-        websocketUrl: 'ws://127.0.0.1:8080',
+        transport: createAgentTransport({ kind: 'loopback-websocket', url: 'ws://127.0.0.1:8080' }),
         messageHandler: (message: InternalServiceResponse) => {
             if (isResponseType(message, 'MessageNotification')) {
                 const notification = message.MessageNotification;

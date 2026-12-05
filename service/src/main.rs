@@ -1,13 +1,11 @@
 mod backend_choice;
 
 use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
-use citadel_internal_service::kernel::{p2p_kex, revfs_seed, CitadelWorkspaceService};
+use citadel_internal_service::direct_path::{self, DIRECT_PATH_ENV};
+use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
 use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
-use citadel_sdk::prelude::{
-    BackendType, CertVerification, LinkManagerMode, MaxSecurityLevel, NodeBuilder, NodeType,
-    SecurityLevel, StackedRatchet,
-};
+use citadel_sdk::prelude::{BackendType, CertVerification, NodeBuilder, StackedRatchet};
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -47,6 +45,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::env::var(STUN_SERVERS_ENV).ok().as_deref(),
         opts.stun_servers.as_deref(),
     )?;
+    // Required too: when a direct P2P route is trusted and when it falls back to the relay.
+    let direct_path = direct_path::resolve(
+        std::env::var(DIRECT_PATH_ENV).ok().as_deref(),
+        opts.direct_path.as_deref(),
+    )?;
 
     let service = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
         opts.bind,
@@ -55,7 +58,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         SERVER_CERTIFICATE,
     )
     .await?
-    .with_supervisor(citadel_internal_service::AGENT_SUPERVISOR);
+    .with_supervisor(citadel_internal_service::AGENT_SUPERVISOR)
+    .with_messenger(citadel_internal_service::AGENT_MESSENGER)?;
 
     // Resolve the SDK backend from CLI + env (env takes precedence so docker
     // operators can flip backends without rebuilding). `filesystem` is required
@@ -82,24 +86,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let revfs_keys = service.revfs_key_source(revfs_seed::vault_for(&backend)?)?;
-    let kex_identity = service
-        .p2p_kex_identity(p2p_kex::peer_key_store_for(&backend)?)
-        .await?;
-
     let mut builder = NodeBuilder::default();
-    let mut builder = stun_servers
-        .apply(&mut builder)
-        .with_backend(backend)
-        .with_node_type(NodeType::Peer)
-        // The owner's production maximum for the agent (2026-11-18); the SDK has no default.
-        .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)
-        .with_link_manager(LinkManagerMode::production()?)
-        .with_revfs_key_source(revfs_keys)
-        .with_p2p_kex_identity(kex_identity);
+    let builder = citadel_internal_service::agent_node::configure(
+        &mut builder,
+        &service,
+        &stun_servers,
+        direct_path,
+        backend,
+    )
+    .await?;
 
     if opts.dangerous.unwrap_or(false) {
-        builder = builder.with_insecure_skip_cert_verification()
+        builder.with_insecure_skip_cert_verification();
     }
 
     builder.build(service)?.await?;
@@ -343,6 +341,11 @@ struct Options {
     /// Required; `INTERNAL_SERVICE_STUN_SERVERS` env var overrides this.
     #[structopt(long)]
     stun_servers: Option<String>,
+    /// When a direct P2P route is trusted and when it is demoted to the server relay, e.g.
+    /// "probe_interval_ms=2000,probe_timeout_ms=10000,ack_timeout_ms=10000".
+    /// Required; `INTERNAL_SERVICE_DIRECT_PATH` env var overrides this.
+    #[structopt(long)]
+    direct_path: Option<String>,
 }
 
 #[cfg(feature = "deadlock-detection")]

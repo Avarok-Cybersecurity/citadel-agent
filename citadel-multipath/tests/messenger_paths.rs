@@ -50,7 +50,7 @@ fn an_up_peer_path_carries_it_directly() {
 #[test]
 fn with_no_peer_path_an_online_device_is_relayed_to() {
     let mut w = alice_and_bob();
-    assert_eq!(send(&mut w, b"hi"), vec![Outcome::Sent(Route::Relay)]);
+    assert_eq!(send(&mut w, b"hi"), vec![Outcome::Sent(Route::Forward)]);
     w.pump();
     assert_delivered_once(&w, b"hi");
 }

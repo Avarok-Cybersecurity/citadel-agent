@@ -89,10 +89,10 @@ async fn an_agent_still_running_after_the_window_records_that_the_app_did_not_ta
     hub.subscribe(app_id);
     handoff.install(&dmg(), &Version::new(0, 13, 0)).unwrap();
 
-    tokio::time::sleep(WITHIN - Duration::from_secs(1)).await;
+    citadel_io::time::sleep(WITHIN - Duration::from_secs(1)).await;
     assert!(seen.lock().is_empty(), "the app still has time to stop it");
 
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    citadel_io::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(*seen.lock(), vec![Version::new(0, 13, 0)]);
 }
 

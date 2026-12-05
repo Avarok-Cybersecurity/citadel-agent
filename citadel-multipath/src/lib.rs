@@ -8,7 +8,7 @@
 //!
 //! The traits use `async fn` without `Send` bounds on purpose: the browser is
 //! single-threaded, and native implementations add the bounds they need.
-#![no_std]
+#![cfg_attr(not(feature = "std"), no_std)]
 #![allow(async_fn_in_trait)]
 #![forbid(unsafe_code)]
 
@@ -21,6 +21,7 @@ pub mod messenger;
 pub mod outbox;
 pub mod path;
 pub mod plan;
+pub mod server;
 pub mod state;
 pub mod wire;
 

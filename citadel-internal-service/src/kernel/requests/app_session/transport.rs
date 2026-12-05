@@ -200,7 +200,7 @@ fn spawn_route<T: IOInterface + Sync, R: Ratchet>(
     session: u32,
     mut rx: UnboundedReceiver<InternalServiceResponse>,
 ) {
-    drop(tokio::spawn(async move {
+    drop(crate::rt::spawn(async move {
         let sessions = &this.apps.sessions;
         while let Some(response) = rx.recv().await {
             let Some(server_cid) = sessions.server_cid_of(session) else {

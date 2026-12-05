@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// The record at `dir/file_name`, `None` when there is none.
 pub(crate) async fn read(dir: &Path, file_name: &str) -> Result<Option<Vec<u8>>, String> {
-    match tokio::fs::read(dir.join(file_name)).await {
+    match crate::rt::fs::read(dir.join(file_name)).await {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("reading {}: {err}", dir.display())),
@@ -21,7 +21,7 @@ pub(crate) async fn write(
     record: Vec<u8>,
 ) -> Result<(), String> {
     let owned = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || write_blocking(&owned, file_name, temp_name, &record))
+    crate::rt::spawn_blocking(move || write_blocking(&owned, file_name, temp_name, &record))
         .await
         .map_err(|err| err.to_string())?
         .map_err(|err| format!("writing {}: {err}", dir.display()))

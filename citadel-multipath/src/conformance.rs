@@ -1,5 +1,9 @@
 //! What every `FrameLink` must do, as checks any implementation's tests call
 //! with a freshly connected pair. The same suite runs over every transport.
+//! Each server capability has its own suite: `mailbox` and `forwarder`.
+
+pub mod forwarder;
+pub mod mailbox;
 
 use crate::link::{Frame, FrameLink, LinkHealth};
 use alloc::vec;

@@ -14,6 +14,7 @@
 
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
+use citadel_io::time::Instant;
 use citadel_sdk::logging::{info, warn};
 use citadel_sdk::prelude::{NetworkError, Ratchet};
 use parking_lot::RwLock;
@@ -21,7 +22,6 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::Instant;
 
 /// How long an event waits for its session. Connect's remaining steps are local reads
 /// and one key derivation; this is far past them, and short enough that an event for a
@@ -48,7 +48,7 @@ pub(crate) async fn mapped_within<V>(
         if Instant::now() >= deadline {
             return false;
         }
-        tokio::time::sleep(POLL_EVERY).await;
+        citadel_io::time::sleep(POLL_EVERY).await;
     }
 }
 
@@ -101,8 +101,8 @@ mod tests {
     async fn an_event_waits_for_a_session_that_is_mapped_late() {
         let map = empty_map();
         let inserter = map.clone();
-        drop(tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(crate::rt::spawn(async move {
+            citadel_io::time::sleep(Duration::from_millis(100)).await;
             let _ = inserter.write().insert(7, ());
         }));
         assert!(mapped_within(&map, 7, Duration::from_secs(5)).await);

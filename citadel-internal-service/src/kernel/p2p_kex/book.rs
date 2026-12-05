@@ -2,11 +2,15 @@
 //! person's acceptance. Pure: no I/O; `pins.rs` persists it.
 //!
 //! A pin is made the first time a peer signs an exchange with a verified key, and changes only
-//! when the person accepts the key a refused exchange presented, naming it by its fingerprint.
+//! when the person accepts the key a refused exchange presented, naming it by its fingerprint, or
+//! when the SDK proves the pinned key was a device key its identity now certifies (a migration).
+//! Each pin keeps the freshest revocation list its identity presented.
 
 use citadel_identity::{
     base64url_decode, base64url_encode, fingerprint, fingerprint_grouped, MlDsa65Pk,
 };
+use citadel_sdk::prelude::device_cert::{fresher, RevocationList};
+use citadel_sdk::prelude::PinUpdate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -15,6 +19,8 @@ pub(crate) struct PeerPin {
     pub(crate) key: Vec<u8>,
     /// A key the peer signed with since, refused until the person accepts it.
     pub(crate) pending: Option<Vec<u8>>,
+    /// The freshest revocation list the pinned identity presented.
+    pub(crate) revocations: Option<RevocationList>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -60,17 +66,32 @@ impl PinBook {
         self.pins.get(&(local, peer))
     }
 
-    /// Pins `key` for a peer with no pin; `false` if one was already there.
-    pub(crate) fn pin_first(&mut self, local: u64, peer: u64, key: &[u8]) -> bool {
-        if self.pins.contains_key(&(local, peer)) {
+    /// Keeps what the SDK verified: a first pin, a pin moved from the device key it `replaces`
+    /// to the identity, or a fresher list for the pinned identity. `false` if nothing changed; a
+    /// pin the update neither matches nor replaces is never touched.
+    pub(crate) fn save(&mut self, local: u64, peer: u64, update: &PinUpdate) -> bool {
+        let Some(pin) = self.pins.get_mut(&(local, peer)) else {
+            let pin = PeerPin {
+                key: update.identity_key.clone(),
+                pending: None,
+                revocations: update.revocations.clone(),
+            };
+            self.pins.insert((local, peer), pin);
+            return true;
+        };
+        if update.replaces.as_deref() == Some(pin.key.as_slice()) {
+            pin.key = update.identity_key.clone();
+            pin.pending = None;
+            pin.revocations = update.revocations.clone();
+            return true;
+        }
+        if pin.key != update.identity_key {
             return false;
         }
-        let pin = PeerPin {
-            key: key.to_vec(),
-            pending: None,
-        };
-        self.pins.insert((local, peer), pin);
-        true
+        let kept = fresher(pin.revocations.as_ref(), update.revocations.as_ref()).cloned();
+        let changed = kept != pin.revocations;
+        pin.revocations = kept;
+        changed
     }
 
     /// Records the key a refused exchange presented; `true` if it is newly waiting.
@@ -105,6 +126,7 @@ impl PinBook {
         let pin = pin.ok_or(NotAccepted::NothingPending)?;
         pin.key = pending.clone();
         pin.pending = None;
+        pin.revocations = None;
         Ok(pending)
     }
 }
@@ -115,6 +137,8 @@ struct StoredPin {
     peer_cid: u64,
     key: String,
     pending: Option<String>,
+    /// Absent in a book written before revocation lists: none kept.
+    revocations: Option<RevocationList>,
 }
 
 impl PinBook {
@@ -127,6 +151,7 @@ impl PinBook {
                 peer_cid,
                 key: base64url_encode(&pin.key),
                 pending: pin.pending.as_deref().map(base64url_encode),
+                revocations: pin.revocations.clone(),
             })
             .collect();
         serde_json::to_vec(&stored).unwrap_or_else(|_| unreachable!("pins always encode"))
@@ -139,8 +164,12 @@ impl PinBook {
         for entry in stored {
             let key = base64url_decode(&entry.key)?;
             let pending = entry.pending.as_deref().map(base64url_decode).transpose()?;
-            book.pins
-                .insert((entry.local_cid, entry.peer_cid), PeerPin { key, pending });
+            let pin = PeerPin {
+                key,
+                pending,
+                revocations: entry.revocations,
+            };
+            book.pins.insert((entry.local_cid, entry.peer_cid), pin);
         }
         Ok(book)
     }

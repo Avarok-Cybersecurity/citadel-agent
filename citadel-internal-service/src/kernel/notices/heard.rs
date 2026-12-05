@@ -45,7 +45,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
             return;
         };
         let this = self.clone();
-        tokio::task::spawn(async move {
+        crate::rt::spawn(async move {
             sender.closed().await;
             this.notices_heard_changed();
         });

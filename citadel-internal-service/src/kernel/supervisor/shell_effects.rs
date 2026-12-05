@@ -10,7 +10,7 @@ impl Shell {
     pub(super) fn read_backlog(&mut self) {
         let read = self.ports.backlog.pending();
         let done = self.done.clone();
-        self.effects.spawn(async move {
+        crate::rt::spawn_into(&mut self.effects, async move {
             match read.await {
                 Ok(pending) => {
                     let _ = done.send(Done::Backlog(pending));
@@ -32,7 +32,7 @@ impl Shell {
             Command::ProbeServer => {
                 let probe = self.ports.link.probe(self.policy.probe_timeout);
                 let clock = self.ports.clock.clone();
-                let handle = self.effects.spawn(async move {
+                let handle = crate::rt::spawn_into(&mut self.effects, async move {
                     let outcome = probe.await;
                     let _ = done.send(Done::Probe(clock.now(), outcome));
                 });
@@ -42,7 +42,7 @@ impl Shell {
                 info!(target: LOG, "the server stopped answering; ending the link to reconnect it");
                 let force = self.ports.link.force_reconnect();
                 let clock = self.ports.clock.clone();
-                self.effects.spawn(async move {
+                crate::rt::spawn_into(&mut self.effects, async move {
                     if let Err(reason) = force.await {
                         warn!(target: LOG, "the link could not be ended: {reason}");
                         let _ = done.send(Done::ForceFailed(clock.now()));
@@ -56,7 +56,7 @@ impl Shell {
             Command::DialPeer { peer } => {
                 let dial = self.ports.dialer.dial(peer);
                 let clock = self.ports.clock.clone();
-                self.effects.spawn(async move {
+                crate::rt::spawn_into(&mut self.effects, async move {
                     let outcome = dial.await;
                     let _ = done.send(Done::Dial(clock.now(), peer, outcome));
                 });
@@ -83,7 +83,7 @@ impl Shell {
         if say {
             self.said_refused.push(what);
         }
-        self.effects.spawn(async move {
+        crate::rt::spawn_into(&mut self.effects, async move {
             match call.await {
                 Ok(()) => {}
                 Err(PathError::Refused(why)) if say => warn!(target: LOG, "{what} refused: {why}"),

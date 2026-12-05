@@ -7,6 +7,7 @@ use crate::wire::SealedEnvelope;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use minicbor::{Decode, Encode};
 
 /// When an unacknowledged envelope is sent again. No defaults: the caller
 /// states both (PCND).
@@ -24,28 +25,49 @@ impl RetryPolicy {
 }
 
 /// When an entry stops being worth delivering, and what replaces it then.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Expiry {
+    #[n(0)]
     pub at: Instant,
     /// A `Kind::Expired` envelope with the same seq and an id of its own,
     /// sealed at send time so expiry never needs the recipient's key again.
     /// Its own id because deposits are idempotent on id: under the original's
     /// it would be taken for the (expired) original and never stored.
+    #[n(1)]
     pub tombstone: SealedEnvelope,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A row as stored: `Instant`s are the caller's clock, so a store that outlives the process
+/// needs a clock that does too (wall-clock milliseconds in the agent).
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct OutboxEntry {
+    #[n(0)]
     pub env: SealedEnvelope,
     /// `None` when the sender attached no TTL: retried until acknowledged.
+    #[n(1)]
     pub expiry: Option<Expiry>,
+    #[n(2)]
     pub next_try: Instant,
+    #[n(3)]
     pub attempts: u32,
+    /// The message bytes this copy holds against the byte cap: its plaintext body's length,
+    /// known before any seq is minted. A tombstone holds none.
+    #[n(4)]
+    pub weight: u64,
 }
 
 impl OutboxEntry {
     pub fn key(&self) -> (DeviceId, Seq) {
         (self.env.header.to_device, self.env.header.seq)
+    }
+
+    /// The row an `OutboxStore` keeps, behind the wire's version byte.
+    pub fn to_row(&self) -> Vec<u8> {
+        crate::wire::encode_versioned(self)
+    }
+
+    pub fn from_row(row: &[u8]) -> Result<Self, crate::wire::WireError> {
+        crate::wire::decode_versioned(row)
     }
 }
 
@@ -63,6 +85,8 @@ pub enum OutboxRefusal {
     /// The total cap is reached. Refused at the door: no seq is minted, so the
     /// stream to every device stays dense.
     Full { cap: usize },
+    /// The message bytes held would pass the byte cap. Refused at the door too.
+    BytesFull { cap: u64 },
     /// At or below what the device already acknowledged.
     BelowFrontier,
 }
@@ -72,14 +96,19 @@ pub enum OutboxRefusal {
 #[derive(Debug)]
 pub struct Outbox {
     cap: usize,
+    byte_cap: u64,
+    bytes: u64,
     entries: BTreeMap<(DeviceId, Seq), OutboxEntry>,
     acked: BTreeMap<DeviceId, Seq>,
 }
 
 impl Outbox {
-    pub fn new(cap: usize) -> Self {
+    /// At most `cap` entries holding at most `byte_cap` message bytes. No defaults (PCND).
+    pub fn new(cap: usize, byte_cap: u64) -> Self {
         Self {
             cap,
+            byte_cap,
+            bytes: 0,
             entries: BTreeMap::new(),
             acked: BTreeMap::new(),
         }
@@ -93,8 +122,20 @@ impl Outbox {
         self.entries.is_empty()
     }
 
-    pub fn has_room_for(&self, n: usize) -> bool {
-        self.entries.len() + n <= self.cap
+    /// Whether `n` more entries holding `bytes` message bytes fit, and which cap refuses them.
+    pub fn room_for(&self, n: usize, bytes: u64) -> Result<(), OutboxRefusal> {
+        if self.entries.len() + n > self.cap {
+            return Err(OutboxRefusal::Full { cap: self.cap });
+        }
+        if self.bytes.saturating_add(bytes) > self.byte_cap {
+            return Err(OutboxRefusal::BytesFull { cap: self.byte_cap });
+        }
+        Ok(())
+    }
+
+    /// The message bytes held now.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     pub fn acked(&self, to: DeviceId) -> Seq {
@@ -106,9 +147,15 @@ impl Outbox {
         if seq <= self.acked(to) {
             return Err(OutboxRefusal::BelowFrontier);
         }
-        if !self.entries.contains_key(&(to, seq)) && self.entries.len() >= self.cap {
+        let replaced = self.entries.get(&(to, seq)).map(|old| old.weight);
+        if replaced.is_none() && self.entries.len() >= self.cap {
             return Err(OutboxRefusal::Full { cap: self.cap });
         }
+        let bytes = self.bytes - replaced.unwrap_or(0) + entry.weight;
+        if bytes > self.byte_cap {
+            return Err(OutboxRefusal::BytesFull { cap: self.byte_cap });
+        }
+        self.bytes = bytes;
         self.entries.insert((to, seq), entry);
         Ok(())
     }
@@ -125,9 +172,12 @@ impl Outbox {
             .range((to, Seq::NONE)..=(to, up_to))
             .map(|(k, _)| *k)
             .collect();
-        keys.into_iter()
+        let retired: Vec<OutboxEntry> = keys
+            .into_iter()
             .filter_map(|k| self.entries.remove(&k))
-            .collect()
+            .collect();
+        self.bytes -= retired.iter().map(|e| e.weight).sum::<u64>();
+        retired
     }
 
     /// Replace every entry whose TTL has passed by its tombstone, due now.
@@ -147,6 +197,8 @@ impl Outbox {
                 entry.env = expiry.tombstone;
                 entry.next_try = now;
                 entry.attempts = 0;
+                self.bytes -= entry.weight;
+                entry.weight = 0;
                 expired.push((original, entry.clone()));
             }
         }

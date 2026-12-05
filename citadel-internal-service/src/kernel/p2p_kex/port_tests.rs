@@ -9,7 +9,7 @@ use citadel_sdk::prelude::AccountSigningKey;
 #[test]
 fn the_account_key_signs_as_the_fingerprint_it_is_shown_by() {
     let key = AccountSigningKey::from_seed([5; 32]);
-    let auth = KexAuth::sign_with(&key, b"body");
+    let auth = KexAuth::sign_with(&key, None, b"body");
     assert_eq!(auth.identity_key, key.public_key());
     assert_eq!(
         grouped_fingerprint_of(&auth.identity_key),
@@ -23,6 +23,7 @@ fn a_signed_exchange_is_marked_with_the_peers_fingerprint_and_anything_else_is_n
     let pk = Identity::from_seed(&[6; 32]).pk().to_vec();
     let signed = PeerKexIdentity::Signed {
         identity_key: pk.clone(),
+        device: None,
     };
     assert_eq!(
         mark(Some(&signed)),

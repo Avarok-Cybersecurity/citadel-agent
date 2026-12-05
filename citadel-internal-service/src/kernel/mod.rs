@@ -14,6 +14,7 @@ use citadel_internal_service_connector::io_interface::in_memory::{
 };
 #[cfg(feature = "websockets")]
 use citadel_internal_service_connector::io_interface::origin_policy::OriginPolicy;
+#[cfg(not(target_arch = "wasm32"))]
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;
 #[cfg(feature = "websockets")]
 use citadel_internal_service_connector::io_interface::websockets::WebSocketInterface;
@@ -24,16 +25,18 @@ use citadel_sdk::prefabs::ClientServerRemote;
 use citadel_sdk::prelude::remote_specialization::PeerRemote;
 use citadel_sdk::prelude::VirtualTargetType;
 use citadel_sdk::prelude::*;
+use citadel_user::device_cert::DeviceId;
 use futures::{Sink, SinkExt};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Receiver as OneshotReceiver;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub mod apps;
 mod apps_io;
@@ -45,9 +48,11 @@ pub(crate) mod credential_fingerprint;
 pub(crate) mod ext;
 pub(crate) mod group_channels;
 pub(crate) mod group_sends;
+pub mod handover;
 pub mod identity;
 pub(crate) mod ilm;
 mod inbound_connect;
+pub mod kept_sessions;
 pub(crate) mod media;
 pub mod multipath;
 pub(crate) mod peer_path;
@@ -69,11 +74,15 @@ pub mod supervisor;
 use reconnect::policy::ReconnectPolicy;
 pub(crate) mod account_server;
 pub(crate) mod attach_tokens;
+#[cfg(target_arch = "wasm32")]
+pub mod browser_records;
 mod hosted_records;
+pub mod mailbox_keys;
 pub(crate) mod membership;
 mod membership_hosting;
 pub mod notices;
 pub mod p2p_kex;
+pub(crate) mod pairing;
 pub(crate) mod private_file;
 pub(crate) mod requests;
 pub(crate) mod responses;
@@ -90,7 +99,12 @@ pub(crate) mod sign_in;
 pub(crate) mod staged_uploads;
 pub(crate) mod store_keys;
 pub(crate) mod tick_updater;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod updates;
+#[cfg(target_arch = "wasm32")]
+#[path = "updates_in_page.rs"]
+pub mod updates;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod updates_handoff;
 pub(crate) use tick_updater::spawn_tick_updater;
 
@@ -153,7 +167,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     pub(crate) notices: Arc<notices::NoticeHub>,
     /// Apps' reminders, fired by the agent with no window open (kernel/reminders).
     pub(crate) reminders: Arc<reminders::Reminders>,
-    /// The agent's updater, when the shipped binary configured one (kernel/updates).
+    /// The agent's updater, when the shipped binary configured one (kernel/updates). The
+    /// in-page agent has none: the web deploy that serves the page updates it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) updates: Arc<updates::UpdatesSlot>,
     /// Security-key challenges waiting for a window's touch (kernel/sign_in/key_relay.rs).
     pub(crate) key_challenges: Arc<sign_in::key_relay::KeyChallenges>,
@@ -162,6 +178,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// What every connection this service makes to a workspace server demands of the server's
     /// certificate. The binary states it (each build has one value); there is no default.
     pub(crate) server_certificate: CertVerification,
+    /// Each session's server-operation frames, for its multipath server path
+    /// (kernel/multipath/c2s_demux.rs).
+    pub(crate) server_frames: Arc<multipath::ServerFrameRoutes>,
     /// Opt-in telemetry uploads, when the shipped binary configured them (telemetry/uplink).
     pub(crate) telemetry: Option<Arc<crate::telemetry::TelemetryUplink>>,
     /// Citadel apps: host egress, `local` storage, the internal-HTTP relay (kernel/apps).
@@ -171,6 +190,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// How apps' `citadel.session` servers are discovered, when the binary configured it
     /// (kernel/apps/session); `None` refuses every open as `not_configured`.
     pub(crate) app_sessions: Option<Arc<apps::AppSessionConfig>>,
+    /// The device mailbox's messengers, when the binary configured them (kernel/multipath/live).
+    pub(crate) messengers: Option<Arc<multipath::live::Messengers>>,
     /// The vault each account's RE-VFS seed is sealed under (kernel/revfs_seed), set with the
     /// node's key source; unset, every Connect is refused.
     pub(crate) revfs_vault: Arc<std::sync::OnceLock<revfs_seed::Vault>>,
@@ -180,6 +201,15 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// The identity key each account pinned for each peer (kernel/p2p_kex), set with the node's
     /// key-exchange identity; unset, no peer has a pin and every exchange is unsigned.
     pub(crate) p2p_kex_pins: Arc<std::sync::OnceLock<Arc<p2p_kex::pins::PeerKeyPins>>>,
+    /// Sessions kept across a restart, when the binary gave a shelf (kernel/kept_sessions).
+    pub(crate) kept_sessions: Option<Arc<kept_sessions::KeptSessions>>,
+    /// What each account is on this device, set with the pins (kernel/p2p_kex/standing.rs).
+    pub(crate) p2p_kex_standings:
+        Arc<std::sync::OnceLock<Arc<p2p_kex::standings::DeviceStandings>>>,
+    /// Each account's mailbox key pair on this device, set with the pins (kernel/mailbox_keys).
+    pub(crate) mailbox_keys: Arc<std::sync::OnceLock<Arc<mailbox_keys::MailboxKeys>>>,
+    /// The device pairings under way (kernel/pairing).
+    pub(crate) pairings: Arc<pairing::pending::Pairings>,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -206,17 +236,24 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             control_origins: self.control_origins.clone(),
             notices: self.notices.clone(),
             reminders: self.reminders.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             updates: self.updates.clone(),
             key_challenges: self.key_challenges.clone(),
             browser_transfers: self.browser_transfers.clone(),
             server_certificate: self.server_certificate,
+            server_frames: self.server_frames.clone(),
             telemetry: self.telemetry.clone(),
             apps: self.apps.clone(),
             identity: self.identity.clone(),
             app_sessions: self.app_sessions.clone(),
+            messengers: self.messengers.clone(),
             revfs_vault: self.revfs_vault.clone(),
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
+            kept_sessions: self.kept_sessions.clone(),
+            p2p_kex_standings: self.p2p_kex_standings.clone(),
+            mailbox_keys: self.mailbox_keys.clone(),
+            pairings: self.pairings.clone(),
             io: self.io.clone(),
         }
     }
@@ -256,17 +293,26 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             conversations: Default::default(),
             client_capabilities: Default::default(),
             control_origins: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             updates: Default::default(),
             key_challenges: Default::default(),
             browser_transfers,
             server_certificate,
+            server_frames: Arc::new(multipath::ServerFrameRoutes::new(
+                multipath::SERVER_FRAMES_HELD,
+            )),
             telemetry: None,
             apps: Default::default(),
             identity: None,
             app_sessions: None,
+            messengers: None,
             revfs_vault: Default::default(),
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
+            kept_sessions: None,
+            p2p_kex_standings: Default::default(),
+            mailbox_keys: Default::default(),
+            pairings: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
     }
@@ -289,7 +335,8 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// Answer apps' host egress (`AppFetch`) under `config` (kernel/apps/net), asking each
     /// session's server what an install may reach in `authority`'s encoding. A service that
     /// never calls this, or calls it with no page origin, refuses every `AppFetch` as
-    /// `NotConfigured`.
+    /// `NotConfigured`. Native only: the in-page agent's egress is the page's own `fetch`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_app_net(
         mut self,
         config: apps::AppNetConfig,
@@ -325,25 +372,46 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 
     /// The node's P2P key-exchange identity (`NodeBuilder::with_p2p_kex_identity`): each
-    /// session's identity key signs its stages, and the peers' keys are pinned in `store`
-    /// (kernel/p2p_kex). Required, once, before the node starts.
+    /// session signs its stages with its account's key, as its identity or as a device the
+    /// identity certified (`stores.standings`), and the peers' keys are pinned in `stores.pins`
+    /// (kernel/p2p_kex). Each account's mailbox key pair is loaded from `stores.mailbox_keys`.
+    /// Required, once, before the node starts.
     pub async fn p2p_kex_identity(
         &self,
-        store: Arc<dyn p2p_kex::PeerKeyStore>,
+        stores: p2p_kex::KexStores,
     ) -> Result<citadel_sdk::prelude::P2pKexIdentities, String> {
-        let pins = p2p_kex::pins::PeerKeyPins::load(store).await?;
+        let pins = p2p_kex::pins::PeerKeyPins::load(stores.pins).await?;
+        let standings = p2p_kex::standings::DeviceStandings::load(stores.standings).await?;
+        let mailbox_keys = mailbox_keys::MailboxKeys::load(stores.mailbox_keys).await?;
         self.p2p_kex_pins
             .set(pins.clone())
             .map_err(|_| "this service already has a P2P key-exchange identity".to_string())?;
+        self.p2p_kex_standings
+            .set(standings.clone())
+            .map_err(|_| "this service already has device standings".to_string())?;
+        self.mailbox_keys
+            .set(mailbox_keys)
+            .map_err(|_| "this service already has mailbox keys".to_string())?;
         Ok(Arc::new(p2p_kex::KexIdentityPort {
             sessions: self.server_connection_map.clone(),
             clients: self.tx_to_localhost_clients.clone(),
             pins,
+            standings,
         }))
     }
 
     /// Hold apps' `citadel.session`s (kernel/apps/session), discovering their servers by
     /// `config`. It also needs `with_identity` and `with_app_net` (the server's grants).
+    /// Run a device-mailbox messenger for each signed-in session that asks for one, with
+    /// `config`'s limits. Without it every mailbox request is refused as `NotConfigured`.
+    pub fn with_messenger(
+        mut self,
+        config: multipath::live::MessengerConfig,
+    ) -> Result<Self, String> {
+        self.messengers = Some(Arc::new(multipath::live::Messengers::new(config)?));
+        Ok(self)
+    }
+
     pub fn with_app_sessions(mut self, config: apps::AppSessionConfig) -> Self {
         self.app_sessions = Some(Arc::new(config));
         self
@@ -354,6 +422,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
     pub async fn new_tcp(
         bind_address: SocketAddr,
@@ -545,6 +614,9 @@ pub struct Connection<R: Ratchet> {
 #[allow(dead_code)]
 pub struct PeerConnection<R: Ratchet> {
     pub sink: AsyncSink<R>,
+    /// The peer's device this link reaches: what its key exchange named
+    /// (`p2p_kex::link_device`). ILM keeps one conversation per peer device.
+    pub(crate) device: DeviceId,
     /// The SDK's P2P connection the sink is; a disconnect report of another is not this
     /// peer's. See kernel/reconnect/instance.rs.
     pub(crate) instance: Option<reconnect::instance::Instance>,
@@ -637,21 +709,23 @@ impl<R: Ratchet> Connection<R> {
     fn add_peer_connection(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         remote: PeerRemote<R>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
     ) {
-        self.upsert_peer_connection(peer_cid, sink, Some(remote), udp_rx);
+        self.upsert_peer_connection(peer_cid, device, sink, Some(remote), udp_rx);
     }
 
     /// Add a peer connection without a PeerRemote (for acceptor-side channels)
     pub fn add_peer_connection_channel_only(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
     ) {
-        self.upsert_peer_connection(peer_cid, sink, None, udp_rx);
+        self.upsert_peer_connection(peer_cid, device, sink, None, udp_rx);
     }
 
     /// Insert-or-update. On update the fresh sink replaces the stale one, but a
@@ -662,6 +736,7 @@ impl<R: Ratchet> Connection<R> {
     fn upsert_peer_connection(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         remote: Option<PeerRemote<R>>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
@@ -669,6 +744,8 @@ impl<R: Ratchet> Connection<R> {
         match self.peers.entry(peer_cid) {
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 let peer = entry.get_mut();
+                // A new link may reach another of the peer's devices.
+                peer.device = device;
                 peer.instance = sink.connection_id();
                 peer.sink = Arc::new(tokio::sync::Mutex::new(sink));
                 if remote.is_some() {
@@ -692,6 +769,7 @@ impl<R: Ratchet> Connection<R> {
             }
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PeerConnection {
+                    device,
                     instance: sink.connection_id(),
                     sink: Arc::new(tokio::sync::Mutex::new(sink)),
                     remote,
@@ -914,6 +992,7 @@ impl<T: IOInterface + Sync, R: Ratchet> NetKernel<R> for CitadelWorkspaceService
         };
 
         let sweeper = conversations::retention::sweeper(self.clone());
+        kept_sessions::restore_kept_sessions(self);
 
         let res = tokio::select! {
             res0 = listener_task => res0,

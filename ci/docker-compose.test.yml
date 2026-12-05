@@ -16,7 +16,7 @@ services:
       - test-network
 
   typescript-tests:
-    image: node:18-slim
+    image: node:20-slim
     working_dir: /app
     volumes:
       - ../typescript-client:/app

@@ -3,32 +3,28 @@
 use super::send::{Outcome, Route};
 use super::{Clock, Entropy, Messenger};
 use crate::ids::{Cid, DeviceId, Seq, Ttl};
-use crate::link::{LinkError, LinkHealth};
+use crate::link::{FrameLink, LinkError, LinkHealth};
 use crate::outbox::OutboxStore;
-use crate::path::{DeviceEntry, DeviceSet, PeerPath, RelayOutcome, ServerPath};
+use crate::path::{DeviceEntry, Directory, ForwardOutcome, Forwarder, Listing, Mailbox, PeerPath};
 use crate::plan::{plan, Plan, Presence};
 use crate::state::{AccountState, DeviceCrypto};
 use crate::wire::SealedEnvelope;
 
 impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
 where
-    S: ServerPath,
+    S: FrameLink + Directory,
     P: PeerPath,
     A: AccountState,
     C: DeviceCrypto,
     K: Clock + Entropy,
     O: OutboxStore,
 {
-    /// The devices of `cid`, from the cache, asking the server only when the
-    /// cache has none. Cache-first keeps the direct path free of a server
-    /// round trip; stale presence is harmless, because a relay to a device
-    /// that went offline is stored by the server (M5) and a deposit for one
-    /// that came online is still taken.
-    pub(super) async fn directory(&mut self, cid: Cid) -> Option<&DeviceSet> {
-        if !self.directory.contains_key(&cid) {
-            self.refresh_directory(cid).await;
-        }
-        self.directory.get(&cid)
+    /// The devices of `cid` as the server lists them now, with the revocation list it holds;
+    /// the cached listing only while the server cannot be asked. A send judges these, so a
+    /// device revoked or added since the cache filled is seen at once.
+    pub(super) async fn fresh_listing(&mut self, cid: Cid) -> Option<Listing> {
+        self.refresh_directory(cid).await;
+        self.directory.get(&cid).cloned()
     }
 
     /// Ask the server for `cid`'s devices now, if it is reachable.
@@ -44,22 +40,42 @@ where
             Err(_) => false,
         }
     }
+}
 
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
     pub(super) fn entry_for(&self, device: DeviceId) -> Option<&DeviceEntry> {
         self.directory
             .get(&device.cid)?
+            .devices
             .0
             .iter()
             .find(|e| e.device == device)
     }
 
-    /// Unknown presence counts as offline: the mailbox holds what a live relay
+    /// Unknown presence counts as offline: the mailbox holds what a live forward
     /// would have lost, and the server may still forward it.
     fn presence(&self, device: DeviceId) -> Presence {
         self.entry_for(device)
             .map_or(Presence::Offline, |e| e.presence)
     }
+}
 
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    S: FrameLink + Forwarder + Mailbox,
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
     /// One attempt to move `env` toward `to`. Nothing here removes it from
     /// the outbox; only the recipient's ack or its expiry does.
     pub(super) async fn put_on_path(
@@ -77,9 +93,9 @@ where
                 },
                 None => Outcome::Held,
             },
-            Plan::Relay => match self.server.relay(to, env).await {
-                Ok(RelayOutcome::Forwarded) => Outcome::Sent(Route::Relay),
-                Ok(RelayOutcome::Stored(deposit)) => Outcome::Stored(deposit),
+            Plan::Forward => match self.server.forward(to, env).await {
+                Ok(ForwardOutcome::Forwarded) => Outcome::Sent(Route::Forward),
+                Ok(ForwardOutcome::Stored(deposit)) => Outcome::Stored(deposit),
                 Err(e) => Outcome::Retrying { down: e.is_down() },
             },
             Plan::Mailbox => match self.server.deposit(to, env, ttl).await {

@@ -9,6 +9,7 @@
 //! update takes, so an entry recorded meanwhile is never orphaned.
 
 use super::index::{self, IndexEntry};
+use super::keyring::VaultKeys;
 use super::node_ports::NodePorts;
 use super::rekey::{self, Keys};
 use super::{account, Vault};
@@ -49,17 +50,17 @@ async fn pass<T: IOInterface + Sync, R: Ratchet>(
     let domain = crate::kernel::recovery_domain::of_account(remote, cid)
         .await?
         .to_string();
-    let vault_key = vault.key().await?;
+    let vault_keys = vault.keys().await?;
     // Looked at first without holding the account: a pass with nothing to do never refuses a
     // window's request. Read again once held, as a regeneration may have come between.
-    let (keys, waiting) = load_waiting(remote, &vault_key, cid, &domain).await?;
+    let (keys, waiting) = load_waiting(remote, &vault_keys, cid, &domain).await?;
     if waiting.is_empty() && keys.retired.is_empty() {
         return Ok(());
     }
     let Some(_alone) = vault.accounts.begin_rekey(cid) else {
         return Ok(());
     };
-    let (keys, waiting) = load_waiting(remote, &vault_key, cid, &domain).await?;
+    let (keys, waiting) = load_waiting(remote, &vault_keys, cid, &domain).await?;
     let ports = NodePorts { this, vault, cid };
     if !waiting.is_empty() {
         let report = rekey::run(&ports, &keys, waiting).await;
@@ -73,18 +74,18 @@ async fn pass<T: IOInterface + Sync, R: Ratchet>(
         }
     }
     // The current root as stored now: a regeneration during the pass may have replaced it.
-    let current = retire_unreferenced(vault, remote, &vault_key, cid, &domain).await?;
+    let current = retire_unreferenced(vault, remote, &vault_keys, cid, &domain).await?;
     ports.point_at(&current)
 }
 
 /// The account's keys, and the index entries not settled under the current one.
 async fn load_waiting<R: Ratchet>(
     remote: &NodeRemote<R>,
-    vault_key: &[u8; 32],
+    vault_keys: &VaultKeys,
     cid: u64,
     domain: &str,
 ) -> Result<(Keys, Vec<IndexEntry>), String> {
-    let roots = account::load(remote, vault_key, cid)
+    let roots = account::load(remote, vault_keys, cid)
         .await?
         .ok_or_else(|| super::NO_ROOT.to_string())?;
     let keys = Keys {
@@ -103,17 +104,17 @@ async fn load_waiting<R: Ratchet>(
 async fn retire_unreferenced<R: Ratchet>(
     vault: &Vault,
     remote: &NodeRemote<R>,
-    vault_key: &[u8; 32],
+    vault_keys: &VaultKeys,
     cid: u64,
     domain: &str,
 ) -> Result<RevfsKey, String> {
     let _records = vault.accounts.records.lock().await;
-    let mut roots = account::load(remote, vault_key, cid)
+    let mut roots = account::load(remote, vault_keys, cid)
         .await?
         .ok_or_else(|| super::NO_ROOT.to_string())?;
     let referenced = index::load(remote, cid).await?.referenced();
     if roots.retain_referenced(&referenced, |root| account::key_of(root, domain, cid))? {
-        account::save(remote, vault_key, cid, &roots).await?;
+        account::save(remote, vault_keys, cid, &roots).await?;
         info!(target: "citadel", "[RE-VFS] Account {cid} no longer needs a retired root");
     }
     account::key_of(&roots.current, domain, cid)

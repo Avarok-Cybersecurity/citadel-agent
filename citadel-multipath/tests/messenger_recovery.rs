@@ -199,3 +199,25 @@ fn an_envelope_whose_header_was_rewritten_in_transit_is_rejected() {
     );
     drop(control);
 }
+
+#[test]
+fn a_deposit_that_expires_unread_comes_back_to_its_sender_once_as_a_receipt() {
+    let mut w = world();
+    let alice = w.nodes.get_mut(&dev(1, 0)).unwrap();
+    assert!(block_on(alice.refresh_directory(Cid(2))));
+    w.set_server(dev(2, 0), LinkHealth::Down { since: Instant(0) });
+    send(
+        &mut w,
+        b"unread",
+        SendOpts {
+            ttl: Some(Ttl(1_000)),
+        },
+    );
+    w.clock.advance(1_000);
+    let alice = w.nodes.get_mut(&dev(1, 0)).unwrap();
+    let inbound = block_on(alice.fetch_mailbox()).expect("take");
+    assert_eq!(inbound.expired.len(), 1, "{inbound:?}");
+    assert_eq!(inbound.expired[0].0, dev(2, 0));
+    let again = block_on(alice.fetch_mailbox()).expect("take again");
+    assert!(again.expired.is_empty(), "taken, then acked: told once");
+}

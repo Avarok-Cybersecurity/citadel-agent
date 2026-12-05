@@ -111,6 +111,11 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         };
         let certificate = this.server_certificate;
         info!(target: "citadel", "[Recover] Recovering {username} at {server_host}");
+        #[cfg(target_arch = "wasm32")]
+        let address = match crate::kernel::requests::in_page::as_dialled(address).await {
+            Ok(address) => address,
+            Err(err) => return refuse(err),
+        };
         let recovered = match address {
             ServerAddress::WebSocket(endpoint) => {
                 remote
@@ -124,7 +129,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     .await
             }
             ServerAddress::HostPort(host_port) => {
-                let addr = match tokio::net::lookup_host(&host_port).await {
+                let addr = match crate::rt::lookup_host(&host_port).await {
                     Ok(mut addrs) => match addrs.next() {
                         Some(addr) => addr,
                         None => return refuse(format!("{host_port} resolved to no addresses")),
@@ -203,7 +208,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
 }
 
 /// The device's label, trimmed: 1 to 64 characters.
-fn label(typed: &str) -> Result<String, String> {
+pub(crate) fn label(typed: &str) -> Result<String, String> {
     let trimmed = typed.trim();
     match trimmed.chars().count() {
         0 => Err("Name this device so its sign-ins can be told apart".to_string()),

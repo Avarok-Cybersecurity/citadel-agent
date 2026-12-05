@@ -38,6 +38,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     let (path, upgrading) = path_watch.current();
     let negotiated = channel.session_security_settings();
     let peer_identity = crate::kernel::p2p_kex::mark(channel.peer_kex_identity());
+    let peer_device = crate::kernel::p2p_kex::link_device(channel.peer_kex_identity());
     this.supervisors
         .set_path_control(session_cid, peer_cid, channel.path_control());
     if let Some(restored) = channel.take_restored_udp() {
@@ -78,7 +79,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         // Upserts in place: the sink is refreshed, but a live media session and
         // its UDP transport survive — a blind insert here used to drop the
         // existing entry, whose Drop aborted a mid-call inbound media pump.
-        connection.add_peer_connection_channel_only(peer_cid, sink, udp_rx);
+        connection.add_peer_connection_channel_only(peer_cid, peer_device, sink, udp_rx);
         info!(target: "citadel", "[PeerChannelCreated] {} peer {} to session {} (channel only). Total peers: {}",
             if peer_existed { "Updated" } else { "Added" },
             peer_cid, session_cid, connection.peers.len());

@@ -152,7 +152,7 @@ async fn a_relayed_peer_a_window_has_open_is_upgraded() {
 async fn the_shell_ends_with_the_session() {
     let rig = rig(POLICY);
     rig.signals.send(Signal::Link(LinkStatus::Ended)).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), rig.task)
+    citadel_io::time::timeout(Duration::from_secs(10), rig.task)
         .await
         .expect("the shell kept running")
         .expect("the shell did not panic");

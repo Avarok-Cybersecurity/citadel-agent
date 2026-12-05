@@ -4,6 +4,7 @@
  * pure export, such as `verify_app_signature`, loads it without connecting anything.
  */
 import type { WasmModule } from './InternalServiceWasmClient.js';
+import { wrapError } from './errors.js';
 
 export async function loadWasmModule(): Promise<WasmModule> {
     try {
@@ -37,6 +38,6 @@ export async function loadWasmModule(): Promise<WasmModule> {
         return wasmModule as unknown as WasmModule;
     } catch (error) {
         console.error('Failed to load WASM module:', error);
-        throw new Error(`Failed to load WASM module: ${error}`);
+        throw wrapError(`Failed to load WASM module: ${error}`, error);
     }
 }

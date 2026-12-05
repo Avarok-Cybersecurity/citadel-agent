@@ -74,7 +74,7 @@ pub async fn set_peer_turn<R: Ratchet>(
     peer_cid: u64,
     turn: Option<&PeerTurnConfig>,
 ) -> Result<(), NetworkError> {
-    let config = relay_config(turn, SystemTime::now());
+    let config = relay_config(turn, crate::rt::system_now());
     info!(target: "citadel", "[TURN] relay for {session_cid} -> {peer_cid}: {:?}", config.as_ref().map(|r| (r.policy, r.servers.len())));
     remote
         .send(NodeRequest::SetPeerTurnConfig(SetPeerTurnConfig {

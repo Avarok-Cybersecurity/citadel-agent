@@ -126,6 +126,7 @@ pub async fn spawn_agent() -> Result<SocketAddr, Box<dyn Error>> {
     .await?;
     let node = test_stun_servers()
         .apply(&mut NodeBuilder::<StackedRatchet>::default())
+        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_backend(test_backend())
         .with_node_type(NodeType::Peer)
         .with_insecure_skip_cert_verification()

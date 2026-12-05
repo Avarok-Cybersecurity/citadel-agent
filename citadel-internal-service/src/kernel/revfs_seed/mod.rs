@@ -12,6 +12,7 @@ mod account;
 mod dialing;
 pub(crate) mod hooks;
 pub(crate) mod index;
+mod keyring;
 mod node;
 mod node_ports;
 mod rekey;
@@ -48,7 +49,8 @@ fn vault_of(vault: Option<&Vault>) -> Result<&Vault, String> {
 }
 
 /// The key of this agent's account `username`, on the server it is registered to. The CID is
-/// the account's permanent one (`username_to_cid`), which the sign-in keeps.
+/// the account's permanent one (`username_to_cid`), which the sign-in keeps. Roots sealed under a
+/// key adopted from this device's other agent are first sealed again under this agent's own.
 pub(crate) async fn session_key<R: Ratchet>(
     vault: Option<&Vault>,
     remote: &NodeRemote<R>,
@@ -60,8 +62,12 @@ pub(crate) async fn session_key<R: Ratchet>(
         .get_cid_by_username(username);
     let vault = vault_of(vault)?;
     let domain = crate::kernel::recovery_domain::of_account(remote, cid).await?;
-    let vault_key = vault.key().await?;
-    account::establish(remote, &vault_key, cid, &domain.to_string()).await
+    let keys = vault.keys().await?;
+    let _records = vault.accounts.records.lock().await;
+    if account::reseal(remote, &keys, cid).await? {
+        citadel_sdk::logging::info!(target: "citadel", "[RE-VFS] Account {cid}'s roots are sealed again under this agent's vault key");
+    }
+    account::establish(remote, &keys, cid, &domain.to_string()).await
 }
 
 /// The seed a phrase's words encode, as the SDK issued them (at registration, or regenerated).
@@ -96,9 +102,9 @@ pub(crate) async fn adopt_phrase<R: Ratchet>(
     how: Adopt,
 ) -> Result<(), String> {
     let vault = vault_of(vault)?;
-    let vault_key = vault.key().await?;
+    let keys = vault.keys().await?;
     let _records = vault.accounts.records.lock().await;
-    account::adopt(remote, &vault_key, cid, seed, how).await
+    account::adopt(remote, &keys, cid, seed, how).await
 }
 
 /// A regenerated phrase's seed becomes the account's root; the one it replaces is retired, and
@@ -111,15 +117,47 @@ pub(crate) async fn rotate<R: Ratchet>(
     seed: &[u8; 32],
 ) -> Result<RevfsKey, String> {
     let vault = vault_of(vault)?;
-    let vault_key = vault.key().await?;
+    let keys = vault.keys().await?;
     let domain = crate::kernel::recovery_domain::of_account(remote, cid).await?;
     let _records = vault.accounts.records.lock().await;
-    let mut held = account::load(remote, &vault_key, cid)
+    let mut held = account::load(remote, &keys, cid)
         .await?
         .ok_or_else(|| NO_ROOT.to_string())?;
     held.rotate(seed);
-    account::save(remote, &vault_key, cid, &held).await?;
+    account::save(remote, &keys, cid, &held).await?;
     account::key_of(seed, &domain.to_string(), cid)
+}
+
+/// Every root `cid` holds here (`Roots::encode`), for a grant sealed to a new device of the
+/// account the person confirmed (kernel/pairing): the one way a root leaves this agent.
+pub(crate) async fn export_roots<R: Ratchet>(
+    vault: Option<&Vault>,
+    remote: &NodeRemote<R>,
+    cid: u64,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    let vault = vault_of(vault)?;
+    let keys = vault.keys().await?;
+    let _records = vault.accounts.records.lock().await;
+    let held = account::load(remote, &keys, cid)
+        .await?
+        .ok_or_else(|| NO_ROOT.to_string())?;
+    Ok(held.encode())
+}
+
+/// Takes the roots a pairing grant carried (`export_roots`) as `cid`'s, on the device that just
+/// enrolled in the account.
+pub(crate) async fn import_roots<R: Ratchet>(
+    vault: Option<&Vault>,
+    remote: &NodeRemote<R>,
+    cid: u64,
+    encoded: &[u8],
+) -> Result<(), String> {
+    let roots = roots::Roots::decode(encoded)
+        .ok_or_else(|| "the grant's RE-VFS roots are malformed".to_string())?;
+    let vault = vault_of(vault)?;
+    let keys = vault.keys().await?;
+    let _records = vault.accounts.records.lock().await;
+    account::save(remote, &keys, cid, &roots).await
 }
 
 /// A store of `cid`'s completed: `entry` names it in the account's index.

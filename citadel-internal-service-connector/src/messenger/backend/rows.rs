@@ -5,7 +5,7 @@
 
 use super::{write_outcome, CitadelWorkspaceBackend};
 use crate::messenger::backend_channel::BackendChannel;
-use crate::messenger::{queue_row, sleep_internal, stored_map, WrappedMessage};
+use crate::messenger::{queue_row, sleep_internal, stored_map, PeerAddress, WrappedMessage};
 use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};
 use intersession_layer_messaging::{platform_timestamp_millis, BackendError, QueueKind, Queued};
 use std::collections::HashMap;
@@ -97,7 +97,12 @@ impl<C: BackendChannel> CitadelWorkspaceBackend<C> {
         self.set_keys(vec![(key, value)]).await
     }
 
-    pub(super) async fn delete_rows(&self, queue: QueueKind, peer: u64, ids: &[u64]) -> Result<()> {
+    pub(super) async fn delete_rows(
+        &self,
+        queue: QueueKind,
+        peer: PeerAddress,
+        ids: &[u64],
+    ) -> Result<()> {
         let keys = ids
             .iter()
             .map(|id| queue_row::row_key(queue, self.cid, peer, *id))
@@ -186,7 +191,13 @@ impl<C: BackendChannel> CitadelWorkspaceBackend<C> {
                 let mut fresh = Vec::new();
                 for (peer, messages) in state {
                     for (id, message) in messages {
-                        let key = queue_row::row_key(queue, self.cid, peer, id);
+                        // A legacy blob predates devices: its peers are first devices.
+                        let key = queue_row::row_key(
+                            queue,
+                            self.cid,
+                            PeerAddress::first_device(peer),
+                            id,
+                        );
                         if all.contains_key(&key) {
                             continue;
                         }

@@ -21,3 +21,25 @@ pub(crate) async fn account_key<R: Ratchet>(
         }
     }
 }
+
+impl<T: citadel_internal_service_connector::io_interface::IOInterface, R: Ratchet>
+    crate::kernel::CitadelWorkspaceService<T, R>
+{
+    /// Makes `key` account `cid`'s P2P signing key: in its saved record, and in its session if
+    /// one is live, so the next key exchange signs with it. A handover's one key change.
+    pub(crate) async fn install_account_key(
+        &self,
+        cid: u64,
+        key: AccountSigningKey,
+    ) -> Result<(), String> {
+        self.remote()
+            .account_manager()
+            .replace_p2p_signing_key(cid, key.clone())
+            .await
+            .map_err(|err| format!("the account key was not replaced: {}", err.into_string()))?;
+        if let Some(session) = self.server_connection_map.write().get_mut(&cid) {
+            session.p2p_kex_signer = Some(key);
+        }
+        Ok(())
+    }
+}

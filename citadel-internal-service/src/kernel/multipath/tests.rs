@@ -7,10 +7,7 @@
 
 use super::*;
 use citadel_multipath::messenger::Clock;
-use citadel_multipath::path::ServerPath;
-use citadel_multipath::{
-    conformance, Cid, Cursor, Frame, FrameLink, Instant, LinkError, LinkHealth,
-};
+use citadel_multipath::{conformance, Frame, FrameLink, Instant, LinkError, LinkHealth};
 use citadel_sdk::prelude::{P2pPath, P2pPathStatus};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::cell::Cell;
@@ -23,7 +20,7 @@ impl FrameSender for UnboundedSender<Vec<u8>> {
 }
 
 #[derive(Clone)]
-struct Health(Rc<Cell<LinkHealth>>);
+pub(super) struct Health(pub(super) Rc<Cell<LinkHealth>>);
 
 impl HealthProbe for Health {
     fn health(&self) -> LinkHealth {
@@ -31,9 +28,9 @@ impl HealthProbe for Health {
     }
 }
 
-type Link = ChannelLink<UnboundedSender<Vec<u8>>, UnboundedReceiver<Vec<u8>>, Health>;
+pub(super) type Link = ChannelLink<UnboundedSender<Vec<u8>>, UnboundedReceiver<Vec<u8>>, Health>;
 
-fn linked() -> (Link, Link, Health) {
+pub(super) fn linked() -> (Link, Link, Health) {
     let (a_tx, b_rx) = unbounded();
     let (b_tx, a_rx) = unbounded();
     let health = Health(Rc::new(Cell::new(LinkHealth::Up { rtt_ms: 0 })));
@@ -122,22 +119,4 @@ fn a_closed_peer_channel_stays_down_since_the_moment_it_was_first_seen_closed() 
     );
     tx.send(status(P2pPath::ServerRelay, false)).unwrap();
     assert!(probe.health().is_up());
-}
-
-#[tokio::test]
-async fn server_operations_the_server_lacks_are_refused_explicitly_not_as_a_dead_link() {
-    let (a, mut b, _) = linked();
-    let mut server = C2sServerPath::new(a);
-    let refused = server.devices(Cid(2)).await.expect_err("no directory yet");
-    assert_eq!(refused, C2sError::Unavailable("devices"));
-    assert!(!refused.is_down(), "the link itself is fine");
-    assert_eq!(
-        server.ack(Cursor(1)).await,
-        Err(C2sError::Unavailable("ack"))
-    );
-    server
-        .send(Frame(vec![7]))
-        .await
-        .expect("the link still carries frames");
-    assert_eq!(b.recv().await, Ok(Frame(vec![7])));
 }

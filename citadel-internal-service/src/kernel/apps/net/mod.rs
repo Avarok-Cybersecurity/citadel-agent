@@ -20,11 +20,13 @@ pub(crate) mod meter;
 pub(crate) mod ports;
 pub(crate) mod rate;
 pub(crate) mod stream;
+#[cfg(not(target_arch = "wasm32"))]
 mod system;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use system::system_ports;
 
 use authority::HostNetAuthority;

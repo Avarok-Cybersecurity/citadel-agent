@@ -22,8 +22,8 @@
 
 use crate::kernel::pulled_reads::PulledKey;
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
 use uuid::Uuid;
+use web_time::{Duration, Instant};
 
 /// How long a registered correlation may wait for its `ObjectTransferHandle`.
 ///

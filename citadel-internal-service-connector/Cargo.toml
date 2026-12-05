@@ -26,11 +26,13 @@ async-trait = "0.1.79"
 parking_lot = { workspace = true }
 bytes = "1.8.0"
 citadel_logging = { workspace = true }
+# `device_cert::{DeviceId, FIRST_DEVICE}`: the device an ILM peer address names.
+citadel_user = { workspace = true }
 # The `log` FACADE, distinct from citadel_logging above, which wraps tracing:
 # the WASM client installs only `console_log`, a `log`-facade logger, so a
 # browser sees only lines logged through the facade.
 log = { version = "0.4", default-features = false }
-citadel_sdk = { workspace = true, optional = true }
+citadel_sdk = { workspace = true, optional = true, features = ["std", "filesystem"] }
 
 # WebSocket dependencies
 tokio-tungstenite = { version = "0.21", optional = true }

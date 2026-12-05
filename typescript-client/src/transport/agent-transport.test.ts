@@ -5,6 +5,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgentTransport } from './agent-transport.js';
+import { createLoopbackTransport } from './loopback-websocket.js';
+import { createWorkerTransport } from './worker-agent.js';
 import type { AgentFramePort, AgentTransportConfig, InPageAgentConfig, WasmTransportBindings } from './agent-transport.js';
 
 function wasmRecorder(): WasmTransportBindings & { calls: string[] } {
@@ -79,5 +81,22 @@ describe('transport selection', () => {
 
     it('refuses a loopback transport with an empty URL', () => {
         assert.throws(() => createAgentTransport({ kind: 'loopback-websocket', url: '' }), /url/);
+    });
+});
+
+describe('building the transport a page chose, without the other', () => {
+    it('makes each kind with the checks createAgentTransport makes', async () => {
+        assert.throws(() => createLoopbackTransport(''), /url/);
+        const loopback = createLoopbackTransport('wss://127.0.0.1:12345');
+        const wasm = wasmRecorder();
+        await loopback.connect(wasm);
+        assert.deepEqual([loopback.kind, wasm.calls], ['loopback-websocket', ['init wss://127.0.0.1:12345']]);
+
+        const agent: InPageAgentConfig = { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000,
+            role: { kind: 'active', lease_ttl_ms: 15_000 }, webrtc: 'none',
+            direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 } };
+        const worker = () => { throw new Error('not reached'); };
+        assert.throws(() => createWorkerTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs: 0, rtcPageHost: null }), /readyTimeoutMs/);
+        assert.equal(createWorkerTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs: 1, rtcPageHost: null }).kind, 'worker');
     });
 });

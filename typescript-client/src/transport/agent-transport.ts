@@ -7,9 +7,9 @@
  * Either way the WASM client speaks the same InternalServicePayload JSON frames; only the
  * carrier differs. Selection is explicit: there is no default kind (PCND).
  */
-import { LoopbackWebSocketTransport } from './loopback-websocket.js';
+import { createLoopbackTransport } from './loopback-websocket.js';
 import type { RtcPageHostDeps } from './rtc-page-types.js';
-import { WorkerAgentTransport } from './worker-agent.js';
+import { createWorkerTransport } from './worker-agent.js';
 
 /**
  * The page's half of the frame duplex the WASM client drives in port mode
@@ -119,32 +119,16 @@ export type AgentTransportConfig =
           rtcPageHost: RtcPageHostDeps | null;
       };
 
+export type WorkerTransportConfig = Extract<AgentTransportConfig, { kind: 'worker' }>;
+
+/** Either transport, by kind. A page that must not load the worker's code up front builds the one it chose instead. */
 export function createAgentTransport(config: AgentTransportConfig): AgentTransport {
     const kind: unknown = (config as { kind?: unknown } | null)?.kind;
     switch (kind) {
-        case 'loopback-websocket': {
-            const { url } = config as Extract<AgentTransportConfig, { kind: 'loopback-websocket' }>;
-            if (typeof url !== 'string' || url.length === 0) {
-                throw new Error('loopback-websocket transport needs a non-empty url');
-            }
-            return new LoopbackWebSocketTransport(url);
-        }
-        case 'worker': {
-            const worker = config as Extract<AgentTransportConfig, { kind: 'worker' }>;
-            if (!Number.isFinite(worker.readyTimeoutMs) || worker.readyTimeoutMs <= 0) {
-                throw new Error(`worker transport needs a positive, finite readyTimeoutMs (got ${worker.readyTimeoutMs})`);
-            }
-            const wantsHost = worker.agent?.webrtc === 'page_host';
-            if (worker.agent?.webrtc !== 'page_host' && worker.agent?.webrtc !== 'none') {
-                throw new Error(`worker transport needs agent.webrtc 'page_host' or 'none' (got ${String(worker.agent?.webrtc)})`);
-            }
-            if (wantsHost !== (worker.rtcPageHost !== null && worker.rtcPageHost !== undefined)) {
-                throw new Error(wantsHost
-                    ? "agent.webrtc is 'page_host', so the transport needs an rtcPageHost"
-                    : "agent.webrtc is 'none', so rtcPageHost must be null");
-            }
-            return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs, worker.rtcPageHost);
-        }
+        case 'loopback-websocket':
+            return createLoopbackTransport((config as Extract<AgentTransportConfig, { kind: 'loopback-websocket' }>).url);
+        case 'worker':
+            return createWorkerTransport(config as WorkerTransportConfig);
         default:
             throw new Error(`agent transport kind must be 'loopback-websocket' or 'worker' (got ${String(kind)})`);
     }

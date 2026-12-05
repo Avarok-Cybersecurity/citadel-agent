@@ -4,7 +4,7 @@
  * (`AgentStoreHeldError`: follow the tab that holds the store; `AgentLeaseHeldError`: reach the
  * installed agent).
  */
-import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/worker-agent.js';
+import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 
 export function wrapError(message: string, cause: unknown): Error & { cause: unknown } {
     return Object.assign(new Error(message), { cause });

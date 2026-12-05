@@ -11,7 +11,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { createAgentTransport } from './agent-transport.js';
-import { AgentStoreHeldError } from './worker-agent.js';
+import { AgentStoreHeldError } from './agent-errors.js';
 import type { AgentFramePort, InPageAgentConfig, WasmTransportBindings, WorkerLike } from './agent-transport.js';
 import type { BridgePortLike } from './rtc-page-types.js';
 

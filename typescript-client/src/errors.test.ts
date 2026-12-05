@@ -6,7 +6,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { initFailure, wrapError } from './errors.js';
-import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/worker-agent.js';
+import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 import { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 import type { AgentTransport } from './transport/agent-transport.js';
 

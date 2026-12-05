@@ -5,8 +5,9 @@
 use citadel_internal_service::StunServers;
 #[cfg(target_arch = "wasm32")]
 use citadel_sdk::prelude::BackendType;
-use citadel_sdk::prelude::CertVerification;
+use citadel_sdk::prelude::{CertVerification, DirectPathPolicy};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +20,18 @@ pub struct AgentConfig {
     /// reloaded) before refusing to start beside it.
     pub store_lock_wait_ms: u32,
     pub webrtc: WebRtc,
+    pub direct_path: DirectPathConfig,
+}
+
+/// When a direct P2P route is trusted with traffic, and when it is demoted to the relay
+/// (Citadel-Protocol `peer::direct_probe`): a route carries nothing until a sealed probe has
+/// round-tripped over it, and is demoted once its probes or message acks stop coming back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectPathConfig {
+    pub probe_interval_ms: u64,
+    pub probe_timeout_ms: u64,
+    pub ack_timeout_ms: u64,
 }
 
 /// Who holds the agent's WebRTC objects for a direct P2P path. A worker has no
@@ -117,6 +130,7 @@ pub struct ResolvedConfig {
     pub server_certificate: CertVerification,
     pub store_lock_wait_ms: u32,
     pub webrtc: WebRtc,
+    pub direct_path: DirectPathPolicy,
 }
 
 impl AgentConfig {
@@ -137,12 +151,24 @@ impl AgentConfig {
             ServerCertificate::Required => CertVerification::Required,
             ServerCertificate::SelfSignedAccepted => CertVerification::SelfSignedAccepted,
         };
+        let DirectPathConfig {
+            probe_interval_ms,
+            probe_timeout_ms,
+            ack_timeout_ms,
+        } = self.direct_path;
+        let direct_path = DirectPathPolicy::new(
+            Duration::from_millis(probe_interval_ms),
+            Duration::from_millis(probe_timeout_ms),
+            Duration::from_millis(ack_timeout_ms),
+        )
+        .map_err(|why| format!("invalid direct_path: {why}"))?;
         Ok(ResolvedConfig {
             stun_servers,
             store,
             server_certificate,
             store_lock_wait_ms: self.store_lock_wait_ms,
             webrtc: self.webrtc,
+            direct_path,
         })
     }
 }

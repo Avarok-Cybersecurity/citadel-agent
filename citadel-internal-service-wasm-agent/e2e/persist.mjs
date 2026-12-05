@@ -37,6 +37,10 @@ const agentOver = async (page, name) => ({
     }[store],
     server_certificate: 'self_signed_accepted',
     store_lock_wait_ms: LOCK_WAIT_MS,
+    // Kept sessions are what this run proves; every peer stays on the relay.
+    webrtc: 'none',
+    // The SDK's DirectPathPolicy::CONSERVATIVE, stated (there is no default).
+    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
 });
 
 /** Opens a tab labelled `name` and starts its agent over `owner`'s store. */

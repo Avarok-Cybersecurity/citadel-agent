@@ -97,7 +97,7 @@ src/transport/agent-envelope.ts`):
 page  -> agent  {kind:'start', config:{stun_servers:[3],
                    backend:{kind:'opfs',root}|{kind:'indexeddb',database}|{kind:'in_memory'},
                    server_certificate:'required'|'self_signed_accepted', store_lock_wait_ms,
-                   webrtc:'page_host'|'none'},
+                   webrtc:'page_host'|'none', direct_path:{probe_interval_ms,probe_timeout_ms,ack_timeout_ms}},
                  rtc_port?: MessagePort}   // transferred; present exactly when page_host
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}

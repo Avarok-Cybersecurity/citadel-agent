@@ -43,6 +43,8 @@ const AGENT = {
     // Memory holds no lock, so the wait is never reached.
     store_lock_wait_ms: 1000,
     webrtc,
+    // The SDK's DirectPathPolicy::CONSERVATIVE, stated (there is no default).
+    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
 };
 const stamp = Date.now();
 const waitFor = (page, kinds) => waitForWithin(page, kinds, STEP_MS);

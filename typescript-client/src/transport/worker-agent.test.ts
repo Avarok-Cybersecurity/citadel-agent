@@ -22,6 +22,7 @@ const AGENT: InPageAgentConfig = {
     // Test bound (PCND): no store is shared here, so the wait is never reached.
     store_lock_wait_ms: 1000,
     webrtc: 'none',
+    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
 };
 // Test bound (PCND): long enough for a loaded runner, short enough to fail fast.
 const READY_TIMEOUT_MS = 500;

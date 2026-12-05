@@ -180,6 +180,7 @@ async fn serve(
         &mut builder,
         &service,
         &config.stun_servers,
+        config.direct_path,
         backend,
     )
     .await?;

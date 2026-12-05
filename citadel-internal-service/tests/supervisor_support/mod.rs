@@ -54,6 +54,7 @@ pub async fn spawn_agent(
     }
     let node = common::test_stun_servers()
         .apply(&mut NodeBuilder::<StackedRatchet>::default())
+        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_backend(BackendType::Filesystem(
             store.to_string_lossy().into_owned(),
         ))

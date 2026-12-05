@@ -297,6 +297,7 @@ pub async fn services_connected_to_server_at<R: Ratchet, I: BindableInterface>(
         .with_notice_token(test_notice_token());
         let internal_service = test_stun_servers()
             .apply(&mut NodeBuilder::default())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_backend(test_backend())
             .with_node_type(NodeType::Peer)
             .with_insecure_skip_cert_verification()
@@ -820,6 +821,7 @@ pub fn server_test_node_on_listener<'a, K: NetKernel<R> + 'a, R: Ratchet>(
     let bind_addr = tcp_listener.local_addr().unwrap();
     let builder = builder
         .with_stun_servers(test_stun_servers().as_slice().to_vec())
+        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_backend(test_backend())
         .with_node_type(NodeType::Server(bind_addr))
         .with_path_policy(citadel_sdk::test_common::localhost_path_policy())
@@ -850,6 +852,7 @@ pub fn server_test_node_skip_cert_verification_with_password<
     let bind_addr = tcp_listener.local_addr().unwrap();
     let builder = builder
         .with_stun_servers(test_stun_servers().as_slice().to_vec())
+        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_backend(test_backend())
         .with_node_type(NodeType::Server(bind_addr))
         .with_path_policy(citadel_sdk::test_common::localhost_path_policy())
@@ -1277,6 +1280,7 @@ pub async fn sessions_on_one_service_reaching(
     .await?;
     let internal_service = test_stun_servers()
         .apply(&mut NodeBuilder::default())
+        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_backend(BackendType::InMemory)
         .with_node_type(NodeType::Peer)
         .with_insecure_skip_cert_verification()

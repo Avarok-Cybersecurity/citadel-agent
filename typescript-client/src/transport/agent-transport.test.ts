@@ -44,7 +44,8 @@ describe('transport selection', () => {
                 () => createAgentTransport({
                     kind: 'worker',
                     createWorker: () => { throw new Error('not reached'); },
-                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc: 'none' },
+                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc: 'none',
+                        direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 } },
                     readyTimeoutMs,
                     rtcPageHost: null,
                 }),
@@ -56,7 +57,8 @@ describe('transport selection', () => {
 
     it('refuses a worker transport whose WebRTC host disagrees with the agent config', () => {
         const agent = (webrtc: 'page_host' | 'none'): InPageAgentConfig =>
-            ({ stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc });
+            ({ stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc,
+                direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 } });
         const host = { createPeerConnection: () => { throw new Error('not reached'); }, createMessageChannel: () => { throw new Error('not reached'); } };
         const worker = () => { throw new Error('not reached'); };
         assert.throws(

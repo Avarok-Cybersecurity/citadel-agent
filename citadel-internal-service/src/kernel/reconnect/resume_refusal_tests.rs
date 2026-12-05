@@ -11,7 +11,7 @@ use citadel_io::ErrorCode;
 use citadel_sdk::prelude::{AuthenticationRequest, SecBuffer};
 use std::time::Duration;
 
-const NAMED: [(ErrorCode, FailureReason); 3] = [
+const NAMED: [(ErrorCode, FailureReason); 4] = [
     (
         ErrorCode::ResumeCredentialExpired,
         FailureReason::ResumeCredentialExpired,
@@ -24,6 +24,7 @@ const NAMED: [(ErrorCode, FailureReason); 3] = [
         ErrorCode::ProtocolVersionUnsupported,
         FailureReason::ProtocolVersionUnsupported,
     ),
+    (ErrorCode::NoWebEndpoint, FailureReason::NoWebEndpoint),
 ];
 
 /// Control: take a code out of `REFUSALS`, and it is retried for ten minutes.
@@ -100,4 +101,19 @@ async fn a_session_signs_in_again_with_what_it_kept_and_never_guesses() {
         sign_in_again("alice".into(), &needs).err(),
         Some("sign in again")
     );
+}
+
+/// A browser's refusal of an account it cannot dial reaches the kept-session restore with the
+/// SDK's rendered text under a generic code; it is still that refusal, under its own reason.
+#[test]
+fn an_account_a_browser_cannot_dial_is_named_from_its_text() {
+    let text = citadel_io::error!(ErrorCode::NoWebEndpoint, 7u64, "127.0.0.1:25661").into_string();
+    for code in [ErrorCode::Generic, ErrorCode::RemoteConnectFailed] {
+        assert_eq!(classify(code, &text), FailureKind::Refused, "{code:?}");
+        assert_eq!(
+            refusal(code, &text).and_then(refusal_reason),
+            Some(FailureReason::NoWebEndpoint),
+            "{code:?}"
+        );
+    }
 }

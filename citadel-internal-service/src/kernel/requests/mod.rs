@@ -36,7 +36,9 @@ pub(crate) mod device_pairing;
 mod disconnect;
 mod get_account_information;
 mod get_sessions;
+mod handover;
 mod identity;
+pub(crate) mod in_page;
 mod media;
 pub(crate) mod message;
 mod notices;
@@ -242,6 +244,11 @@ where
         InternalServiceRequest::NoticeSubscribe { .. }
         | InternalServiceRequest::NoticeSetMuted { .. } => {
             notices::handle(this, uuid, command).await
+        }
+        InternalServiceRequest::ExportAccountRecords { .. }
+        | InternalServiceRequest::ImportAccountRecords { .. }
+        | InternalServiceRequest::GetWriterLease { .. } => {
+            handover::handle(this, uuid, command).await
         }
         InternalServiceRequest::UpdateGetStatus { .. }
         | InternalServiceRequest::UpdateCheckNow { .. }

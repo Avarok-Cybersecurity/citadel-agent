@@ -39,6 +39,12 @@ export interface AgentTransport {
     connect(wasm: WasmTransportBindings): Promise<void>;
     /** Bind it again after its link died (the UI's retry). */
     reconnect(wasm: WasmTransportBindings): Promise<void>;
+    /**
+     * Let the agent go, once the WASM client has closed its connection. An in-page agent ends
+     * with its worker, and the store lock with it, so the tab that leads next can start its own;
+     * the installed agent outlives every page, so there is nothing more to end.
+     */
+    close(): Promise<void>;
 }
 
 /**
@@ -58,6 +64,8 @@ export interface InPageAgentConfig {
      * it go before it refuses to start beside it (`AgentStoreHeldError`).
      */
     store_lock_wait_ms: number;
+    /** What this worker is for (citadel-internal-service docs/AGENT-HANDOVER.md). */
+    role: AgentRole;
     /**
      * Who holds the agent's WebRTC objects for direct P2P. A worker has no RTCPeerConnection:
      * `page_host` has this page hold them (the transport's `rtcPageHost`); `none` keeps every
@@ -72,6 +80,14 @@ export interface InPageAgentConfig {
      */
     direct_path: { probe_interval_ms: number; probe_timeout_ms: number; ack_timeout_ms: number };
 }
+
+/**
+ * Mirrors `AgentRole` in config.rs.
+ * - `active`: the page's agent. Over a browser store it first takes the writer lease for
+ *   `lease_ttl_ms`, and is refused (`AgentLeaseHeldError`) while the installed agent's is unexpired.
+ * - `standby`: the store only, while the installed agent is the writer (`StandbyAgent`).
+ */
+export type AgentRole = { kind: 'active'; lease_ttl_ms: number } | { kind: 'standby' };
 
 /**
  * Mirrors `AgentBackend` in config.rs. A browser store outlives the worker, so the agent keeps

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lays out the E2E page's static root from built artifacts (docs/IN-PAGE-AGENT.md, "Evidence").
+# Lays out the E2E page's static root from built artifacts (docs/IN-PAGE-AGENT-EVIDENCE.md).
 # Usage: assemble.sh <root> <agent-pkg dir> <client-pkg dir>
 #   agent-pkg:  wasm-pack build citadel-internal-service-wasm-agent --target web
 #   client-pkg: wasm-pack build citadel-internal-service-wasm-client --target web

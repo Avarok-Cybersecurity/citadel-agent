@@ -7,10 +7,12 @@
 //   <page origin> <server: ip:port | wss://host:port/> <chromium|webkit> \
 //   --webrtc page_host|none --expect direct|relay --certificate required|self_signed_accepted \
 //   --stun <a:1,b:2,c:3> [--resolve <host>] [--trust-spki <base64 sha256 of the cert's SPKI>]
+//   [--blackhole none|from-start|after-direct]  (default none: the page channels drop every send
+//                           from the start, or once the path has gone direct)
 //   [--ignore-tls-errors]  (WebKit has neither of the two above: this turns certificate checks off
 //                           for the whole context, so a WebKit run proves the dial, not the check)
 import { parseArgs } from 'node:util';
-import { account, act, expect, openAgent, pair, playwrightFrom, step, waitFor as waitForWithin } from './drive.mjs';
+import { DIRECT_PATH, account, act, expect, openAgent, pair, playwrightFrom, step, waitFor as waitForWithin } from './drive.mjs';
 
 const { positionals, values: opt } = parseArgs({
     allowPositionals: true,
@@ -18,6 +20,7 @@ const { positionals, values: opt } = parseArgs({
         webrtc: { type: 'string' }, expect: { type: 'string' }, certificate: { type: 'string' },
         stun: { type: 'string' }, resolve: { type: 'string' }, 'trust-spki': { type: 'string' },
         'ignore-tls-errors': { type: 'boolean' },
+        blackhole: { type: 'string' },
     },
 });
 const [origin, server, engine] = positionals;
@@ -29,6 +32,10 @@ if (!origin || !server || !engine || !process.env.PLAYWRIGHT_FROM || !opt.stun) 
 const webrtc = oneOf('webrtc', ['page_host', 'none']);
 const expectPath = oneOf('expect', ['direct', 'relay']);
 const certificate = oneOf('certificate', ['required', 'self_signed_accepted']);
+opt.blackhole ??= 'none';
+const blackhole = oneOf('blackhole', ['none', 'from-start', 'after-direct']);
+if (blackhole === 'from-start' && expectPath !== 'relay') throw new Error('--blackhole from-start can only --expect relay');
+if (blackhole === 'after-direct' && expectPath !== 'direct') throw new Error('--blackhole after-direct needs --expect direct first');
 const playwright = playwrightFrom(process.env.PLAYWRIGHT_FROM);
 
 // Test bounds (PCND): generous for a debug server on a loaded machine.
@@ -36,16 +43,10 @@ const READY_MS = 60_000;
 const STEP_MS = 90_000;
 // How long the path may take to become direct, and how long a relayed one is watched.
 const PATH_MS = 60_000;
-const AGENT = {
-    stun_servers: opt.stun.split(','),
-    backend: { kind: 'in_memory' },
-    server_certificate: certificate,
-    // Memory holds no lock, so the wait is never reached.
-    store_lock_wait_ms: 1000,
-    webrtc,
-    // The SDK's DirectPathPolicy::CONSERVATIVE, stated (there is no default).
-    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
-};
+// Memory holds no lock (so the wait is never reached), and the only agent's lease is claimed over
+// a store memory never shares.
+const AGENT = { stun_servers: opt.stun.split(','), backend: { kind: 'in_memory' }, server_certificate: certificate,
+    store_lock_wait_ms: 1000, role: { kind: 'active', lease_ttl_ms: 15_000 }, webrtc, direct_path: DIRECT_PATH };
 const stamp = Date.now();
 const waitFor = (page, kinds) => waitForWithin(page, kinds, STEP_MS);
 const tryEval = (page, fn, arg) => page.evaluate(fn, arg);
@@ -61,6 +62,16 @@ async function message(fromPage, toPage, fromName, toName, fromCid, toCid, text)
 }
 
 const pathsOf = (page) => tryEval(page, () => window.e2e.paths());
+/** Until every page's latest reported path is `want`. */
+async function awaitLatest(pages, want) {
+    const deadline = Date.now() + PATH_MS;
+    for (;;) {
+        const paths = Object.fromEntries(await Promise.all(Object.entries(pages).map(async ([n, p]) => [n, await pathsOf(p)])));
+        if (Object.values(paths).every((ps) => ps.at(-1) === want)) return paths;
+        if (Date.now() > deadline) throw new Error(`the path never became ${want} within ${PATH_MS} ms: ${JSON.stringify(paths)}`);
+        await new Promise((r) => setTimeout(r, 500));
+    }
+}
 async function awaitPaths(pages, want) {
     const deadline = Date.now() + PATH_MS;
     for (;;) {
@@ -85,8 +96,12 @@ let failed = false;
 try {
     const context = await browser.newContext({ ignoreHTTPSErrors: opt['ignore-tls-errors'] === true });
     const pages = {};
-    for (const name of ['alice', 'bob']) pages[name] = (await openAgent(context, origin, name, AGENT, READY_MS)).page;
+    for (const name of ['alice', 'bob']) {
+        pages[name] = (await openAgent(context, origin, name, AGENT, READY_MS)).page;
+        if (blackhole === 'from-start') await tryEval(pages[name], () => window.e2e.blackhole(true));
+    }
     step('both', `webrtc ${webrtc}, certificate ${certificate}`);
+    if (blackhole === 'from-start') step('both', 'the page-held data channels drop every send from the start');
     const alice = await account(pages.alice, server, 'alice', `alice${stamp}`, null, STEP_MS);
     const bob = await account(pages.bob, server, 'bob', `bob${stamp}`, null, STEP_MS);
     const connected = await pair({ name: 'alice', page: pages.alice, cid: alice }, { name: 'bob', page: pages.bob, cid: bob }, STEP_MS);
@@ -110,7 +125,21 @@ try {
         throw new Error('the path reports direct, but no bytes crossed the page-held data channel');
     }
     if (expectPath === 'relay' && after.reliable !== 0) throw new Error('relay expected, yet a data channel carried bytes');
-    step('both', `PASS: ${expectPath}`);
+
+    if (blackhole === 'after-direct') {
+        for (const page of Object.values(pages)) await tryEval(page, () => window.e2e.blackhole(true));
+        step('both', 'the page-held data channels now drop every send; the channels stay open');
+        await message(pages.alice, pages.bob, 'alice', 'bob', alice, bob, 'sent into the blackhole');
+        await message(pages.bob, pages.alice, 'bob', 'alice', bob, alice, 'and back into it');
+        step('both', `demoted: ${JSON.stringify(await awaitLatest(pages, 'server_relay'))}`);
+        await message(pages.alice, pages.bob, 'alice', 'bob', alice, bob, 'after the demotion');
+        await message(pages.bob, pages.alice, 'bob', 'alice', bob, alice, 'and back after it');
+        for (const [name, page] of Object.entries(pages)) {
+            const received = await tryEval(page, () => window.e2e.kinds().filter((k) => k === 'MessageNotification').length);
+            if (received !== 4) throw new Error(`${name} holds ${received} messages, expected exactly 4 (none lost, none twice)`);
+        }
+    }
+    step('both', `PASS: ${expectPath}${blackhole === 'none' ? '' : ` (blackhole ${blackhole})`}`);
 } catch (err) {
     failed = true;
     console.log(`FAILED: ${err.message}`);

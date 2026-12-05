@@ -21,6 +21,7 @@ const AGENT: InPageAgentConfig = {
     server_certificate: 'self_signed_accepted',
     // Test bound (PCND): no store is shared here, so the wait is never reached.
     store_lock_wait_ms: 1000,
+    role: { kind: 'active', lease_ttl_ms: 15_000 },
     webrtc: 'none',
     direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
 };
@@ -184,6 +185,38 @@ describe('worker agent transport', () => {
         assert.deepEqual(frames, []);
         assert.equal(closed.length, 1);
         assert.match(closed[0], /outside the envelope/);
+    });
+
+    it('ends the worker on close, so the store it holds is free for the next leader', async () => {
+        const { worker, agent } = channel();
+        const transport = createAgentTransport({ kind: 'worker', createWorker: () => worker, agent: AGENT, readyTimeoutMs: READY_TIMEOUT_MS, rtcPageHost: null });
+        const wasm = wasmRecorder();
+        const connecting = transport.connect(wasm);
+        agent.postMessage({ kind: 'ready' });
+        await connecting;
+        const closed: string[] = [];
+        wasm.ports[0].attach(() => {}, (why) => closed.push(why));
+        await transport.close();
+        assert.equal(worker.terminated, true);
+        assert.equal(closed.length, 1);
+        assert.throws(() => wasm.ports[0].send('x'), /closed/);
+    });
+
+    it('starts a fresh agent on reconnect after close, never re-binding the ended one', async () => {
+        let created = 0;
+        const transport = createAgentTransport({
+            kind: 'worker',
+            createWorker: () => { created += 1; const c = channel(); queueMicrotask(() => c.agent.postMessage({ kind: 'ready' })); return c.worker; },
+            agent: AGENT,
+            readyTimeoutMs: READY_TIMEOUT_MS,
+            rtcPageHost: null,
+        });
+        const wasm = wasmRecorder();
+        await transport.connect(wasm);
+        await transport.close();
+        await transport.reconnect(wasm);
+        assert.equal(created, 2);
+        assert.notEqual(wasm.ports[0], wasm.ports[1]);
     });
 
     it('re-binds the same live agent on reconnect instead of starting a second one', async () => {

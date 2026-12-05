@@ -106,6 +106,7 @@ pub(crate) fn failure_reason(code: citadel_io::ErrorCode) -> Option<FailureReaso
         ErrorCode::PqSignInAdmissionFailed => Some(FailureReason::AdmissionFailed),
         ErrorCode::ProtocolVersionUnsupported => Some(FailureReason::ProtocolVersionUnsupported),
         ErrorCode::RevfsSealUnrecognised => Some(FailureReason::RevfsSealUnrecognised),
+        ErrorCode::NoWebEndpoint => Some(FailureReason::NoWebEndpoint),
         _ => None,
     }
 }

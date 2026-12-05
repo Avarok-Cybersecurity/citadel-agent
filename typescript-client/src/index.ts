@@ -6,7 +6,20 @@
 export { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 export { loadWasmModule } from './wasm-module.js';
 export { createAgentTransport } from './transport/agent-transport.js';
-export { AgentStoreHeldError } from './transport/worker-agent.js';
+export { AgentLeaseHeldError, AgentStoreHeldError } from './transport/worker-agent.js';
+export { StandbyAgent } from './transport/standby-agent.js';
+export { createInPageAgent, NoDurableAgentStoreError, IN_PAGE_STORE_LOCK_WAIT_MS } from './transport/in-page-agent.js';
+export type { InPageAgent, InPageAgentSettings } from './transport/in-page-agent.js';
+export {
+    exportAccountRecords,
+    importAccountRecords,
+    writerLease,
+    leaseLapsesInMs,
+    handOverToInstalledAgent,
+    mirrorInstalledAgent,
+    HandoverRefusedError,
+} from './transport/handover.js';
+export type { HandoverPort, HandOverSteps, HandedOver } from './transport/handover.js';
 export { probeAgentStore, requestPersistentStorage, storagePersistence } from './transport/agent-store.js';
 export type { StoragePersistence, StorageProbeSurface, PersistenceSurface, IndexedDbSurface } from './transport/agent-store.js';
 export type {

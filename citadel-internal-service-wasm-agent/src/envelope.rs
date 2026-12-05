@@ -4,9 +4,10 @@
 //! typescript-client/src/transport/agent-envelope.ts.
 
 use crate::config::AgentConfig;
+use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PageToAgent {
     /// Exactly once, first.
@@ -16,9 +17,14 @@ pub enum PageToAgent {
     Frame {
         data: String,
     },
+    /// To a standby only: one handover request, as the JS object the page built (u64 as
+    /// BigInt, bytes as Uint8Array), never JSON.
+    Handover {
+        request: Box<InternalServiceRequest>,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentToPage {
     /// The node is built and the agent is taking frames.
@@ -35,6 +41,15 @@ pub enum AgentToPage {
     /// holds it, rather than a second one over the same accounts.
     StoreHeld {
         store: String,
+    },
+    /// A standby's answer to `Handover`.
+    Handover {
+        response: Box<InternalServiceResponse>,
+    },
+    /// An active agent over a browser store found the installed agent's writer lease
+    /// unexpired: it never started, and the page reaches the installed agent instead.
+    LeaseHeld {
+        reason: String,
     },
 }
 
@@ -67,10 +82,11 @@ mod tests {
     fn a_page_frame_and_start_parse() {
         let frame: PageToAgent =
             serde_json::from_value(json!({"kind": "frame", "data": "a"})).unwrap();
-        assert_eq!(frame, PageToAgent::Frame { data: "a".into() });
+        assert!(matches!(frame, PageToAgent::Frame { ref data } if data == "a"));
         let start: PageToAgent = serde_json::from_value(json!({"kind": "start", "config": {
             "stun_servers": ["a:1", "b:2", "c:3"], "backend": {"kind": "in_memory"},
-            "server_certificate": "required", "store_lock_wait_ms": 1, "webrtc": "none",
+            "server_certificate": "required", "store_lock_wait_ms": 1,
+            "role": {"kind": "active", "lease_ttl_ms": 1}, "webrtc": "none",
             "direct_path": {"probe_interval_ms": 2000, "probe_timeout_ms": 10000, "ack_timeout_ms": 10000}}}))
         .unwrap();
         assert!(matches!(start, PageToAgent::Start { .. }));

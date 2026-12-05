@@ -12,7 +12,7 @@
 //
 // Usage: PLAYWRIGHT_FROM=... node persist.mjs <origin> <server> <engine> <profile dir> <store: probe|indexeddb|memory>
 // `indexeddb` skips the probe for the fallback store. `memory` is the negative control: the same steps over an agent that keeps nothing fail at 3.
-import { account, act, expect, openAgent, pair, playwrightFrom, step, waitFor } from './drive.mjs';
+import { account, act, expect, openAgent, pair, playwrightFrom, step, waitFor, DIRECT_PATH } from './drive.mjs';
 
 const [origin, server, engine, profile, store] = process.argv.slice(2);
 if (!origin || !server || !engine || !profile || !['probe', 'indexeddb', 'memory'].includes(store)) {
@@ -26,6 +26,8 @@ const STEP_MS = 90_000;
 const RESUME_LIFETIME_S = 3_600;
 // A tab being reloaded lets its store go as its worker ends; a held store is refused after this.
 const LOCK_WAIT_MS = 3_000;
+// No installed agent runs here, so no lease is ever held against this one.
+const LEASE_TTL_MS = 15_000;
 const stamp = Date.now();
 
 const agentOver = async (page, name) => ({
@@ -37,10 +39,10 @@ const agentOver = async (page, name) => ({
     }[store],
     server_certificate: 'self_signed_accepted',
     store_lock_wait_ms: LOCK_WAIT_MS,
-    // Kept sessions are what this run proves; every peer stays on the relay.
+    role: { kind: 'active', lease_ttl_ms: LEASE_TTL_MS },
+    // What persists is the relay's concern; the direct path is run.mjs's.
     webrtc: 'none',
-    // The SDK's DirectPathPolicy::CONSERVATIVE, stated (there is no default).
-    direct_path: { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 },
+    direct_path: DIRECT_PATH,
 });
 
 /** Opens a tab labelled `name` and starts its agent over `owner`'s store. */

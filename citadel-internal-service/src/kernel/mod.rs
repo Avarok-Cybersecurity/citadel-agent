@@ -48,6 +48,7 @@ pub(crate) mod credential_fingerprint;
 pub(crate) mod ext;
 pub(crate) mod group_channels;
 pub(crate) mod group_sends;
+pub mod handover;
 pub mod identity;
 pub(crate) mod ilm;
 mod inbound_connect;

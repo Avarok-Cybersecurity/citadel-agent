@@ -19,3 +19,5 @@ mod rtc_bridge_peer;
 mod store_lock;
 #[cfg(target_arch = "wasm32")]
 mod worker;
+#[cfg(target_arch = "wasm32")]
+mod worker_role;

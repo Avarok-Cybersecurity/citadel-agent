@@ -28,6 +28,17 @@ export class AgentStoreHeldError extends Error {
     }
 }
 
+/**
+ * The installed agent holds an unexpired writer lease over this browser store
+ * (citadel-internal-service docs/AGENT-HANDOVER.md): the page reaches the installed agent instead.
+ */
+export class AgentLeaseHeldError extends Error {
+    constructor(readonly reason: string) {
+        super(`the installed agent is the writer: ${reason}`);
+        this.name = 'AgentLeaseHeldError';
+    }
+}
+
 /** One live worker agent, as the frame duplex the WASM client attaches to. */
 class WorkerFramePort implements AgentFramePort {
     private onFrame: ((frame: string) => void) | null = null;
@@ -102,6 +113,11 @@ export class WorkerAgentTransport implements AgentTransport {
         await wasm.restart_with_port(this.port);
     }
 
+    /** Ends the worker; a later `reconnect` starts a fresh agent. */
+    async close(): Promise<void> {
+        this.port?.close('the page closed the in-page agent');
+    }
+
     private start(): Promise<WorkerFramePort> {
         const worker = this.createWorker();
         // The agent's WebRTC bridge: this page holds its peer connections (rtc-page-host.ts).
@@ -140,6 +156,14 @@ export class WorkerAgentTransport implements AgentTransport {
                     const error = new AgentStoreHeldError(message.store);
                     if (ready) port.close(error.message);
                     else fail(error.message, error);
+                } else if (message.kind === 'lease_held') {
+                    const error = new AgentLeaseHeldError(message.reason);
+                    if (ready) port.close(error.message);
+                    else fail(error.message, error);
+                } else if (message.kind === 'handover') {
+                    const reason = 'an active agent answered as a standby';
+                    if (ready) port.close(reason);
+                    else fail(reason);
                 } else if (message.kind === 'ready') {
                     ready = true;
                     clearTimeout(timer);

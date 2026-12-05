@@ -14,6 +14,9 @@ export const SECURITY = {
     header_obfuscator_settings: 'Disabled',
 };
 
+// The thresholds the SDK calls conservative (DirectPathPolicy::CONSERVATIVE), set explicitly.
+export const DIRECT_PATH = { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 };
+
 const t0 = Date.now();
 export const step = (who, what) => console.log(`[+${((Date.now() - t0) / 1000).toFixed(1)}s] ${who}: ${what}`);
 export const variant = (m) => Object.keys(m)[0];
@@ -37,8 +40,8 @@ export function expect(m, ok, who, what) {
 /** Opens the E2E page and starts its agent; resolves to what `start` reports. */
 export async function openAgent(context, origin, name, agent, readyMs) {
     const page = await context.newPage();
-    page.on('console', (m) => { if (/fatal|panic|error/i.test(m.text())) console.log(`  ${name} console: ${m.text().slice(0, 300)}`); });
-    page.on('worker', (w) => w.on('console', (m) => { if (/ERROR|WARN|fatal|panic|\[PeerPath\]|Kept sessions/.test(m.text())) console.log(`  ${name} agent: ${m.text().slice(0, 300)}`); }));
+    page.on('console', (m) => { if (/fatal|panic|error|bridge/i.test(m.text())) console.log(`  ${name} console: ${m.text().slice(0, 300)}`); });
+    page.on('worker', (w) => w.on('console', (m) => { if (/ERROR|WARN|fatal|panic|\[PeerPath\]|Kept sessions|bridge/.test(m.text())) console.log(`  ${name} agent: ${m.text().slice(0, 300)}`); }));
     await page.goto(`${origin}/e2e/index.html`);
     const started = await page.evaluate(([a, ms]) => window.e2e.start(a, ms), [agent, readyMs]);
     step(name, `agent: ${started}`);

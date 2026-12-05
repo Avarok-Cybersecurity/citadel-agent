@@ -128,7 +128,34 @@ impl Vault {
         *held = Some(key.clone());
         Ok(key)
     }
+
+    /// The stored key, without drawing one: what a handover moves (kernel/handover).
+    pub(crate) async fn stored(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        self.store.load().await
+    }
+
+    /// Keeps `incoming`, another agent's key on this device, as this agent's when it holds none.
+    /// One that holds a different key refuses: its accounts' roots are sealed under it.
+    pub(crate) async fn adopt(&self, incoming: &[u8]) -> Result<(), String> {
+        let held = self.key.lock().await;
+        let current = match held.as_ref() {
+            Some(key) => Some(Zeroizing::new(key.to_vec())),
+            None => self.store.load().await?,
+        };
+        match current {
+            Some(current) if current.as_slice() == incoming => Ok(()),
+            Some(_) => Err(VAULT_DIFFERS.to_string()),
+            None if incoming.len() != VAULT_KEY_LEN => {
+                Err("a RE-VFS vault key that is not 32 bytes".to_string())
+            }
+            None => self.store.save(Zeroizing::new(incoming.to_vec())).await,
+        }
+    }
 }
+
+/// Why a vault key is not adopted: this agent's accounts are sealed under another one.
+pub(crate) const VAULT_DIFFERS: &str = "this agent already holds a different RE-VFS vault key, so \
+     the other agent's accounts cannot be moved here until their roots are sealed again";
 
 #[cfg(test)]
 mod tests {

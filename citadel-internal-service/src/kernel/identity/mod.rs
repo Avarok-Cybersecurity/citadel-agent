@@ -28,7 +28,7 @@ pub use discovery::HttpsWellKnownFetch;
 pub use discovery::{WellKnownFetch, MAX_WELL_KNOWN_BYTES};
 pub(crate) use sign_challenge::SignRequest;
 pub use sign_gate::SignLimits;
-pub use store::{FsIdentityStore, IdentityStore, MemoryIdentityStore};
+pub use store::{identity_store_for, FsIdentityStore, IdentityStore, MemoryIdentityStore};
 
 use challenge::ChallengeWaiters;
 use citadel_internal_service_types::AccountIdentity;

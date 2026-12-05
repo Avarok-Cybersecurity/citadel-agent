@@ -131,7 +131,7 @@ impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 }
 
-pub(crate) use restore::restore_kept_sessions;
+pub(crate) use restore::{restore_handed_over, restore_kept_sessions};
 
 #[cfg(test)]
 mod tests;

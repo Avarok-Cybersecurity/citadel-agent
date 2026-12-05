@@ -11,6 +11,7 @@ fn valid() -> serde_json::Value {
         "backend": {"kind": "in_memory"},
         "server_certificate": "self_signed_accepted",
         "store_lock_wait_ms": 5000,
+        "role": {"kind": "active", "lease_ttl_ms": 15000},
         "webrtc": "page_host",
         "direct_path": { "probe_interval_ms": 2000, "probe_timeout_ms": 10000, "ack_timeout_ms": 10000 },
     })
@@ -41,6 +42,7 @@ fn every_field_is_required() {
         "backend",
         "server_certificate",
         "store_lock_wait_ms",
+        "role",
         "webrtc",
         "direct_path",
     ] {
@@ -102,6 +104,21 @@ fn stun_servers_are_held_to_the_installed_agents_rules() {
     value["stun_servers"] = json!(["127.0.0.1:25530", "127.0.0.1:25531"]);
     let err = parse(value).unwrap().resolve().unwrap_err();
     assert!(err.starts_with("invalid stun_servers"), "{err}");
+}
+
+#[test]
+fn a_standby_needs_a_browser_store_and_an_active_lease_a_positive_ttl() {
+    let mut standby = valid();
+    standby["role"] = json!({"kind": "standby"});
+    assert!(parse(standby.clone()).unwrap().resolve().is_err());
+    standby["backend"] = json!({"kind": "opfs", "root": "citadel"});
+    assert_eq!(
+        parse(standby).unwrap().resolve().unwrap().role,
+        AgentRole::Standby
+    );
+    let mut zero = valid();
+    zero["role"] = json!({"kind": "active", "lease_ttl_ms": 0});
+    assert!(parse(zero).unwrap().resolve().is_err());
 }
 
 #[test]

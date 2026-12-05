@@ -156,6 +156,20 @@ impl PeerKeyPins {
         Ok(pins)
     }
 
+    /// The whole book as it is saved: what a handover moves (kernel/handover).
+    pub(crate) fn encoded(&self) -> Vec<u8> {
+        self.book.lock().encode()
+    }
+
+    /// Replaces the whole book with one another agent on this device saved, and saves it. A
+    /// book that does not parse is refused and the held one kept.
+    pub(crate) fn replace(&self, bytes: &[u8]) -> Result<(), String> {
+        let book = PinBook::decode(bytes)?;
+        *self.book.lock() = book;
+        self.saved();
+        Ok(())
+    }
+
     fn saved(&self) {
         self.changed.send_modify(|version| *version += 1);
     }

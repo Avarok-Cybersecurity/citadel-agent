@@ -4,18 +4,26 @@
  * InternalServicePayload JSON a loopback WebSocket carries as a text message.
  */
 import type { InPageAgentConfig } from './agent-transport.js';
+import type { InternalServiceRequest } from '../types/InternalServiceRequest.js';
+import type { InternalServiceResponse } from '../types/InternalServiceResponse.js';
 
 export type PageToAgent =
     /** `rtc_port` (a transferred MessagePort) exactly when `config.webrtc` is `page_host`. */
     | { kind: 'start'; config: InPageAgentConfig; rtc_port?: unknown }
-    | { kind: 'frame'; data: string };
+    | { kind: 'frame'; data: string }
+    /** To a standby only: one handover request as a structured-cloned object (BigInt, Uint8Array). */
+    | { kind: 'handover'; request: InternalServiceRequest };
 
 export type AgentToPage =
     | { kind: 'ready' }
     | { kind: 'frame'; data: string }
     | { kind: 'fatal'; reason: string }
     /** Another agent in this origin holds the store; this one never started. */
-    | { kind: 'store_held'; store: string };
+    | { kind: 'store_held'; store: string }
+    /** The installed agent holds an unexpired writer lease; this active agent never started. */
+    | { kind: 'lease_held'; reason: string }
+    /** A standby's answer to `handover`. */
+    | { kind: 'handover'; response: InternalServiceResponse };
 
 /** `message` as an AgentToPage, or `null` when it is not one. */
 export function parseAgentMessage(message: unknown): AgentToPage | null {
@@ -30,6 +38,12 @@ export function parseAgentMessage(message: unknown): AgentToPage | null {
             return typeof m.reason === 'string' ? { kind: 'fatal', reason: m.reason } : null;
         case 'store_held':
             return typeof m.store === 'string' ? { kind: 'store_held', store: m.store } : null;
+        case 'lease_held':
+            return typeof m.reason === 'string' ? { kind: 'lease_held', reason: m.reason } : null;
+        case 'handover':
+            return typeof m.response === 'object' && m.response !== null
+                ? { kind: 'handover', response: m.response as InternalServiceResponse }
+                : null;
         default:
             return null;
     }

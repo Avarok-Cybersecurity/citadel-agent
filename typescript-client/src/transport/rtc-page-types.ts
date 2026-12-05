@@ -6,11 +6,11 @@
  * uses, so the real objects satisfy them and tests can stand in for them.
  */
 
-import type { IceServer } from '../types/IceServer';
+import type { IceServer } from '../types/IceServer.js';
 
 export type WireChannel = 'reliable' | 'unreliable';
 
-/** The bridge carries the agent's configured ICE servers as they are. */
+/** `rtc_wire.rs`'s WireIceServer carries the generated IceServer's fields, field for field. */
 export type WireIceServer = IceServer;
 
 export interface WireCandidate {

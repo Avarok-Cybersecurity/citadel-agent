@@ -31,8 +31,8 @@ pub use usage::REKEYING;
 /// re-key is started): try again after.
 pub const AWAITS_REKEY: &str = "This file is still sealed under the account's previous \
      recovery phrase and is being sealed again under the new one; try again shortly";
-pub(crate) use vault::Vault;
 pub use vault::{vault_for, FsRevfsVault, MemoryRevfsVault, RevfsVaultStore};
+pub(crate) use vault::{Vault, VAULT_DIFFERS};
 
 use crate::kernel::Connection;
 use citadel_sdk::prelude::{NodeRemote, Ratchet, RevfsKey, RevfsKeySource};

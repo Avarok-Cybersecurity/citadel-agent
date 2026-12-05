@@ -1,6 +1,7 @@
 //! The worker's entry point. The worker script (worker/agent-worker.js) queues whatever the
 //! page posts while this module loads, then calls `attach` with that queue; from then on
-//! every message arrives here. The first must be `start`; every later one a `frame`.
+//! every message arrives here. The first must be `start`; every later one a `frame` to an active
+//! agent, or a `handover` request to a standby (citadel-internal-service docs/AGENT-HANDOVER.md).
 
 use crate::config::{AgentConfig, WebRtc};
 use crate::envelope::{AgentToPage, PageToAgent};
@@ -8,7 +9,7 @@ use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::browser_records::BrowserShelf;
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_RECONNECT};
-use citadel_internal_service_types::InternalServicePayload;
+use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use citadel_io::tokio::task::LocalSet;
 use citadel_sdk::prelude::{NoRtcHost, NodeBuilder, RtcHost, StackedRatchet, WasmClientConfig};
@@ -31,8 +32,11 @@ fn scope() -> DedicatedWorkerGlobalScope {
     js_sys::global().unchecked_into()
 }
 
-fn post(message: &AgentToPage) {
-    match serde_wasm_bindgen::to_value(message) {
+/// u64 as BigInt and bytes as Uint8Array, as the page's WASM client hands them over.
+pub(crate) fn post(message: &AgentToPage) {
+    let serializer =
+        serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
+    match serde::Serialize::serialize(message, &serializer) {
         Ok(value) => {
             if let Err(err) = scope().post_message(&value) {
                 web_sys::console::error_2(&"[in-page agent] postMessage failed".into(), &err);
@@ -50,7 +54,13 @@ fn fatal(reason: String) {
 /// What the page's messages feed: before `start`, the receiver waiting for the node.
 struct Agent {
     to_kernel: UnboundedSender<Inbound>,
-    awaiting_start: RefCell<Option<UnboundedReceiver<Inbound>>>,
+    to_standby: UnboundedSender<InternalServiceRequest>,
+    awaiting_start: RefCell<
+        Option<(
+            UnboundedReceiver<Inbound>,
+            UnboundedReceiver<InternalServiceRequest>,
+        )>,
+    >,
 }
 
 impl Agent {
@@ -60,8 +70,8 @@ impl Agent {
         let rtc_port = take_rtc_port(&data);
         match serde_wasm_bindgen::from_value::<PageToAgent>(data) {
             Ok(PageToAgent::Start { config }) => match self.awaiting_start.borrow_mut().take() {
-                Some(from_page) => {
-                    wasm_bindgen_futures::spawn_local(run(config, rtc_port, from_page))
+                Some((from_page, handovers)) => {
+                    wasm_bindgen_futures::spawn_local(run(config, rtc_port, from_page, handovers))
                 }
                 None => fatal("the agent was started twice".into()),
             },
@@ -70,6 +80,14 @@ impl Agent {
                     .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
                 if self.to_kernel.send(payload).is_err() {
                     fatal("the agent's service has stopped".into());
+                }
+            }
+            Ok(PageToAgent::Handover { request }) => {
+                if self.to_standby.send(*request).is_err() {
+                    fatal(
+                        "only a standby answers handover messages; an active agent takes frames"
+                            .into(),
+                    );
                 }
             }
             Err(err) => fatal(format!("a message outside the envelope: {err}")),
@@ -105,9 +123,11 @@ pub fn attach(early: js_sys::Array) {
     crate::console::install(LevelFilter::INFO);
 
     let (to_kernel, from_page) = unbounded_channel();
+    let (to_standby, handovers) = unbounded_channel();
     let agent = Rc::new(Agent {
         to_kernel,
-        awaiting_start: RefCell::new(Some(from_page)),
+        to_standby,
+        awaiting_start: RefCell::new(Some((from_page, handovers))),
     });
     for data in early.iter() {
         agent.receive(data);
@@ -126,9 +146,10 @@ async fn run(
     config: AgentConfig,
     rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
+    handovers: UnboundedReceiver<InternalServiceRequest>,
 ) {
     let served = LocalSet::new()
-        .run_until(serve(config, rtc_port, from_page))
+        .run_until(serve(config, rtc_port, from_page, handovers))
         .await;
     let reason = match served {
         Ok(()) => "the agent's node ended".to_string(),
@@ -141,16 +162,12 @@ async fn serve(
     config: AgentConfig,
     rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
+    handovers: UnboundedReceiver<InternalServiceRequest>,
 ) -> Result<(), String> {
     let config = config.resolve()?;
-    if let Some(lock) = config.store.lock_name() {
-        if !crate::store_lock::hold(&lock, config.store_lock_wait_ms).await? {
-            post(&AgentToPage::StoreHeld { store: lock });
-            // Not an error of this agent's: it never started, and must not report a fatal.
-            return std::future::pending().await;
-        }
-    }
-    let backend = config.store.backend_type();
+    let Some(backend) = crate::worker_role::admit(&config, handovers).await? else {
+        return Ok(());
+    };
     let rtc_host = rtc_host(config.webrtc, rtc_port)?;
     let origin = scope().location().origin();
     let (to_page, mut for_page) = unbounded_channel::<InternalServicePayload>();

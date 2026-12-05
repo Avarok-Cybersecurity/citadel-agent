@@ -62,6 +62,10 @@ pub enum FailureReason {
     /// policy or security keys last changed (SDK code 355). Only signing in again brings the
     /// session back.
     ResumeCredentialRevoked,
+    /// The browser cannot reach this account's server (SDK code 554): the account was made by
+    /// the installed agent over TCP, and its server names no WebSocket URL for browsers. Its
+    /// resume credential is kept, for the installed agent or a server that later names one.
+    NoWebEndpoint,
     /// A reason this build does not know: a newer agent's. Decoded rather than refused, so
     /// the failure it rides on still reaches the page (as "update the page"); an unknown
     /// variant otherwise failed the whole response, and the page waited out a timeout.

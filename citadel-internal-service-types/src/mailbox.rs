@@ -3,6 +3,8 @@
 //! read the messenger's state. A device is its account's CID with the device id it signed in as
 //! (32 lowercase hex characters). Bodies cross as bytes; nothing here is key material.
 
+use crate::plaintext_debug_fmt;
+use custom_debug::Debug;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -91,6 +93,7 @@ pub struct MailboxItem {
     #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
     pub seq: u64,
     #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
+    #[debug(with = plaintext_debug_fmt)]
     #[serde(with = "crate::wire_bytes")]
     pub body: Vec<u8>,
 }

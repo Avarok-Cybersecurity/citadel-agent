@@ -2459,6 +2459,7 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "Array<bigint>"))]
         to: Vec<u64>,
         #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
+        #[debug(with = plaintext_debug_fmt)]
         #[serde(with = "crate::wire_bytes")]
         body: Vec<u8>,
         #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]

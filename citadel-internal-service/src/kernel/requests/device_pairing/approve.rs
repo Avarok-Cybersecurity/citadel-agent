@@ -6,6 +6,7 @@ use crate::kernel::pairing::approve::{self, Sealing};
 use crate::kernel::pairing::codec::{self, AccountBlob, OfferBlob};
 use crate::kernel::pairing::handover;
 use crate::kernel::pairing::pending::{Pairing, Step};
+use crate::kernel::requests::device_identity_publish::publish_identity;
 use crate::kernel::requests::recover_account::label;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_identity::base64url_encode;
@@ -105,6 +106,7 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
             )
             .await?;
             let key = this.account_key(cid)?;
+            publish_identity(this, cid, &key).await?;
             let now = now_s()?;
             let handing = if handover {
                 let standing = this.device_standings()?.get(cid);

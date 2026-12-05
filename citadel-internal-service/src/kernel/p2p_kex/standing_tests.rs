@@ -129,3 +129,25 @@ fn answered_offers_survive_the_encoding() {
     };
     assert!(kept.used_offers.claim(joining.offer(), 101).is_err());
 }
+
+/// The server is given the identity before anything was revoked: an empty list at epoch 0,
+/// signed by the root and kept, so a first revoke is epoch 1. A list already signed is the one
+/// published, unchanged.
+/// Control: make `published_list` return the list without keeping it → `revocations` is None.
+#[test]
+fn the_published_list_is_the_current_one_or_an_empty_one_at_epoch_0() {
+    let identity = identity_with(&[3]);
+    let (kept, list) = identity.published_list(&root()).unwrap();
+    assert_eq!((list.epoch, list.revoked.len()), (0, 0));
+    list.verify(&root().public_key())
+        .expect("signed by the root");
+    assert_eq!(kept.revocations.as_ref(), Some(&list));
+    assert_eq!(kept.revoke(&root(), [3; 16]).unwrap().epoch, 1);
+    let mut revoked = identity_with(&[3]);
+    revoked.revocations = Some(revoked.revoke(&root(), [3; 16]).unwrap());
+    let (unchanged, again) = revoked.published_list(&root()).unwrap();
+    assert_eq!(
+        (unchanged, Some(again)),
+        (revoked.clone(), revoked.revocations)
+    );
+}

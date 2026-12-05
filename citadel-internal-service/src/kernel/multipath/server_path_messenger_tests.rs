@@ -28,6 +28,7 @@ const LIMITS: Limits = Limits {
         max_ms: 60_000,
     },
     outbox_cap: 1024,
+    max_recipients: 64,
     outbox_bytes_cap: 1 << 24,
     inbox_cap: 1024,
     take_batch: 2,

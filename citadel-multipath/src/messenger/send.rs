@@ -50,6 +50,14 @@ pub enum SendError {
     NoDirectory(Cid),
     /// The recipient has no devices to send to.
     NoDevices(Cid),
+    /// A group send named no member.
+    NoRecipients,
+    /// More recipient devices than one send may seal for (`Limits::max_recipients`). Refused
+    /// before any seq is minted.
+    TooManyRecipients {
+        devices: usize,
+        cap: usize,
+    },
     Outbox(OutboxRefusal),
     Crypto(CryptoError),
     State(StateError),
@@ -77,13 +85,42 @@ where
         body: Body<'_>,
         opts: SendOpts,
     ) -> Result<Report, SendError> {
+        self.send_group(&[to], body, opts).await
+    }
+
+    /// The group mailbox (v1): one sealed copy for every device of every member of `to`, under
+    /// one message id, each in its own device's seq stream. All or nothing at the door: a
+    /// member whose devices are unknown or who has none, or more devices than `Limits::max_recipients`, refuses
+    /// the whole send before any seq is minted.
+    pub async fn send_group(
+        &mut self,
+        to: &[Cid],
+        body: Body<'_>,
+        opts: SendOpts,
+    ) -> Result<Report, SendError> {
         let me = self.me;
-        let targets: Vec<DeviceEntry> = match self.directory(to).await {
-            None => return Err(SendError::NoDirectory(to)),
-            Some(set) => set.0.iter().filter(|e| e.device != me).cloned().collect(),
-        };
+        let mut targets: Vec<DeviceEntry> = Vec::new();
+        for cid in to {
+            let Some(set) = self.directory(*cid).await else {
+                return Err(SendError::NoDirectory(*cid));
+            };
+            if !set.0.iter().any(|e| e.device != me) {
+                return Err(SendError::NoDevices(*cid));
+            }
+            for entry in set.0.iter().filter(|e| e.device != me) {
+                if !targets.iter().any(|t| t.device == entry.device) {
+                    targets.push(entry.clone());
+                }
+            }
+        }
         if targets.is_empty() {
-            return Err(SendError::NoDevices(to));
+            return Err(SendError::NoRecipients);
+        }
+        if targets.len() > self.limits.max_recipients {
+            return Err(SendError::TooManyRecipients {
+                devices: targets.len(),
+                cap: self.limits.max_recipients,
+            });
         }
         let weight = body.len() as u64;
         self.outbox

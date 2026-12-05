@@ -41,6 +41,8 @@ pub struct Limits {
     pub retry: RetryPolicy,
     /// Envelopes waiting for an ack, across every recipient device.
     pub outbox_cap: usize,
+    /// Recipient devices one send seals a copy for, across every member of a group.
+    pub max_recipients: usize,
     /// Message bytes those envelopes hold (each copy's plaintext body), across every device.
     pub outbox_bytes_cap: u64,
     /// Envelopes held behind gaps, across every sender device.

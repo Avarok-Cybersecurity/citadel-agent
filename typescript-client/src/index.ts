@@ -20,6 +20,8 @@ export {
     HandoverRefusedError,
 } from './transport/handover.js';
 export type { HandoverPort, HandOverSteps, HandedOver } from './transport/handover.js';
+export { startMirroring } from './transport/mirror-schedule.js';
+export type { MirrorResult, MirrorSchedule, MirrorTimer, Mirroring } from './transport/mirror-schedule.js';
 export { probeAgentStore, requestPersistentStorage, storagePersistence } from './transport/agent-store.js';
 export type { StoragePersistence, StorageProbeSurface, PersistenceSurface, IndexedDbSurface } from './transport/agent-store.js';
 export type {

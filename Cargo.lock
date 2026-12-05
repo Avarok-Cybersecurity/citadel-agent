@@ -947,6 +947,7 @@ dependencies = [
  "citadel_io",
  "citadel_logging",
  "citadel_sdk",
+ "citadel_user",
  "env_logger",
  "futures",
  "futures-util",

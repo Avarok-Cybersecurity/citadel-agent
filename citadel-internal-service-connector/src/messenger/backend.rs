@@ -1,6 +1,6 @@
 pub use crate::messenger::backend_channel::BackendChannel;
 pub use crate::messenger::queue_row::{INBOUND_MESSAGE_PREFIX, OUTBOUND_MESSAGE_PREFIX};
-use crate::messenger::WrappedMessage;
+use crate::messenger::{PeerAddress, WrappedMessage};
 use async_trait::async_trait;
 use citadel_internal_service_types::{
     BatchedResponseData, InternalServiceRequest, InternalServiceResponse, KEY_NOT_FOUND,
@@ -207,7 +207,7 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
 
     async fn clear_message_inbound(
         &self,
-        peer_id: u64,
+        peer_id: PeerAddress,
         message_id: u64,
     ) -> Result<(), BackendError<WrappedMessage>> {
         self.delete_rows(QueueKind::Inbound, peer_id, &[message_id])
@@ -216,7 +216,7 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
 
     async fn clear_message_outbound(
         &self,
-        peer_id: u64,
+        peer_id: PeerAddress,
         message_id: u64,
     ) -> Result<(), BackendError<WrappedMessage>> {
         self.delete_rows(QueueKind::Outbound, peer_id, &[message_id])
@@ -226,7 +226,7 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
     /// One batch of deletes: a cumulative ACK routinely retires a whole window.
     async fn clear_messages_outbound(
         &self,
-        peer_id: u64,
+        peer_id: PeerAddress,
         message_ids: &[u64],
     ) -> Result<(), BackendError<WrappedMessage>> {
         if message_ids.is_empty() {
@@ -276,7 +276,7 @@ impl<C: BackendChannel> Backend<WrappedMessage> for CitadelWorkspaceBackend<C> {
     /// lost row and never a second delivery.
     async fn commit_inbound(
         &self,
-        peer_id: u64,
+        peer_id: PeerAddress,
         message_ids: &[u64],
         values: &[(&str, Vec<u8>)],
     ) -> Result<(), BackendError<WrappedMessage>> {

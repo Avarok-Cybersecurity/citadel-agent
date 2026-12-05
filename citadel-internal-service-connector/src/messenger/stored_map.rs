@@ -27,7 +27,7 @@
 //! quarantines it (keeps the bytes under another key) instead of failing every
 //! send forever. Pure: no I/O here.
 
-use crate::messenger::WrappedMessage;
+use crate::messenger::{PeerAddress, WrappedMessage};
 use citadel_internal_service_types::{
     InternalServicePayload, InternalServiceRequest, InternalServiceResponse, MessageNotification,
 };
@@ -80,17 +80,19 @@ pub(crate) struct StoredMessage {
 impl StoredMessage {
     pub(crate) fn from_wrapped(m: &WrappedMessage) -> Result<Self, String> {
         Ok(StoredMessage {
-            source_id: m.source_id,
-            destination_id: m.destination_id,
+            source_id: m.source_id.cid,
+            destination_id: m.destination_id.cid,
             message_id: m.message_id,
             contents: to_stored(&m.contents)?,
         })
     }
 
+    /// The stored cids as first devices: a row that records devices sets them after
+    /// (`queue_row`).
     pub(crate) fn into_wrapped(self) -> WrappedMessage {
         WrappedMessage {
-            source_id: self.source_id,
-            destination_id: self.destination_id,
+            source_id: PeerAddress::first_device(self.source_id),
+            destination_id: PeerAddress::first_device(self.destination_id),
             message_id: self.message_id,
             contents: from_stored(self.contents),
         }

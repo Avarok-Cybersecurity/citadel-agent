@@ -10,8 +10,8 @@ use super::*;
 /// What ILM queues outbound: a `Message` request from session 7.
 pub(super) fn message(id: u64, to: u64) -> WrappedMessage {
     WrappedMessage {
-        source_id: 7,
-        destination_id: to,
+        source_id: PeerAddress::first_device(7),
+        destination_id: PeerAddress::first_device(to),
         message_id: id,
         contents: citadel_internal_service_types::InternalServicePayload::Request(
             InternalServiceRequest::Message {
@@ -28,8 +28,8 @@ pub(super) fn message(id: u64, to: u64) -> WrappedMessage {
 /// What ILM queues inbound: a `MessageNotification` for session 7.
 pub(super) fn notification(id: u64, from: u64) -> WrappedMessage {
     WrappedMessage {
-        source_id: from,
-        destination_id: 7,
+        source_id: PeerAddress::first_device(from),
+        destination_id: PeerAddress::first_device(7),
         message_id: id,
         contents: citadel_internal_service_types::InternalServicePayload::Response(
             InternalServiceResponse::MessageNotification(
@@ -124,7 +124,7 @@ async fn an_unreadable_queue_is_quarantined_and_the_send_goes_through() {
     let backend = CitadelWorkspaceBackend::with_channel(5, channel.clone());
 
     let mut sent = message(41, 9);
-    sent.source_id = 5;
+    sent.source_id = PeerAddress::first_device(5);
     if let citadel_internal_service_types::InternalServicePayload::Request(
         InternalServiceRequest::Message { cid, .. },
     ) = &mut sent.contents

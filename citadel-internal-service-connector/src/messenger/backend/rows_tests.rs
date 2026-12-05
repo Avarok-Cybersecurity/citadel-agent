@@ -22,7 +22,10 @@ async fn a_store_or_a_clear_touches_only_its_own_row() {
     for id in 1..=3 {
         backend.store_outbound(message(id, 9)).await.unwrap();
     }
-    backend.clear_message_outbound(9, 2).await.unwrap();
+    backend
+        .clear_message_outbound(PeerAddress::first_device(9), 2)
+        .await
+        .unwrap();
     assert_eq!(
         *channel.log.lock(),
         vec![
@@ -49,7 +52,11 @@ async fn a_commit_writes_the_frontier_before_removing_the_rows() {
     channel.log.lock().clear();
 
     backend
-        .commit_inbound(9, &[4], &[("last_delivered", b"f".to_vec())])
+        .commit_inbound(
+            PeerAddress::first_device(9),
+            &[4],
+            &[("last_delivered", b"f".to_vec())],
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -83,7 +90,7 @@ async fn a_rows_queue_time_is_stored_with_it() {
 async fn an_account_lists_only_its_own_rows() {
     let channel = MapChannel::default();
     let mut theirs = message(5, 9);
-    theirs.source_id = 70;
+    theirs.source_id = PeerAddress::first_device(70);
     CitadelWorkspaceBackend::with_channel(70, channel.clone())
         .store_outbound(theirs)
         .await
@@ -113,7 +120,10 @@ async fn a_legacy_queue_is_migrated_to_rows_once() {
     assert!(!channel.store.lock().contains_key("outbound_messages-7"));
     assert!(channel.store.lock().contains_key("outbound_messages-7-9-1"));
 
-    backend.clear_message_outbound(9, 1).await.unwrap();
+    backend
+        .clear_message_outbound(PeerAddress::first_device(9), 1)
+        .await
+        .unwrap();
     assert_eq!(
         ids(&backend.get_pending_outbound().await.unwrap()),
         vec![2],

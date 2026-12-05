@@ -190,6 +190,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// How apps' `citadel.session` servers are discovered, when the binary configured it
     /// (kernel/apps/session); `None` refuses every open as `not_configured`.
     pub(crate) app_sessions: Option<Arc<apps::AppSessionConfig>>,
+    /// The device mailbox's messengers, when the binary configured them (kernel/multipath/live).
+    pub(crate) messengers: Option<Arc<multipath::live::Messengers>>,
     /// The vault each account's RE-VFS seed is sealed under (kernel/revfs_seed), set with the
     /// node's key source; unset, every Connect is refused.
     pub(crate) revfs_vault: Arc<std::sync::OnceLock<revfs_seed::Vault>>,
@@ -244,6 +246,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             apps: self.apps.clone(),
             identity: self.identity.clone(),
             app_sessions: self.app_sessions.clone(),
+            messengers: self.messengers.clone(),
             revfs_vault: self.revfs_vault.clone(),
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
@@ -302,6 +305,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             apps: Default::default(),
             identity: None,
             app_sessions: None,
+            messengers: None,
             revfs_vault: Default::default(),
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
@@ -398,6 +402,16 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
 
     /// Hold apps' `citadel.session`s (kernel/apps/session), discovering their servers by
     /// `config`. It also needs `with_identity` and `with_app_net` (the server's grants).
+    /// Run a device-mailbox messenger for each signed-in session that asks for one, with
+    /// `config`'s limits. Without it every mailbox request is refused as `NotConfigured`.
+    pub fn with_messenger(
+        mut self,
+        config: multipath::live::MessengerConfig,
+    ) -> Result<Self, String> {
+        self.messengers = Some(Arc::new(multipath::live::Messengers::new(config)?));
+        Ok(self)
+    }
+
     pub fn with_app_sessions(mut self, config: apps::AppSessionConfig) -> Self {
         self.app_sessions = Some(Arc::new(config));
         self

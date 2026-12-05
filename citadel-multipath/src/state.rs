@@ -10,31 +10,51 @@ use crate::path::{DeviceKey, DeviceSet, SealedNotice};
 use crate::wire::{Header, SealedEnvelope};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use minicbor::{Decode, Encode};
 
 /// Shared by every device of one account. No key material.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
 pub struct Account {
+    #[n(0)]
     pub devices: DeviceSet,
     /// Each device's mailbox position, acknowledged to the server.
+    #[n(1)]
     pub cursors: BTreeMap<DeviceId, Cursor>,
     /// Last seq assigned, per (this account's sending device, recipient device).
+    #[n(2)]
     pub send_seq: BTreeMap<(DeviceId, DeviceId), Seq>,
     /// Durable delivered frontier, per (this account's receiving device, sender device).
+    #[n(3)]
     pub delivered: BTreeMap<(DeviceId, DeviceId), Seq>,
     /// What the user has read, per (receiving device, sender device).
+    #[n(4)]
     pub read: BTreeMap<(DeviceId, DeviceId), Seq>,
     /// Acks a receiving device owes a sender device, up to this seq, until a path that reaches
     /// the sender sends them: the wake path keeps what it took with only the mailbox.
+    #[n(5)]
     pub owed_acks: BTreeMap<(DeviceId, DeviceId), Seq>,
 }
 
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u64);
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
+pub struct Version(#[n(0)] pub u64);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
 pub struct Versioned<T> {
+    #[n(0)]
     pub version: Version,
+    #[n(1)]
     pub value: T,
+}
+
+impl Versioned<Account> {
+    /// The row a durable `AccountState` keeps, behind the wire's version byte.
+    pub fn to_row(&self) -> Vec<u8> {
+        crate::wire::encode_versioned(self)
+    }
+
+    pub fn from_row(row: &[u8]) -> Result<Self, crate::wire::WireError> {
+        crate::wire::decode_versioned(row)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

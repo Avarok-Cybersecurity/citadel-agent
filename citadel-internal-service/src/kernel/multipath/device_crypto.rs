@@ -7,11 +7,6 @@
 //! the sender account's identity, for the device the header names, not revoked, and its
 //! signature over the header and the plaintext. Pure: keys, identities and randomness come in.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the live messenger seals with it (R5 wiring)")
-)]
-
 use citadel_kem_seal::{Scheme, SEAL_RANDOM_LEN};
 use citadel_multipath::path::{DeviceKey, SealedNotice};
 use citadel_multipath::state::{CryptoError, DeviceCrypto};

@@ -7,14 +7,6 @@
 //! what they meant. A row that does not decode fails the listing: an entry is never dropped,
 //! since a dropped one leaves a gap its recipient waits on forever.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the live messenger keeps its outbox here (R5 wiring)"
-    )
-)]
-
 use crate::kernel::conversations::kv::ConversationKv;
 use citadel_multipath::outbox::{OutboxEntry, OutboxStore};
 use citadel_multipath::{DeviceId, Seq};

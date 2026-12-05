@@ -150,3 +150,16 @@ fn a_row_round_trips_and_another_version_is_refused() {
     assert!(OutboxEntry::from_row(&other).is_err());
     assert!(OutboxEntry::from_row(&row[..row.len() - 1]).is_err());
 }
+
+#[test]
+fn an_account_row_round_trips() {
+    use citadel_multipath::state::{Account, Version, Versioned};
+    let mut account = Account::default();
+    account.send_seq.insert((A, B), Seq(4));
+    account.delivered.insert((B, A), Seq(2));
+    let row = Versioned {
+        version: Version(9),
+        value: account,
+    };
+    assert_eq!(Versioned::from_row(&row.to_row()), Ok(row));
+}

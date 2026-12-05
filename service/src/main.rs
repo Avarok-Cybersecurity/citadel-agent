@@ -58,7 +58,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         SERVER_CERTIFICATE,
     )
     .await?
-    .with_supervisor(citadel_internal_service::AGENT_SUPERVISOR);
+    .with_supervisor(citadel_internal_service::AGENT_SUPERVISOR)
+    .with_messenger(citadel_internal_service::AGENT_MESSENGER)?;
 
     // Resolve the SDK backend from CLI + env (env takes precedence so docker
     // operators can flip backends without rebuilding). `filesystem` is required

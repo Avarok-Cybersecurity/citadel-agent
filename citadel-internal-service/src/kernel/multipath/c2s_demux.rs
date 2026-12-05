@@ -150,10 +150,6 @@ pub(crate) fn session_server_path<K: Clock>(
 
 impl<T, R: citadel_sdk::prelude::Ratchet> crate::kernel::CitadelWorkspaceService<T, R> {
     /// Session `cid`'s server path over its C2S link, replacing any attached before.
-    #[expect(
-        dead_code,
-        reason = "its owner, a session's messenger, needs per-device keys (R5)"
-    )]
     pub(crate) fn session_server_path<K: Clock>(&self, cid: u64, clock: K) -> SessionServerPath<K> {
         let links = Arc::new(crate::kernel::server_link::ServerLinks::new(
             self.server_connection_map.clone(),

@@ -202,3 +202,40 @@ fn a_refused_read_is_answered_rather_than_dropped() {
         assert!(refusal_response(&command, Uuid::new_v4(), REFUSED).is_some());
     }
 }
+
+/// A mailbox request for a session this connection does not hold is answered, as a
+/// `MailboxFailure` carrying the request id, not left to time out.
+#[test]
+fn a_refused_mailbox_request_is_answered_with_its_own_request_id() {
+    let request_id = Uuid::new_v4();
+    let mine = Uuid::new_v4();
+    let cid = 7;
+    let requests = [
+        InternalServiceRequest::MailboxSend {
+            request_id,
+            cid,
+            to: vec![8],
+            body: vec![1],
+            ttl_ms: None,
+        },
+        InternalServiceRequest::MailboxTake { request_id, cid },
+        InternalServiceRequest::MailboxCommit {
+            request_id,
+            cid,
+            through: vec![],
+        },
+        InternalServiceRequest::GetMailboxState { request_id, cid },
+    ];
+    for command in requests {
+        let result = refusal_response(&command, mine, REFUSED)
+            .unwrap_or_else(|| panic!("no response for {command:?}"));
+        assert_eq!(result.uuid, mine);
+        match result.response {
+            InternalServiceResponse::MailboxFailure(f) => {
+                assert_eq!((f.request_id, f.cid), (Some(request_id), cid));
+                assert_eq!(f.message, REFUSED);
+            }
+            other => panic!("wrong response shape: {other:?}"),
+        }
+    }
+}

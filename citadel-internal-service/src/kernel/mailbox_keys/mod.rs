@@ -141,10 +141,6 @@ impl MailboxKeys {
     }
 
     /// `cid`'s secret key, what opens what was sealed to its public one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the live messenger opens with it (R5 wiring)")
-    )]
     pub(crate) async fn secret(&self, cid: u64) -> Option<Zeroizing<Vec<u8>>> {
         self.record(cid)
             .await

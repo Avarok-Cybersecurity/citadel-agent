@@ -18,6 +18,7 @@ pub use stun::StunServers;
 #[cfg(not(target_arch = "wasm32"))]
 pub use updater::UpdaterConfig;
 
+pub use kernel::multipath::{MessengerConfig, AGENT_MESSENGER};
 pub use kernel::reconnect::policy::{ReconnectPolicy, SERVER_RECONNECT};
 pub use kernel::reconnect::LOG_TARGET as RECONNECT_LOG_TARGET;
 pub use kernel::supervisor::{Backoff, SupervisorPolicy, AGENT_SUPERVISOR};

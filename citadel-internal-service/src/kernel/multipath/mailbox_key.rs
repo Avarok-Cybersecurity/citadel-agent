@@ -16,10 +16,6 @@ use citadel_user::device_cert_mailbox::PublishedMailboxKey;
 
 /// `mailbox_key`, signed by `signing_key` as `signed_in_as` (module docs), and the standing to
 /// keep when a root issued its own certificate for it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the live messenger publishes it (R5)")
-)]
 pub(crate) fn published_mailbox_key(
     standing: Option<&Standing>,
     signing_key: &AccountSigningKey,

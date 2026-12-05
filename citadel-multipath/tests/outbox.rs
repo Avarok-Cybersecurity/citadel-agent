@@ -41,12 +41,13 @@ fn entry(to: DeviceId, seq: u64, expires_at: Option<u64>) -> OutboxEntry {
         expiry,
         next_try: Instant(0),
         attempts: 0,
+        weight: 10,
     }
 }
 
 #[test]
 fn an_ack_retires_everything_it_covers_for_that_device_only() {
-    let mut outbox = Outbox::new(16);
+    let mut outbox = Outbox::new(16, 1 << 20);
     for seq in 1..=3 {
         outbox.insert(entry(B, seq, None)).unwrap();
     }
@@ -62,7 +63,7 @@ fn an_ack_retires_everything_it_covers_for_that_device_only() {
 
 #[test]
 fn nothing_at_or_below_the_acked_frontier_is_ever_pending_again() {
-    let mut outbox = Outbox::new(16);
+    let mut outbox = Outbox::new(16, 1 << 20);
     outbox.insert(entry(B, 1, None)).unwrap();
     outbox.insert(entry(B, 2, None)).unwrap();
     outbox.ack(B, Seq(2));
@@ -80,7 +81,7 @@ fn nothing_at_or_below_the_acked_frontier_is_ever_pending_again() {
 
 #[test]
 fn the_outbox_cap_is_total_across_devices() {
-    let mut outbox = Outbox::new(2);
+    let mut outbox = Outbox::new(2, 1 << 20);
     outbox.insert(entry(A, 1, None)).unwrap();
     outbox.insert(entry(B, 1, None)).unwrap();
     assert_eq!(
@@ -91,7 +92,7 @@ fn the_outbox_cap_is_total_across_devices() {
 
 #[test]
 fn an_expired_entry_becomes_its_tombstone_and_stays_until_acked() {
-    let mut outbox = Outbox::new(16);
+    let mut outbox = Outbox::new(16, 1 << 20);
     outbox.insert(entry(B, 1, Some(100))).unwrap();
     outbox.insert(entry(B, 2, None)).unwrap();
     assert!(outbox.expire(Instant(99)).is_empty());
@@ -111,4 +112,41 @@ fn an_expired_entry_becomes_its_tombstone_and_stays_until_acked() {
     );
     assert!(outbox.expire(Instant(10_000)).is_empty(), "expires once");
     assert_eq!(outbox.ack(B, Seq(1)).len(), 1);
+}
+
+#[test]
+fn the_byte_cap_is_total_and_frees_with_acks_and_expiry() {
+    let mut outbox = Outbox::new(16, 25);
+    outbox.insert(entry(A, 1, None)).unwrap();
+    outbox.insert(entry(B, 1, Some(5))).unwrap();
+    assert_eq!(
+        outbox.room_for(1, 10),
+        Err(OutboxRefusal::BytesFull { cap: 25 })
+    );
+    assert_eq!(
+        outbox.insert(entry(B, 2, None)),
+        Err(OutboxRefusal::BytesFull { cap: 25 })
+    );
+    assert_eq!(
+        outbox.insert(entry(B, 1, Some(5))),
+        Ok(()),
+        "the same row again holds no more"
+    );
+    assert_eq!(outbox.bytes(), 20);
+    let _ = outbox.expire(Instant(5));
+    assert_eq!(outbox.bytes(), 10, "a tombstone holds no message bytes");
+    let _ = outbox.ack(A, Seq(1));
+    assert_eq!(outbox.bytes(), 0);
+    assert_eq!(outbox.room_for(2, 25), Ok(()));
+    assert_eq!(outbox.room_for(17, 0), Err(OutboxRefusal::Full { cap: 16 }));
+}
+
+#[test]
+fn a_row_round_trips_and_another_version_is_refused() {
+    let row = entry(B, 3, Some(7)).to_row();
+    assert_eq!(OutboxEntry::from_row(&row), Ok(entry(B, 3, Some(7))));
+    let mut other = row.clone();
+    other[0] = 9;
+    assert!(OutboxEntry::from_row(&other).is_err());
+    assert!(OutboxEntry::from_row(&row[..row.len() - 1]).is_err());
 }

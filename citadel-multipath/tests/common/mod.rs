@@ -27,6 +27,7 @@ pub const LIMITS: Limits = Limits {
         max_ms: 400,
     },
     outbox_cap: 10_000,
+    outbox_bytes_cap: 1 << 30,
     inbox_cap: 10_000,
     take_batch: 16,
     commit_attempts: 8,

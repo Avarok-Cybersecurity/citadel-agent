@@ -84,7 +84,15 @@ pub(super) fn connect(
     server: &Rc<TestService>,
     device: DeviceId,
 ) -> C2sServerPath<Link, IoSleeper> {
-    let (client, mut at_server, _) = linked();
+    connect_with_health(server, device).0
+}
+
+/// `connect`, and the link's health, which a test can turn down.
+pub(super) fn connect_with_health(
+    server: &Rc<TestService>,
+    device: DeviceId,
+) -> (C2sServerPath<Link, IoSleeper>, super::tests::Health) {
+    let (client, mut at_server, health) = linked();
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<u8>>();
     server.router.0.borrow_mut().insert(device, tx);
     let server = server.clone();
@@ -104,7 +112,7 @@ pub(super) fn connect(
         }
         server.router.0.borrow_mut().remove(&device);
     });
-    C2sServerPath::new(client, TEST_BACKOFF, IoSleeper)
+    (C2sServerPath::new(client, TEST_BACKOFF, IoSleeper), health)
 }
 
 pub(super) async fn local<F: std::future::Future<Output = ()>>(test: F) {

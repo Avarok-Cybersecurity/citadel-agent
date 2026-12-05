@@ -41,6 +41,8 @@ pub struct Limits {
     pub retry: RetryPolicy,
     /// Envelopes waiting for an ack, across every recipient device.
     pub outbox_cap: usize,
+    /// Message bytes those envelopes hold (each copy's plaintext body), across every device.
+    pub outbox_bytes_cap: u64,
     /// Envelopes held behind gaps, across every sender device.
     pub inbox_cap: usize,
     /// Items asked for per mailbox `take`.
@@ -116,7 +118,7 @@ where
             .filter(|((to, _), _)| *to == me)
             .map(|((_, from), seq)| (*from, *seq));
         let inbox = Inbox::new(limits.inbox_cap, frontiers);
-        let mut outbox = Outbox::new(limits.outbox_cap);
+        let mut outbox = Outbox::new(limits.outbox_cap, limits.outbox_bytes_cap);
         for entry in store.list().await.map_err(OpenError::Store)? {
             // A resumed outbox larger than the cap is kept whole: dropping any
             // of it would leave a gap the recipient waits on forever.
@@ -168,6 +170,12 @@ where
     pub fn add_peer(&mut self, path: P) {
         let now = self.env.now();
         self.peers.insert(path.device(), path);
+        self.outbox.wake_all(now);
+    }
+
+    /// The server path came back: everything waiting is due now, not at its backed-off time.
+    pub fn server_reconnected(&mut self) {
+        let now = self.env.now();
         self.outbox.wake_all(now);
     }
 

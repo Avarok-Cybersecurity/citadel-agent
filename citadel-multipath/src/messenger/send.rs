@@ -85,11 +85,10 @@ where
         if targets.is_empty() {
             return Err(SendError::NoDevices(to));
         }
-        if !self.outbox.has_room_for(targets.len()) {
-            return Err(SendError::Outbox(OutboxRefusal::Full {
-                cap: self.limits.outbox_cap,
-            }));
-        }
+        let weight = body.len() as u64;
+        self.outbox
+            .room_for(targets.len(), weight.saturating_mul(targets.len() as u64))
+            .map_err(SendError::Outbox)?;
         let seqs = self.mint_seqs(&targets).await?;
         let id = self.env.message_id();
         let now = self.env.now();
@@ -131,6 +130,7 @@ where
                 expiry,
                 next_try: now,
                 attempts: 0,
+                weight,
             });
         }
         let mut not_durable = None;

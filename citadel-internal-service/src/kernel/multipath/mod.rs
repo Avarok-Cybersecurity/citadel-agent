@@ -9,12 +9,15 @@ mod c2s_demux;
 mod channel_link;
 pub(crate) mod device_crypto;
 mod mailbox_key;
+mod outbox_store;
 mod rate_limited;
 mod sdk;
 mod server_path;
 
 #[cfg(test)]
 mod c2s_demux_tests;
+#[cfg(test)]
+mod outbox_store_tests;
 #[cfg(test)]
 mod rate_limited_tests;
 #[cfg(test)]

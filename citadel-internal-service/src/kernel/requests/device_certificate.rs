@@ -3,7 +3,6 @@
 //! root vouching for its own device's wake key.
 
 use crate::kernel::p2p_kex::wake;
-use crate::kernel::requests::device_pairing::approve::fresh_device_id;
 use crate::kernel::requests::device_pairing::now_s;
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::CitadelWorkspaceService;
@@ -54,11 +53,10 @@ async fn answer<T, R: Ratchet>(
         } => {
             let wake_key = wake::wake_key(&wake_key_b64)?;
             let key = this.account_key(cid)?;
-            let (fresh_id, now) = (fresh_device_id()?, now_s()?);
+            let now = now_s()?;
             let certificate = standings
                 .change(cid, |standing| {
-                    let (next, certificate) =
-                        wake::certify(standing, &key, &wake_key, fresh_id, now)?;
+                    let (next, certificate) = wake::certify(standing, &key, &wake_key, now)?;
                     Ok::<_, String>((next, certificate))
                 })
                 .await?;

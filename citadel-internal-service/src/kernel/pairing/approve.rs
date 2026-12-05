@@ -9,7 +9,7 @@
 
 use super::codec::{self, AccountBlob, OfferBlob};
 use crate::kernel::p2p_kex::standing::{ApprovedDevice, IdentityStanding, Standing};
-use citadel_sdk::prelude::device_cert::{DeviceCertificate, DeviceId};
+use citadel_sdk::prelude::device_cert::{DeviceCertificate, DeviceId, FIRST_DEVICE};
 use citadel_sdk::prelude::device_pairing::{ApproverPairing, ConfirmedApproval, PairingCode};
 use citadel_sdk::prelude::AccountSigningKey;
 
@@ -21,17 +21,16 @@ pub(crate) const ONLY_THE_PRIMARY: &str =
     "only the primary device, which holds the account's identity, can approve a device";
 
 /// Answers `offer`: the next standing (the offer claimed) and the pairing. An account with no
-/// standing here is its first device, and becomes the root with `fresh_id` as its device id.
+/// standing here is its first device, and becomes the root as `FIRST_DEVICE`.
 pub(crate) fn begin(
     standing: Option<&Standing>,
     key: &AccountSigningKey,
     code: &PairingCode,
     offer: OfferBlob,
-    fresh_id: DeviceId,
     now_s: u64,
 ) -> Result<(Standing, ApproverPairing), String> {
     let mut identity = match standing {
-        None => IdentityStanding::first_device(fresh_id),
+        None => IdentityStanding::first_device(FIRST_DEVICE),
         Some(Standing::Identity(identity)) => identity.clone(),
         Some(Standing::Certified(_)) => return Err(ONLY_THE_PRIMARY.into()),
     };

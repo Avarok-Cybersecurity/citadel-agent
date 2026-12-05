@@ -43,7 +43,7 @@ pub(crate) fn answered(
     )
     .unwrap();
     let code = joining.code();
-    let (next, pairing) = begin(standing, &root(), &code, offer, [0xAA; 16], NOW).unwrap();
+    let (next, pairing) = begin(standing, &root(), &code, offer, NOW).unwrap();
     let heard = joining.receive_hello(pairing.hello()).unwrap();
     assert_eq!(heard.short_code(), pairing.short_code());
     (heard.confirm(), pairing.confirm(), next)
@@ -69,7 +69,10 @@ fn a_sealed_grant_makes_the_new_device_a_certified_device_of_the_root() {
     let Standing::Identity(identity) = &standing else {
         panic!("the approver stays the root")
     };
-    assert_eq!(identity.device_id, [0xAA; 16]);
+    assert_eq!(
+        identity.device_id, FIRST_DEVICE,
+        "a root with no standing is the first device"
+    );
     assert_eq!(identity.devices.len(), 1);
     assert_eq!(identity.devices[0].certificate.device_id, device_id);
     assert_eq!(identity.devices[0].certificate.wake_key_digest, Some(WAKE));
@@ -101,8 +104,8 @@ fn an_offer_is_answered_once() {
     )
     .unwrap();
     let code = joining.code();
-    let (next, _) = begin(None, &root(), &code, offer.clone(), [0xAA; 16], NOW).unwrap();
-    let replayed = begin(Some(&next), &root(), &code, offer, [0xAA; 16], NOW);
+    let (next, _) = begin(None, &root(), &code, offer.clone(), NOW).unwrap();
+    let replayed = begin(Some(&next), &root(), &code, offer, NOW);
     assert!(replayed.err().is_some_and(|why| why.contains("refused")));
 }
 
@@ -122,7 +125,7 @@ fn an_offer_that_is_not_the_scanned_code_is_refused() {
         NOW,
     )
     .unwrap();
-    assert!(begin(None, &root(), &joining.code(), other, [0xAA; 16], NOW).is_err());
+    assert!(begin(None, &root(), &joining.code(), other, NOW).is_err());
 }
 
 #[test]
@@ -137,14 +140,7 @@ fn a_certified_device_approves_nothing() {
         NOW,
     )
     .unwrap();
-    let refused = begin(
-        Some(&certified),
-        &root(),
-        &joining.code(),
-        offer,
-        [1; 16],
-        NOW,
-    );
+    let refused = begin(Some(&certified), &root(), &joining.code(), offer, NOW);
     assert_eq!(refused.err(), Some(ONLY_THE_PRIMARY.to_string()));
 }
 

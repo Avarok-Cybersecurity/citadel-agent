@@ -12,7 +12,7 @@
 
 use super::standing::{IdentityStanding, Standing};
 use citadel_identity::{base64url_decode, base64url_encode};
-use citadel_sdk::prelude::device_cert::{DeviceCertificate, DeviceId};
+use citadel_sdk::prelude::device_cert::{DeviceCertificate, FIRST_DEVICE};
 use citadel_sdk::prelude::AccountSigningKey;
 use citadel_user::device_cert_wake::wake_key_digest;
 
@@ -48,16 +48,15 @@ pub(crate) fn offered_digest(text: Option<&str>) -> Result<Option<[u8; 32]>, Str
 }
 
 /// The root re-issues its own certificate for this device, vouching for `wake_key`. An account
-/// with no standing here is its first device, and becomes the root with `fresh_id` as its id.
+/// with no standing here is its first device, and becomes the root as `FIRST_DEVICE`.
 pub(crate) fn certify(
     standing: Option<&Standing>,
     root: &AccountSigningKey,
     wake_key: &[u8],
-    fresh_id: DeviceId,
     now_s: u64,
 ) -> Result<(Standing, DeviceCertificate), String> {
     let mut identity = match standing {
-        None => IdentityStanding::first_device(fresh_id),
+        None => IdentityStanding::first_device(FIRST_DEVICE),
         Some(Standing::Identity(identity)) => identity.clone(),
         Some(Standing::Certified(_)) => return Err(ONLY_THE_PRIMARY.into()),
     };

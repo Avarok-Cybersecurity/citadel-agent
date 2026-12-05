@@ -39,12 +39,11 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
             let offer: OfferBlob = codec::decode_b64(&offer_b64, "offer")?;
             let device_label = label(&offer.label)?;
             let key = this.account_key(cid)?;
-            let fresh_id = fresh_device_id()?;
             let now = now_s()?;
             let pairing = this
                 .device_standings()?
                 .change(cid, |standing| {
-                    approve::begin(standing, &key, &code, offer, fresh_id, now)
+                    approve::begin(standing, &key, &code, offer, now)
                 })
                 .await?;
             let short_code = pairing.short_code().to_string();
@@ -208,10 +207,4 @@ async fn account_for<T: IOInterface + Sync, R: Ratchet>(
         revfs_roots: revfs_roots.to_vec(),
         handover: None,
     })
-}
-
-pub(crate) fn fresh_device_id() -> Result<DeviceId, String> {
-    let mut id = DeviceId::default();
-    getrandom::fill(&mut id).map_err(|err| format!("no OS randomness for a device id: {err}"))?;
-    Ok(id)
 }

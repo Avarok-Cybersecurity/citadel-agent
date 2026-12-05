@@ -64,8 +64,7 @@ fn only_the_roots_proof_for_this_pairing_and_device_completes_a_handover() {
 #[test]
 fn the_old_primary_keeps_its_certified_wake_key() {
     let wake = vec![0x44; crate::kernel::p2p_kex::wake::WAKE_KEY_LEN];
-    let (standing, _) =
-        crate::kernel::p2p_kex::wake::certify(None, &root(), &wake, [0xAA; 16], 5).unwrap();
+    let (standing, _) = crate::kernel::p2p_kex::wake::certify(None, &root(), &wake, 5).unwrap();
     let fresh = AccountSigningKey::from_seed([3; 32]);
     let (_, handing) = prepare(Some(&standing), &root(), fresh, "laptop".into(), 9).unwrap();
     assert_eq!(

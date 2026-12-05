@@ -17,6 +17,8 @@ mod c2s_demux_tests;
 #[cfg(test)]
 mod rate_limited_tests;
 #[cfg(test)]
+mod server_path_key_size_tests;
+#[cfg(test)]
 mod server_path_messenger_tests;
 #[cfg(test)]
 mod server_path_tests;

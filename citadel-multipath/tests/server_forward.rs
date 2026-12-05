@@ -9,7 +9,7 @@ use citadel_multipath::server::{
 };
 use citadel_multipath::{Cid, Cursor};
 use futures::executor::block_on;
-use server::{dev, env, Server, Told, ROOMY};
+use server::{dev, env, Server, Told, MAX_KEY_BYTES, ROOMY};
 
 fn answer(frame: ServerFrame) -> Result<Answer, Refusal> {
     match frame {
@@ -176,11 +176,11 @@ fn the_directory_lists_published_keys_with_presence() {
 fn a_key_over_the_servers_bound_is_refused() {
     let mut s = Server::new(ROOMY);
     let op = Op::Publish {
-        key: DeviceKey(vec![0; 65]),
+        key: DeviceKey(vec![2; MAX_KEY_BYTES as usize + 1]),
     };
     assert_eq!(
         answer(s.call(dev(2), op)),
-        Err(Refusal::KeyTooLarge { max: 64 })
+        Err(Refusal::KeyTooLarge { max: MAX_KEY_BYTES })
     );
 }
 

@@ -40,6 +40,10 @@ pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
     attempts: 3,
 };
 
+/// What every server is configured with (kernel.toml, the tenant config): a published
+/// ML-KEM-768 mailbox key is at most 9851 bytes (`mailbox_key`).
+pub(super) const MAX_KEY_BYTES: u64 = 12 * 1024;
+
 pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock, AnyKey>;
 
 /// Test values: one cap low enough for the quota case to reach.
@@ -60,7 +64,7 @@ pub(super) fn service(device_items: u64) -> Rc<TestService> {
         clock: MemClock::default(),
         limits: MailboxLimits {
             max_ttl_ms: 60_000,
-            max_key_bytes: 1024,
+            max_key_bytes: MAX_KEY_BYTES,
             max_take: 64,
             quota,
         },

@@ -6,7 +6,7 @@ use super::server::MemServerPath;
 use crate::ids::{Cid, Cursor, DeviceId, Ttl};
 use crate::messenger::Clock;
 use crate::path::{
-    Batch, Deposit, DeviceEntry, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox,
+    Batch, Deposit, DeviceEntry, DeviceSet, Directory, ForwardOutcome, Forwarder, Listing, Mailbox,
 };
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
@@ -43,7 +43,8 @@ impl Forwarder for MemServerPath {
 impl Directory for MemServerPath {
     type Error = MemError;
 
-    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, MemError> {
+    /// No revocation list: the memory server keeps none.
+    async fn devices(&mut self, cid: Cid) -> Result<Listing, MemError> {
         self.up()?;
         let state = self.server.0.borrow();
         let found = state.mailbox.0.borrow().devices(cid);
@@ -55,7 +56,10 @@ impl Directory for MemServerPath {
                 _ => Presence::Offline,
             },
         });
-        Ok(DeviceSet(entries.collect()))
+        Ok(Listing {
+            devices: DeviceSet(entries.collect()),
+            revocations: None,
+        })
     }
 }
 

@@ -23,6 +23,7 @@ differing:
 | RE-VFS vault key | `revfs-vault/revfs-vault.key` | `revfs-vault.key` |
 | identity | `identity/identity.json` | `identity.json` |
 | kept sessions | memory only (kernel/resume) | `sessions/<cid>.session` |
+| mailbox key pairs | `mailbox-keys/mailbox-keys.bin` | `mailbox-keys.bin` |
 | handover manifest | `handover/handover.json` (new) | `handover.json` (new) |
 
 Nothing existing moves. An installed agent with no manifest reads as "lease generation 0, no
@@ -30,7 +31,10 @@ stamps", and the first export stamps what it finds (migration test:
 `handover::tests::an_existing_install_exports_without_a_manifest`).
 
 Handover never copies paths. It moves typed records (`AccountRecordKey`): an account by CID,
-a kept session by CID, the identity, the pins, the vault key. A request cannot name a file.
+a kept session by CID, an account's mailbox key pair by CID, the identity, the pins, the vault
+key. A request cannot name a file. The mailbox key pair is this device's: it moves between the
+device's two agents with its account and never to another device, which makes its own when it
+enrols (kernel/mailbox_keys).
 
 ## 2. One writer at a time: the writer lease
 

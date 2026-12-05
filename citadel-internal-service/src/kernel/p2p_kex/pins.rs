@@ -93,6 +93,17 @@ pub fn device_standing_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKe
     )
 }
 
+/// Where this device's mailbox key pairs are kept (kernel/mailbox_keys): `<data dir>/mailbox-keys`,
+/// by the same rule as pins.
+pub fn mailbox_key_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>, String> {
+    record_store_for(
+        backend,
+        "mailbox-keys",
+        "mailbox-keys.bin",
+        "mailbox-keys.bin.tmp",
+    )
+}
+
 #[cfg_attr(target_family = "wasm", allow(unused_variables))]
 fn record_store_for(
     backend: &BackendType,
@@ -227,3 +238,6 @@ impl PeerKeyPins {
         Ok(accepted)
     }
 }
+
+#[path = "pins_revocations.rs"]
+mod revocations;

@@ -158,4 +158,8 @@ impl crate::server::KeyVerifier for AnyKey {
     ) -> Result<(), alloc::string::String> {
         Ok(())
     }
+    /// Serves no revocation list: an account here never published one.
+    async fn revocations(&self, _: crate::ids::Cid) -> Option<crate::path::SignedRevocations> {
+        None
+    }
 }

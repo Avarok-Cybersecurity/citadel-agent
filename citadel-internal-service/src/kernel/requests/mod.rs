@@ -325,6 +325,14 @@ where
             account_devices::handle(this, uuid, command).await
         }
 
+        InternalServiceRequest::MailboxSend { .. }
+        | InternalServiceRequest::MailboxTake { .. }
+        | InternalServiceRequest::MailboxCommit { .. }
+        | InternalServiceRequest::GetMailboxState { .. } => this
+            .mailbox_answer(command)
+            .await
+            .map(|response| HandledRequestResult { response, uuid }),
+
         InternalServiceRequest::GetDeviceCertificate { .. }
         | InternalServiceRequest::CertifyWakeKey { .. } => {
             device_certificate::handle(this, uuid, command).await
@@ -834,6 +842,9 @@ fn refusal_response(
     message: &str,
 ) -> Option<HandledRequestResult> {
     if let Some(response) = conversation::refusal(command, message) {
+        return Some(HandledRequestResult { response, uuid });
+    }
+    if let Some(response) = crate::kernel::multipath::live::refusal(command, message) {
         return Some(HandledRequestResult { response, uuid });
     }
     let response = match command {

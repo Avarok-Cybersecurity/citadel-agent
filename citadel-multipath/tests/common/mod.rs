@@ -27,6 +27,8 @@ pub const LIMITS: Limits = Limits {
         max_ms: 400,
     },
     outbox_cap: 10_000,
+    max_recipients: 1024,
+    outbox_bytes_cap: 1 << 30,
     inbox_cap: 10_000,
     take_batch: 16,
     commit_attempts: 8,
@@ -69,6 +71,8 @@ pub struct World {
     pub auto_commit: bool,
     /// Bumped per (re)start, so a restarted device never reuses a message id.
     incarnation: u32,
+    /// What each device added from now on opens with (`LIMITS` unless a test narrows it).
+    pub limits: Limits,
 }
 
 impl World {
@@ -86,6 +90,7 @@ impl World {
             delivered: BTreeMap::new(),
             auto_commit: true,
             incarnation: 0,
+            limits: LIMITS,
         }
     }
 
@@ -96,7 +101,7 @@ impl World {
         self.incarnation += 1;
         let env = MemEnv::new(self.clock.clone(), self.incarnation);
         let node = block_on(Messenger::open(
-            LIMITS,
+            self.limits,
             path,
             account,
             TestCrypto(device),

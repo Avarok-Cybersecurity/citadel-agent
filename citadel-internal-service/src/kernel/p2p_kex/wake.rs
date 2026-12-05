@@ -77,13 +77,6 @@ pub(crate) fn certify(
 /// published under (`multipath::mailbox_key`). A certified device has the one its root made; a
 /// root that never certified a wake key issues one for itself now, vouching for no wake key, and
 /// returns the standing to keep. Only the root issues, and only for the device it signed in as.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "reached through mailbox_key, which the live messenger calls (R5)"
-    )
-)]
 pub(crate) fn own_certificate_or_issue(
     standing: Option<&Standing>,
     root: &AccountSigningKey,

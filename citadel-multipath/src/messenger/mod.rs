@@ -8,6 +8,7 @@
 mod ack;
 mod dispatch;
 mod notice;
+mod outcome;
 mod recv;
 mod send;
 mod tick;
@@ -20,7 +21,7 @@ pub use tick::Event;
 use crate::ids::{Cid, Cursor, DeviceId, Instant, MessageId, Seq};
 use crate::inbox::Inbox;
 use crate::outbox::{Outbox, OutboxStore, RetryPolicy};
-use crate::path::{DeviceSet, PeerPath};
+use crate::path::{Listing, PeerPath};
 use crate::state::{Account, AccountState, DeviceCrypto, StateError, Versioned};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -41,6 +42,10 @@ pub struct Limits {
     pub retry: RetryPolicy,
     /// Envelopes waiting for an ack, across every recipient device.
     pub outbox_cap: usize,
+    /// Recipient devices one send seals a copy for, across every member of a group.
+    pub max_recipients: usize,
+    /// Message bytes those envelopes hold (each copy's plaintext body), across every device.
+    pub outbox_bytes_cap: u64,
     /// Envelopes held behind gaps, across every sender device.
     pub inbox_cap: usize,
     /// Items asked for per mailbox `take`.
@@ -68,7 +73,7 @@ pub struct Messenger<S, P, A, C, K, O> {
     store: O,
     outbox: Outbox,
     inbox: Inbox,
-    directory: BTreeMap<Cid, DeviceSet>,
+    directory: BTreeMap<Cid, Listing>,
     /// Mailbox items taken but not yet acked to the server, and what each waits on.
     taken: BTreeMap<Cursor, Waits>,
     mailbox_acked: Cursor,
@@ -116,7 +121,7 @@ where
             .filter(|((to, _), _)| *to == me)
             .map(|((_, from), seq)| (*from, *seq));
         let inbox = Inbox::new(limits.inbox_cap, frontiers);
-        let mut outbox = Outbox::new(limits.outbox_cap);
+        let mut outbox = Outbox::new(limits.outbox_cap, limits.outbox_bytes_cap);
         for entry in store.list().await.map_err(OpenError::Store)? {
             // A resumed outbox larger than the cap is kept whole: dropping any
             // of it would leave a gap the recipient waits on forever.
@@ -168,6 +173,12 @@ where
     pub fn add_peer(&mut self, path: P) {
         let now = self.env.now();
         self.peers.insert(path.device(), path);
+        self.outbox.wake_all(now);
+    }
+
+    /// The server path came back: everything waiting is due now, not at its backed-off time.
+    pub fn server_reconnected(&mut self) {
+        let now = self.env.now();
         self.outbox.wake_all(now);
     }
 

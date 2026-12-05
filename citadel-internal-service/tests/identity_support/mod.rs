@@ -12,6 +12,7 @@ use citadel_internal_service::kernel::identity::{
 };
 use citadel_internal_service::kernel::p2p_kex::{KexStores, MemoryPeerKeyStore, PeerKeyStore};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
+use citadel_internal_service::MessengerConfig;
 use citadel_internal_service_connector::connector::{InternalServiceConnector, WrappedSink};
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;
 use citadel_internal_service_test_common as common;
@@ -158,13 +159,25 @@ pub async fn spawn_identity_agent_pinning(
     pins: Arc<dyn PeerKeyStore>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
     let standings = Arc::new(MemoryPeerKeyStore::default());
-    spawn_identity_agent_with(store, KexStores { pins, standings }).await
+    let mailbox_keys = Arc::new(MemoryPeerKeyStore::default());
+    spawn_identity_agent_with(
+        store,
+        KexStores {
+            pins,
+            standings,
+            mailbox_keys,
+        },
+        None,
+    )
+    .await
 }
 
-/// `spawn_identity_agent`, keeping its pins and device standings in `kex`.
+/// `spawn_identity_agent`, keeping its pins and device standings in `kex`, running a device
+/// messenger per session when `messenger` is given.
 pub async fn spawn_identity_agent_with(
     store: &std::path::Path,
     kex: KexStores,
+    messenger: Option<MessengerConfig>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
     let bind: SocketAddr = format!("127.0.0.1:{}", common::get_free_port()).parse()?;
     let kernel = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
@@ -182,16 +195,21 @@ pub async fn spawn_identity_agent_with(
         sign_limits: SignLimits::PROTOCOL,
         clock: Arc::new(MonotonicClock),
     });
+    let kernel = match messenger {
+        Some(config) => kernel.with_messenger(config)?,
+        None => kernel,
+    };
     let kex_identity = kernel.p2p_kex_identity(kex).await?;
+    // The vault follows the store, as the binary's does, so an agent restarted on it opens
+    // what the last one wrote.
+    let backend = BackendType::Filesystem(store.to_string_lossy().into_owned());
     let mut builder = NodeBuilder::<StackedRatchet>::default();
     let node = common::test_stun_servers()
         .apply(&mut builder)
         .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
-        .with_backend(BackendType::Filesystem(
-            store.to_string_lossy().into_owned(),
-        ))
+        .with_backend(backend.clone())
         .with_node_type(NodeType::Peer)
-        .as_test_agent(&kernel)
+        .as_restartable_test_agent(&kernel, &backend)
         .with_p2p_kex_identity(kex_identity)
         .build(kernel)?;
     let handle = tokio::spawn(async move {

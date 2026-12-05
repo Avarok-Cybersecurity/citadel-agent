@@ -7,33 +7,38 @@ use citadel_multipath::wire::Kind;
 use citadel_multipath::{MessageId, Seq};
 use std::collections::BTreeMap;
 
-const ALICE: Cid = Cid(1);
-const BOB: Cid = Cid(2);
-const LAPTOP: [u8; 16] = [0; 16];
-const PHONE: [u8; 16] = [7; 16];
+pub(super) const ALICE: Cid = Cid(1);
+pub(super) const BOB: Cid = Cid(2);
+pub(super) const LAPTOP: [u8; 16] = [0; 16];
+pub(super) const PHONE: [u8; 16] = [7; 16];
 
-fn identity(cid: Cid) -> AccountSigningKey {
+pub(super) fn identity(cid: Cid) -> AccountSigningKey {
     AccountSigningKey::from_seed([cid.0 as u8; 32])
 }
 
-fn device_key(device: DeviceId) -> AccountSigningKey {
+pub(super) fn device_key(device: DeviceId) -> AccountSigningKey {
     AccountSigningKey::from_seed([device.cid.0 as u8 + device.device[0] + 100; 32])
 }
 
-fn dev(cid: Cid, device: [u8; 16]) -> DeviceId {
+pub(super) fn dev(cid: Cid, device: [u8; 16]) -> DeviceId {
     DeviceId { cid, device }
 }
 
 #[derive(Clone, Default)]
-struct Pinned(BTreeMap<Cid, (Vec<u8>, Option<RevocationList>)>);
+pub(super) struct Pinned(pub(super) BTreeMap<Cid, (Vec<u8>, Option<RevocationList>)>);
 
 impl KnownIdentities for Pinned {
     fn identity(&self, cid: Cid) -> Option<(Vec<u8>, Option<RevocationList>)> {
         self.0.get(&cid).cloned()
     }
+    fn observe(&mut self, cid: Cid, list: &RevocationList) {
+        if let Some(held) = self.0.get_mut(&cid) {
+            held.1 = Some(list.clone());
+        }
+    }
 }
 
-fn pinned() -> Pinned {
+pub(super) fn pinned() -> Pinned {
     Pinned(
         [ALICE, BOB]
             .into_iter()
@@ -42,7 +47,7 @@ fn pinned() -> Pinned {
     )
 }
 
-struct Counter(u8);
+pub(super) struct Counter(u8);
 
 impl SealRandomness for Counter {
     fn seal_random(&mut self) -> [u8; SEAL_RANDOM_LEN] {
@@ -51,13 +56,16 @@ impl SealRandomness for Counter {
     }
 }
 
-fn certificate(device: DeviceId) -> DeviceCertificate {
+pub(super) fn certificate(device: DeviceId) -> DeviceCertificate {
     let key = device_key(device).public_key();
     DeviceCertificate::issue(&identity(device.cid), device.device, key, 1, 0, None).unwrap()
 }
 
 /// A device's crypto, and the mailbox key it publishes.
-fn device(at: DeviceId, identities: Pinned) -> (SealedDeviceCrypto<Pinned, Counter>, DeviceKey) {
+pub(super) fn device(
+    at: DeviceId,
+    identities: Pinned,
+) -> (SealedDeviceCrypto<Pinned, Counter>, DeviceKey) {
     let (public, secret) = citadel_kem_seal::keypair([at.device[0] ^ at.cid.0 as u8; 64]);
     let published = PublishedMailboxKey::sign(
         &device_key(at),

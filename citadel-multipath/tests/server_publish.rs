@@ -16,7 +16,7 @@ fn answer(frame: ServerFrame) -> Result<Answer, Refusal> {
 
 fn listed(s: &mut Server, cid: u64) -> DeviceSet {
     match answer(s.call(dev(1), Op::Devices { cid: dev(cid).cid })) {
-        Ok(Answer::Devices(set)) => set,
+        Ok(Answer::Devices(set, _)) => set,
         other => panic!("not a device set: {other:?}"),
     }
 }

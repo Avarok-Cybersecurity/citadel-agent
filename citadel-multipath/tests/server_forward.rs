@@ -9,7 +9,7 @@ use citadel_multipath::server::{
 };
 use citadel_multipath::{Cid, Cursor};
 use futures::executor::block_on;
-use server::{dev, env, Server, Told, MAX_KEY_BYTES, ROOMY};
+use server::{dev, env, served_list, Server, Told, MAX_KEY_BYTES, ROOMY};
 
 fn answer(frame: ServerFrame) -> Result<Answer, Refusal> {
     match frame {
@@ -158,7 +158,12 @@ fn the_directory_lists_published_keys_with_presence() {
     .expect("published");
     s.online(dev(2), true);
     match answer(s.call(dev(1), Op::Devices { cid: Cid(2) })) {
-        Ok(Answer::Devices(set)) => {
+        Ok(Answer::Devices(set, list)) => {
+            assert_eq!(
+                list,
+                Some(served_list(Cid(2))),
+                "the account's list, with it"
+            );
             assert_eq!(set.0.len(), 1);
             assert_eq!(set.0[0].key, DeviceKey(vec![2; 64]), "the newest key");
             assert_eq!(set.0[0].presence, Presence::Online);
@@ -167,7 +172,7 @@ fn the_directory_lists_published_keys_with_presence() {
     }
     s.online(dev(2), false);
     match answer(s.call(dev(1), Op::Devices { cid: Cid(2) })) {
-        Ok(Answer::Devices(set)) => assert_eq!(set.0[0].presence, Presence::Offline),
+        Ok(Answer::Devices(set, _)) => assert_eq!(set.0[0].presence, Presence::Offline),
         other => panic!("{other:?}"),
     }
 }

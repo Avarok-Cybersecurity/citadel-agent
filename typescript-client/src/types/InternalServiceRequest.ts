@@ -14,6 +14,7 @@ import type { ConversationMessage } from "./ConversationMessage";
 import type { FileSource } from "./FileSource";
 import type { IdentityDiscovery } from "./IdentityDiscovery";
 import type { LeaseIntent } from "./LeaseIntent";
+import type { MailboxPosition } from "./MailboxPosition";
 import type { MessagePatch } from "./MessagePatch";
 import type { MessageType } from "./MessageType";
 import type { PeerTurnConfig } from "./PeerTurnConfig";
@@ -221,7 +222,7 @@ device_label: string,
  * `RecoverAccount` again with a fresh token. On a device that holds the account (the
  * second send included) nothing is recovered and the token admits the sign-in.
  */
-admission_token?: string | null, session_security_settings: SessionSecuritySettings, server_password: PreSharedKey | null, } } | { "GetDeviceStanding": { request_id: string, cid: bigint, } } | { "ListAccountDevices": { request_id: string, cid: bigint, } } | { "RevokeAccountDevice": { request_id: string, cid: bigint, device_id_hex: string, } } | { "GetDeviceCertificate": { request_id: string, cid: bigint, } } | { "CertifyWakeKey": { request_id: string, cid: bigint, wake_key_b64: string, } } | { "DeviceJoinBegin": { request_id: string, label: string, tenant_origin: string, 
+admission_token?: string | null, session_security_settings: SessionSecuritySettings, server_password: PreSharedKey | null, } } | { "GetDeviceStanding": { request_id: string, cid: bigint, } } | { "ListAccountDevices": { request_id: string, cid: bigint, } } | { "RevokeAccountDevice": { request_id: string, cid: bigint, device_id_hex: string, } } | { "GetDeviceCertificate": { request_id: string, cid: bigint, } } | { "MailboxSend": { request_id: string, cid: bigint, to: Array<bigint>, body: Uint8Array, ttl_ms: bigint | null, } } | { "MailboxTake": { request_id: string, cid: bigint, } } | { "MailboxCommit": { request_id: string, cid: bigint, through: Array<MailboxPosition>, } } | { "GetMailboxState": { request_id: string, cid: bigint, } } | { "CertifyWakeKey": { request_id: string, cid: bigint, wake_key_b64: string, } } | { "DeviceJoinBegin": { request_id: string, label: string, tenant_origin: string, 
 /**
  * This device's push wake key (ML-KEM-768 public key, base64url), when it has one: the
  * root certifies it with the device, so a push registration can be checked against it.

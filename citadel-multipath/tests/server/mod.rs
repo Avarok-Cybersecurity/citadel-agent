@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use citadel_multipath::memory::{MemClock, MemMailbox};
-use citadel_multipath::path::DeviceKey;
+use citadel_multipath::path::{DeviceKey, SignedRevocations};
 use citadel_multipath::server::{
     Conversation, DepositNotifier, KeyVerifier, MailboxLimits, MailboxStore, Op, Quota, Router,
     ServerFrame, Service,
@@ -88,6 +88,10 @@ impl DepositNotifier for Notifier {
 #[derive(Clone, Copy, Default)]
 pub struct OwnKeyOnly;
 
+pub fn served_list(cid: Cid) -> SignedRevocations {
+    SignedRevocations(cid.0.to_be_bytes().to_vec())
+}
+
 pub fn own_key(device: DeviceId) -> DeviceKey {
     DeviceKey(vec![device.cid.0 as u8])
 }
@@ -99,6 +103,11 @@ impl KeyVerifier for OwnKeyOnly {
         } else {
             Err("not this device's key".into())
         }
+    }
+    /// Every account's list is its cid's bytes: enough to see that the list travels with the
+    /// directory, and whose it is.
+    async fn revocations(&self, cid: Cid) -> Option<SignedRevocations> {
+        Some(served_list(cid))
     }
 }
 

@@ -145,7 +145,7 @@ async fn a_session_path_on_the_demux_is_answered_and_receives_what_is_forwarded(
             .await
             .expect("published");
         let set = path.devices(Cid(CID)).await.expect("directory");
-        assert_eq!(set.0.len(), 1);
+        assert_eq!(set.devices.0.len(), 1);
         let env = sealed(dev(CID), dev(CID), 1);
         let outcome = path.forward(dev(CID), env.clone()).await.expect("sent");
         assert_eq!(outcome, ForwardOutcome::Forwarded);

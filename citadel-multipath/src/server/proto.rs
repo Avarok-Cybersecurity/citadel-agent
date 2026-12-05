@@ -8,7 +8,7 @@
 
 use super::mailbox::{Expired, StoreError};
 use crate::ids::{Cid, Cursor, DeviceId, Ttl};
-use crate::path::{Batch, Deposit, DeviceKey, DeviceSet, ForwardOutcome};
+use crate::path::{Batch, Deposit, DeviceKey, DeviceSet, ForwardOutcome, SignedRevocations};
 use crate::wire::{decode_versioned, encode_versioned, SealedEnvelope, WireError};
 use alloc::vec::Vec;
 use minicbor::{Decode, Encode};
@@ -77,8 +77,10 @@ pub enum Op {
 pub enum Answer {
     #[n(0)]
     Forwarded(#[n(0)] ForwardOutcome),
+    /// Field 1 was added after field 0 shipped: a decoder that predates it skips it, and an
+    /// answer that predates it decodes as `None`.
     #[n(1)]
-    Devices(#[n(0)] DeviceSet),
+    Devices(#[n(0)] DeviceSet, #[n(1)] Option<SignedRevocations>),
     #[n(2)]
     Deposited(#[n(0)] Deposit),
     #[n(3)]
@@ -176,3 +178,7 @@ pub fn refuse(frame: &[u8], refusal: Refusal) -> Option<Vec<u8>> {
 pub fn is_server_frame(bytes: &[u8]) -> bool {
     bytes.first() == Some(&SERVER_FRAME_TAG)
 }
+
+#[cfg(test)]
+#[path = "proto_tests.rs"]
+mod tests;

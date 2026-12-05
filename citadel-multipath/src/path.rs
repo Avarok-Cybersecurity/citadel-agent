@@ -33,6 +33,21 @@ pub struct DeviceEntry {
 #[cbor(transparent)]
 pub struct DeviceSet(#[n(0)] pub Vec<DeviceEntry>);
 
+/// An account's revocation list as its identity signed it, served with its directory so a sender
+/// judges the listed devices against it rather than trusting the list (part 3.6). Opaque here:
+/// the sender's `DeviceCrypto` decodes and verifies it.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+#[cbor(transparent)]
+pub struct SignedRevocations(#[cbor(n(0), with = "minicbor::bytes")] pub Vec<u8>);
+
+/// What the directory says of one account: its devices, and the revocation list its server
+/// holds for it (`None` when the account published none, or the server keeps none).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub devices: DeviceSet,
+    pub revocations: Option<SignedRevocations>,
+}
+
 /// A durable deposit, and the expiry the server actually applied.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Encode, Decode)]
 pub struct Deposit {
@@ -100,10 +115,11 @@ pub trait Forwarder {
     ) -> Result<ForwardOutcome, Self::Error>;
 }
 
-/// The device directory: every device of an account, with keys and presence.
+/// The device directory: every device of an account, with keys and presence, and the account's
+/// revocation list as the server holds it.
 pub trait Directory {
     type Error: LinkError;
-    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, Self::Error>;
+    async fn devices(&mut self, cid: Cid) -> Result<Listing, Self::Error>;
 }
 
 /// Store-and-forward for devices that are not reachable now. Deposits go to

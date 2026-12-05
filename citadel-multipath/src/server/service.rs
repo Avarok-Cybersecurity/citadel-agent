@@ -5,9 +5,9 @@
 
 use super::mailbox::{expires_at, Expired, MailboxLimits, MailboxStore};
 use super::proto::{Answer, Conversation, Op, Refusal, ServerFrame};
-use crate::ids::{Cursor, DeviceId, Instant};
+use crate::ids::{Cid, Cursor, DeviceId, Instant};
 use crate::messenger::Clock;
-use crate::path::{DeviceEntry, DeviceKey, DeviceSet, ForwardOutcome};
+use crate::path::{DeviceEntry, DeviceKey, DeviceSet, ForwardOutcome, SignedRevocations};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
 use alloc::string::String;
@@ -52,6 +52,9 @@ impl DepositNotifier for NoDepositNotifier {
 pub trait KeyVerifier {
     /// `Err` says why, for the publisher's refusal.
     async fn verify(&self, device: DeviceId, key: &DeviceKey) -> Result<(), String>;
+    /// The revocation list `cid`'s identity signed and published, served with its directory:
+    /// a sender checks the listed devices against it instead of trusting the list.
+    async fn revocations(&self, cid: Cid) -> Option<SignedRevocations>;
 }
 
 pub struct Service<S, R, N, K, V> {
@@ -106,7 +109,8 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock, V: KeyVerifier>
                     key,
                     presence: self.presence(device),
                 });
-                Ok(Answer::Devices(DeviceSet(entries.collect())))
+                let revocations = self.verifier.revocations(cid).await;
+                Ok(Answer::Devices(DeviceSet(entries.collect()), revocations))
             }
             Op::Take { after, max } => {
                 self.expire().await?;

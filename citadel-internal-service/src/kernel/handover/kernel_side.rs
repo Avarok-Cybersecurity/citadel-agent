@@ -3,7 +3,9 @@
 
 use super::manifest::{digest, RecordDigest};
 use super::manifest_store::manifest_store_for;
-use super::ports::{store_error, AccountsPort, BoxFuture, RecordPort, SinglePort, Stored};
+use super::ports::{
+    store_error, AccountsPort, BoxFuture, MailboxKeysPort, RecordPort, SinglePort, Stored,
+};
 use super::side::HandoverSide;
 use super::Refusal;
 use crate::kernel::kept_sessions::{record, restore_handed_over};
@@ -38,6 +40,9 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         ];
         if let Some(pins) = self.p2p_kex_pins.get().cloned() {
             ports.push(pins_port(pins));
+        }
+        if let Some(keys) = self.mailbox_keys.get().cloned() {
+            ports.push(Arc::new(MailboxKeysPort(keys)));
         }
         if self.revfs_vault.get().is_some() {
             ports.push(vault_port(self.revfs_vault.clone()));

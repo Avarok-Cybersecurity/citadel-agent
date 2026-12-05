@@ -40,6 +40,8 @@ mod peer_identity;
 pub use peer_identity::*;
 mod account_devices;
 pub use account_devices::*;
+mod mailbox;
+pub use mailbox::*;
 mod device_pairing;
 pub use device_pairing::*;
 mod apps_ihttp;
@@ -1381,6 +1383,11 @@ pub enum InternalServiceResponse {
     DeviceApproveGrant(DeviceApproveGrant),
     DeviceHandedOver(DeviceHandedOver),
     DevicePairingFailure(DevicePairingFailure),
+    MailboxSent(MailboxSent),
+    MailboxTaken(MailboxTaken),
+    MailboxCommitted(MailboxCommitted),
+    MailboxState(MailboxState),
+    MailboxFailure(MailboxFailure),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, RequestId)]
@@ -2442,6 +2449,40 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
     },
+    /// Seal `body` for every device of every account in `to` and send it by the best path, or
+    /// deposit it in each sleeping device's mailbox (`MailboxSent`). `ttl_ms` bounds how long
+    /// an undelivered copy is worth delivering; `None` retries until acknowledged.
+    MailboxSend {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        #[cfg_attr(feature = "typescript", ts(type = "Array<bigint>"))]
+        to: Vec<u64>,
+        #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
+        #[serde(with = "crate::wire_bytes")]
+        body: Vec<u8>,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]
+        ttl_ms: Option<u64>,
+    },
+    /// What arrived for this device, from its mailbox and its live paths (`MailboxTaken`).
+    MailboxTake {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
+    /// The items up to each position are kept: acknowledge them (`MailboxCommitted`).
+    MailboxCommit {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        through: Vec<MailboxPosition>,
+    },
+    /// This session's messenger: its device and what waits for an ack (`MailboxState`).
+    GetMailboxState {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
     /// On the primary: re-issue its own certificate vouching for this device's push wake key
     /// (an ML-KEM-768 public key, base64url), and answer with it (`DeviceCertificateInfo`).
     /// Refused on any other device: only the root certifies.
@@ -2748,6 +2789,10 @@ impl InternalServiceRequest {
             Self::ListAccountDevices { cid, .. } => Some(*cid),
             Self::RevokeAccountDevice { cid, .. } => Some(*cid),
             Self::GetDeviceCertificate { cid, .. } => Some(*cid),
+            Self::MailboxSend { cid, .. } => Some(*cid),
+            Self::MailboxTake { cid, .. } => Some(*cid),
+            Self::MailboxCommit { cid, .. } => Some(*cid),
+            Self::GetMailboxState { cid, .. } => Some(*cid),
             Self::CertifyWakeKey { cid, .. } => Some(*cid),
             Self::DeviceApproveBegin { cid, .. } => Some(*cid),
             Self::DeviceApproveConfirm { cid, .. } => Some(*cid),

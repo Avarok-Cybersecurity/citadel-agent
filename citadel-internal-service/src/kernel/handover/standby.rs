@@ -5,10 +5,13 @@
 use super::kernel_side::{identity_port, vault_port, HeldVault};
 use super::manifest::{digest, RecordDigest};
 use super::manifest_store::{manifest_store_for, ManifestStore};
-use super::ports::{store_error, AccountsPort, BoxFuture, RecordPort, SinglePort, Stored};
+use super::ports::{
+    store_error, AccountsPort, BoxFuture, MailboxKeysPort, RecordPort, SinglePort, Stored,
+};
 use super::side::HandoverSide;
 use super::Refusal;
 use crate::kernel::kept_sessions::SessionShelf;
+use crate::kernel::mailbox_keys::MailboxKeys;
 use crate::kernel::p2p_kex::PeerKeyStore;
 use crate::kernel::revfs_seed::{vault_for, Vault};
 use async_trait::async_trait;
@@ -44,6 +47,10 @@ impl Standby {
                 Arc::new(Shelf(shelf)),
                 identity_port(crate::kernel::identity::identity_store_for(&backend)?),
                 pins_port(crate::kernel::p2p_kex::peer_key_store_for(&backend)?),
+                Arc::new(MailboxKeysPort(
+                    MailboxKeys::load(crate::kernel::p2p_kex::mailbox_key_store_for(&backend)?)
+                        .await?,
+                )),
                 vault_port(vault),
             ],
             manifest: manifest_store_for(&backend)?,

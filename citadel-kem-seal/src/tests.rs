@@ -108,3 +108,17 @@ fn the_wake_scheme_seals_exactly_what_citadel_wake_seal_did() {
         "319bb030a0f48d63ddeff3e9adc3d330c9f32d39c9b325e596715ece1210fb77"
     );
 }
+
+#[test]
+fn a_secret_key_names_its_own_public_key_and_a_damaged_one_is_refused() {
+    let (public, secret) = pair(3);
+    assert_eq!(public_key_of(&secret), Ok(public));
+
+    let mut swapped_public = secret.clone();
+    swapped_public[1152] ^= 1;
+    assert_eq!(public_key_of(&swapped_public), Err(OpenError::BadSecretKey));
+    let mut damaged_hash = secret.clone();
+    damaged_hash[2336] ^= 1;
+    assert_eq!(public_key_of(&damaged_hash), Err(OpenError::BadSecretKey));
+    assert_eq!(public_key_of(&secret[1..]), Err(OpenError::BadSecretKey));
+}

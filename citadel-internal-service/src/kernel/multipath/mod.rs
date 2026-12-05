@@ -7,7 +7,7 @@
 
 mod c2s_demux;
 mod channel_link;
-mod device_crypto;
+pub(crate) mod device_crypto;
 mod mailbox_key;
 mod rate_limited;
 mod sdk;

@@ -28,6 +28,12 @@ pub enum AccountRecordKey {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
     },
+    /// The account's mailbox key pair on this device: its secret never leaves the device, but
+    /// moves between its two agents with the account.
+    MailboxKey {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
     /// A signed-in session's resume credential, as the in-page agent keeps it.
     KeptSession {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]

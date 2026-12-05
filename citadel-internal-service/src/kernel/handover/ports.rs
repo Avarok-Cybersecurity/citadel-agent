@@ -4,10 +4,13 @@
 
 use super::manifest::{digest, RecordDigest};
 use super::Refusal;
+use crate::kernel::mailbox_keys::MailboxKeys;
 use async_trait::async_trait;
 use citadel_internal_service_types::{AccountRecordKey, HandoverRefusal};
 use citadel_sdk::prelude::{CNACMetadata, PersistenceHandler, Ratchet};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use zeroize::Zeroizing;
 
 pub(crate) type Stored = BTreeMap<AccountRecordKey, Vec<u8>>;
 
@@ -98,6 +101,45 @@ impl<R: Ratchet> RecordPort for AccountsPort<R> {
                 Ok(None)
             }
         }
+    }
+}
+
+/// Each account's mailbox key pair (kernel/mailbox_keys). A record that does not check is
+/// refused, and a removed account's pair goes with it.
+pub(crate) struct MailboxKeysPort(pub Arc<MailboxKeys>);
+
+#[async_trait]
+impl RecordPort for MailboxKeysPort {
+    fn owns(&self, key: AccountRecordKey) -> bool {
+        matches!(key, AccountRecordKey::MailboxKey { .. })
+    }
+
+    async fn stored(&self) -> Result<Stored, Refusal> {
+        Ok(self
+            .0
+            .records()
+            .await
+            .into_iter()
+            .map(|(cid, record)| (AccountRecordKey::MailboxKey { cid }, record.to_vec()))
+            .collect())
+    }
+
+    async fn write(
+        &self,
+        key: AccountRecordKey,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<RecordDigest, Refusal> {
+        let AccountRecordKey::MailboxKey { cid } = key else {
+            return Err(store_error("not a mailbox key record"));
+        };
+        match bytes {
+            Some(bytes) => self.0.adopt(cid, Zeroizing::new(bytes)).await,
+            None => self.0.remove(cid).await,
+        }
+        .map_err(store_error)?;
+        Ok(digest(
+            self.0.record(cid).await.as_deref().map(Vec::as_slice),
+        ))
     }
 }
 

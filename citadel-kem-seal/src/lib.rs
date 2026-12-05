@@ -69,6 +69,24 @@ fn public_key(bytes: &[u8]) -> Result<MlKem768PublicKey, SealError> {
     }
 }
 
+// FIPS 203's decapsulation key: dk_PKE (384·k) ‖ ek ‖ H(ek) ‖ z.
+const SECRET_PUBLIC_AT: usize = 1152;
+const SECRET_HASH_AT: usize = SECRET_PUBLIC_AT + PUBLIC_KEY_LEN;
+
+/// The public key a secret key carries, once FIPS 203's hash check on it passes: the secret is
+/// the one record a device keeps, and its public half is read from it, never kept beside it.
+pub fn public_key_of(secret_key_bytes: &[u8]) -> Result<Vec<u8>, OpenError> {
+    if secret_key_bytes.len() != SECRET_KEY_LEN {
+        return Err(OpenError::BadSecretKey);
+    }
+    let public = &secret_key_bytes[SECRET_PUBLIC_AT..SECRET_HASH_AT];
+    let hash = &secret_key_bytes[SECRET_HASH_AT..SECRET_HASH_AT + 32];
+    if Sha3_256::digest(public).as_slice() != hash || public_key(public).is_err() {
+        return Err(OpenError::BadSecretKey);
+    }
+    Ok(public.to_vec())
+}
+
 /// Whether `bytes` is a public key a message can be sealed to.
 pub fn check_public_key(bytes: &[u8]) -> Result<(), SealError> {
     public_key(bytes).map(|_| ())

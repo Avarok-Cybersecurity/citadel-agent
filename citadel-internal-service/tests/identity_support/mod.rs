@@ -158,7 +158,16 @@ pub async fn spawn_identity_agent_pinning(
     pins: Arc<dyn PeerKeyStore>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
     let standings = Arc::new(MemoryPeerKeyStore::default());
-    spawn_identity_agent_with(store, KexStores { pins, standings }).await
+    let mailbox_keys = Arc::new(MemoryPeerKeyStore::default());
+    spawn_identity_agent_with(
+        store,
+        KexStores {
+            pins,
+            standings,
+            mailbox_keys,
+        },
+    )
+    .await
 }
 
 /// `spawn_identity_agent`, keeping its pins and device standings in `kex`.

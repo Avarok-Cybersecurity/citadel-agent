@@ -24,14 +24,17 @@ pub(crate) use account_key::account_key;
 
 pub(crate) use book::grouped_fingerprint_of;
 pub use pins::{
-    device_standing_store_for, peer_key_store_for, FsPeerKeyStore, MemoryPeerKeyStore, PeerKeyStore,
+    device_standing_store_for, mailbox_key_store_for, peer_key_store_for, FsPeerKeyStore,
+    MemoryPeerKeyStore, PeerKeyStore,
 };
 
-/// Where an agent keeps what its key exchanges rest on: the peers' pinned keys, and what each
-/// of its accounts is on this device. Both beside the accounts, by the same rule (`pins.rs`).
+/// Where an agent keeps what its key exchanges rest on: the peers' pinned keys, what each of its
+/// accounts is on this device, and each account's mailbox key pair (kernel/mailbox_keys). All
+/// beside the accounts, by the same rule (`pins.rs`).
 pub struct KexStores {
     pub pins: Arc<dyn PeerKeyStore>,
     pub standings: Arc<dyn PeerKeyStore>,
+    pub mailbox_keys: Arc<dyn PeerKeyStore>,
 }
 
 impl KexStores {
@@ -39,6 +42,7 @@ impl KexStores {
         Ok(Self {
             pins: peer_key_store_for(backend)?,
             standings: device_standing_store_for(backend)?,
+            mailbox_keys: mailbox_key_store_for(backend)?,
         })
     }
 }

@@ -77,6 +77,7 @@ pub(crate) mod attach_tokens;
 #[cfg(target_arch = "wasm32")]
 pub mod browser_records;
 mod hosted_records;
+pub mod mailbox_keys;
 pub(crate) mod membership;
 mod membership_hosting;
 pub mod notices;
@@ -203,6 +204,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// What each account is on this device, set with the pins (kernel/p2p_kex/standing.rs).
     pub(crate) p2p_kex_standings:
         Arc<std::sync::OnceLock<Arc<p2p_kex::standings::DeviceStandings>>>,
+    /// Each account's mailbox key pair on this device, set with the pins (kernel/mailbox_keys).
+    pub(crate) mailbox_keys: Arc<std::sync::OnceLock<Arc<mailbox_keys::MailboxKeys>>>,
     /// The device pairings under way (kernel/pairing).
     pub(crate) pairings: Arc<pairing::pending::Pairings>,
     io: Arc<RwLock<Option<T>>>,
@@ -246,6 +249,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             p2p_kex_pins: self.p2p_kex_pins.clone(),
             kept_sessions: self.kept_sessions.clone(),
             p2p_kex_standings: self.p2p_kex_standings.clone(),
+            mailbox_keys: self.mailbox_keys.clone(),
             pairings: self.pairings.clone(),
             io: self.io.clone(),
         }
@@ -303,6 +307,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             p2p_kex_pins: Default::default(),
             kept_sessions: None,
             p2p_kex_standings: Default::default(),
+            mailbox_keys: Default::default(),
             pairings: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
@@ -365,19 +370,24 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// The node's P2P key-exchange identity (`NodeBuilder::with_p2p_kex_identity`): each
     /// session signs its stages with its account's key, as its identity or as a device the
     /// identity certified (`stores.standings`), and the peers' keys are pinned in `stores.pins`
-    /// (kernel/p2p_kex). Required, once, before the node starts.
+    /// (kernel/p2p_kex). Each account's mailbox key pair is loaded from `stores.mailbox_keys`.
+    /// Required, once, before the node starts.
     pub async fn p2p_kex_identity(
         &self,
         stores: p2p_kex::KexStores,
     ) -> Result<citadel_sdk::prelude::P2pKexIdentities, String> {
         let pins = p2p_kex::pins::PeerKeyPins::load(stores.pins).await?;
         let standings = p2p_kex::standings::DeviceStandings::load(stores.standings).await?;
+        let mailbox_keys = mailbox_keys::MailboxKeys::load(stores.mailbox_keys).await?;
         self.p2p_kex_pins
             .set(pins.clone())
             .map_err(|_| "this service already has a P2P key-exchange identity".to_string())?;
         self.p2p_kex_standings
             .set(standings.clone())
             .map_err(|_| "this service already has device standings".to_string())?;
+        self.mailbox_keys
+            .set(mailbox_keys)
+            .map_err(|_| "this service already has mailbox keys".to_string())?;
         Ok(Arc::new(p2p_kex::KexIdentityPort {
             sessions: self.server_connection_map.clone(),
             clients: self.tx_to_localhost_clients.clone(),

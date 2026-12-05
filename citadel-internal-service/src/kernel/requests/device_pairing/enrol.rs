@@ -76,6 +76,10 @@ pub(super) async fn enrol<T: IOInterface + Sync, R: Ratchet>(
     this.device_standings()?
         .enrolled(cid, opened.standing.clone(), sign_in)
         .await?;
+    let _public = this
+        .mailbox_keys()?
+        .public_key_or_create(cid, crate::kernel::mailbox_keys::os_keygen_randomness)
+        .await?;
     citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: this device joined {} (primary: {})", account.username, opened.primary());
     Ok((cid, server_host))
 }

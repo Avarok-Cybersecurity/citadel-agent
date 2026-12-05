@@ -8,6 +8,7 @@
  * carrier differs. Selection is explicit: there is no default kind (PCND).
  */
 import { LoopbackWebSocketTransport } from './loopback-websocket.js';
+import type { RtcPageHostDeps } from './rtc-page-types.js';
 import { WorkerAgentTransport } from './worker-agent.js';
 
 /**
@@ -65,6 +66,19 @@ export interface InPageAgentConfig {
     store_lock_wait_ms: number;
     /** What this worker is for (citadel-internal-service docs/AGENT-HANDOVER.md). */
     role: AgentRole;
+    /**
+     * Who holds the agent's WebRTC objects for direct P2P. A worker has no RTCPeerConnection:
+     * `page_host` has this page hold them (the transport's `rtcPageHost`); `none` keeps every
+     * peer on the server relay.
+     */
+    webrtc: 'page_host' | 'none';
+    /**
+     * When a direct P2P route carries traffic: only once a sealed probe has round-tripped over
+     * it; it is demoted to the relay (which re-sends whatever it had not delivered) when no
+     * probe is answered for `probe_timeout_ms` or a message waits `ack_timeout_ms` for its ack.
+     * `probe_interval_ms` must be below `probe_timeout_ms`.
+     */
+    direct_path: { probe_interval_ms: number; probe_timeout_ms: number; ack_timeout_ms: number };
 }
 
 /**
@@ -86,7 +100,7 @@ export type AgentStoreChoice =
 
 /** What the transport needs of a Worker; a `Worker` satisfies it. */
 export interface WorkerLike {
-    postMessage(message: unknown): void;
+    postMessage(message: unknown, transfer: unknown[]): void;
     onmessage: ((event: { data: unknown }) => void) | null;
     onerror: ((event: { message?: string }) => void) | null;
     terminate(): void;
@@ -101,6 +115,8 @@ export type AgentTransportConfig =
           agent: InPageAgentConfig;
           /** How long the agent may take to report ready before start-up is abandoned. */
           readyTimeoutMs: number;
+          /** The page's WebRTC host for the agent: required for `webrtc: 'page_host'`, null for `'none'`. */
+          rtcPageHost: RtcPageHostDeps | null;
       };
 
 export function createAgentTransport(config: AgentTransportConfig): AgentTransport {
@@ -118,7 +134,16 @@ export function createAgentTransport(config: AgentTransportConfig): AgentTranspo
             if (!Number.isFinite(worker.readyTimeoutMs) || worker.readyTimeoutMs <= 0) {
                 throw new Error(`worker transport needs a positive, finite readyTimeoutMs (got ${worker.readyTimeoutMs})`);
             }
-            return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs);
+            const wantsHost = worker.agent?.webrtc === 'page_host';
+            if (worker.agent?.webrtc !== 'page_host' && worker.agent?.webrtc !== 'none') {
+                throw new Error(`worker transport needs agent.webrtc 'page_host' or 'none' (got ${String(worker.agent?.webrtc)})`);
+            }
+            if (wantsHost !== (worker.rtcPageHost !== null && worker.rtcPageHost !== undefined)) {
+                throw new Error(wantsHost
+                    ? "agent.webrtc is 'page_host', so the transport needs an rtcPageHost"
+                    : "agent.webrtc is 'none', so rtcPageHost must be null");
+            }
+            return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs, worker.rtcPageHost);
         }
         default:
             throw new Error(`agent transport kind must be 'loopback-websocket' or 'worker' (got ${String(kind)})`);

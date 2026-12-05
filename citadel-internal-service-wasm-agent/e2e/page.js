@@ -41,12 +41,44 @@ const base = (agent) => { const { role, ...rest } = agent; return rest; };
 
 const kind = (message) => Object.keys(message)[0];
 
+const channelMessages = { reliable: 0, unreliable: 0 };
+// Test-only: when set, every send on this page's data channels is silently dropped while the
+// channels stay open, as a broken page host or a blackholing middlebox would.
+let blackholed = false;
+function countChannels(pc) {
+    const count = (dc) => {
+        dc.addEventListener('message', () => {
+            channelMessages[dc.label === 'citadel-udp' ? 'unreliable' : 'reliable'] += 1;
+        });
+        const send = dc.send.bind(dc);
+        dc.send = (data) => { if (!blackholed) send(data); };
+    };
+    const create = pc.createDataChannel.bind(pc);
+    pc.createDataChannel = (label, init) => { const dc = create(label, init); count(dc); return dc; };
+    pc.addEventListener('datachannel', (event) => count(event.channel));
+    return pc;
+}
+
+/** The P2P path a response reports, if it reports one. */
+function pathOf(message) {
+    const body = message[kind(message)];
+    return (kind(message) === 'PeerConnectSuccess' || kind(message) === 'PeerPathChangedNotification') ? body.path : undefined;
+}
+
+// The page holds the agent's RTCPeerConnections when the agent asks for a page host. Each data
+// channel's inbound messages are counted, as evidence of which path carried bytes.
+const rtcPageHostFor = (agent) => (agent.webrtc === 'page_host'
+    ? { createPeerConnection: (config) => countChannels(new RTCPeerConnection(config)), createMessageChannel: () => new MessageChannel() }
+    : null);
+const activeTransport = (agent, readyTimeoutMs) =>
+    createAgentTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs, rtcPageHost: rtcPageHostFor(agent) });
+
 window.e2e = {
     async start(agent, readyTimeoutMs) {
         window.e2e.agent = agent;
         await initClient();
         window.e2e.readyMs = readyTimeoutMs;
-        const transport = createAgentTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs });
+        const transport = activeTransport(agent, readyTimeoutMs);
         try {
             await transport.connect(client);
         } catch (err) {
@@ -88,6 +120,20 @@ window.e2e = {
             waiters.push((m) => { if (!match(m)) return false; clearTimeout(timer); resolve(m); return true; });
         });
     },
+    /** The first response of variant `k` at or after index `from` in the order received. */
+    waitForNth(k, from, timeoutMs) {
+        const seen = responses.slice(from).find((m) => kind(m) === k);
+        if (seen) return Promise.resolve(seen);
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`no ${k} after #${from} within ${timeoutMs} ms`)), timeoutMs);
+            waiters.push((m) => {
+                if (kind(m) !== k || responses.indexOf(m) < from) return false;
+                clearTimeout(timer);
+                resolve(m);
+                return true;
+            });
+        });
+    },
     kinds: () => responses.map(kind),
     /** Browser to agent (production handOverToInstalledAgent), the client moved to `url`. */
     async handOver(url, leaseTtlMs) {
@@ -119,7 +165,7 @@ window.e2e = {
     async takeOver() {
         window.e2e.standby.close('taking over');
         await client.close_connection().catch(() => {});
-        window.e2e.transport = createAgentTransport({ kind: 'worker', createWorker: worker, agent: window.e2e.agent, readyTimeoutMs: window.e2e.readyMs });
+        window.e2e.transport = activeTransport(window.e2e.agent, window.e2e.readyMs);
         try {
             await window.e2e.transport.reconnect(client);
         } catch (err) {
@@ -141,5 +187,9 @@ window.e2e = {
     forget(k) {
         for (let i = responses.length - 1; i >= 0; i -= 1) if (kind(responses[i]) === k) responses.splice(i, 1);
     },
+    /** Every P2P path reported so far, in order. */
+    paths: () => responses.map(pathOf).filter((p) => p !== undefined),
+    channelMessages: () => ({ ...channelMessages }),
+    blackhole(on) { blackholed = on; },
 };
 show('page loaded');

@@ -1,6 +1,7 @@
 mod backend_choice;
 
 use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
+use citadel_internal_service::direct_path::{self, DIRECT_PATH_ENV};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
 use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
@@ -44,6 +45,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::env::var(STUN_SERVERS_ENV).ok().as_deref(),
         opts.stun_servers.as_deref(),
     )?;
+    // Required too: when a direct P2P route is trusted and when it falls back to the relay.
+    let direct_path = direct_path::resolve(
+        std::env::var(DIRECT_PATH_ENV).ok().as_deref(),
+        opts.direct_path.as_deref(),
+    )?;
 
     let service = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
         opts.bind,
@@ -84,6 +90,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &mut builder,
         &service,
         &stun_servers,
+        direct_path,
         backend,
     )
     .await?;
@@ -333,6 +340,11 @@ struct Options {
     /// Required; `INTERNAL_SERVICE_STUN_SERVERS` env var overrides this.
     #[structopt(long)]
     stun_servers: Option<String>,
+    /// When a direct P2P route is trusted and when it is demoted to the server relay, e.g.
+    /// "probe_interval_ms=2000,probe_timeout_ms=10000,ack_timeout_ms=10000".
+    /// Required; `INTERNAL_SERVICE_DIRECT_PATH` env var overrides this.
+    #[structopt(long)]
+    direct_path: Option<String>,
 }
 
 #[cfg(feature = "deadlock-detection")]

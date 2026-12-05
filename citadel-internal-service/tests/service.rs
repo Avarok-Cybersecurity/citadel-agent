@@ -44,6 +44,7 @@ mod tests {
         .await?;
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -112,6 +113,7 @@ mod tests {
 
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -180,6 +182,7 @@ mod tests {
 
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -384,6 +387,7 @@ mod tests {
 
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -496,6 +500,7 @@ mod tests {
 
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -779,6 +784,7 @@ mod tests {
 
             let internal_service = NodeBuilder::default()
                 .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+                .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
                 .with_backend(crate::common::test_backend())
                 .with_node_type(NodeType::Peer)
                 .with_insecure_skip_cert_verification()
@@ -1025,6 +1031,7 @@ mod tests {
         .await?;
         let internal_service = NodeBuilder::default()
             .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+            .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
             .with_node_type(NodeType::Peer)
             .with_backend(BackendType::InMemory)
             .with_insecure_skip_cert_verification()
@@ -1119,6 +1126,7 @@ mod tests {
 
             let internal_service = NodeBuilder::default()
                 .with_stun_servers(crate::common::test_stun_servers().as_slice().to_vec())
+                .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
                 .with_node_type(NodeType::Peer)
                 .with_backend(crate::common::test_backend())
                 .with_insecure_skip_cert_verification()

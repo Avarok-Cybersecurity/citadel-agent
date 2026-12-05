@@ -322,6 +322,11 @@ npm run build
 comma-separated `host:port` entries with no scheme; `INTERNAL_SERVICE_STUN_SERVERS`
 overrides it. There is no default: the agent refuses to start without a list.
 
+`--direct-path` is required as well: when a direct P2P route is trusted and when it falls back
+to the server relay, as `probe_interval_ms=N,probe_timeout_ms=N,ack_timeout_ms=N`
+(`INTERNAL_SERVICE_DIRECT_PATH` overrides it). The installers ship the SDK's production values,
+`probe_interval_ms=2000,probe_timeout_ms=10000,ack_timeout_ms=10000`.
+
 `--backend` is required too, and `filesystem` needs `--data-dir`
 (`INTERNAL_SERVICE_BACKEND` / `INTERNAL_SERVICE_DATA_DIR` override them). `in-memory` is for
 tests and development only: a restart loses accounts and every undelivered message.
@@ -330,7 +335,8 @@ tests and development only: a restart loses accounts and every undelivered messa
 cargo run -p citadel_service_bin --bin internal-service -- \
   --bind 127.0.0.1:12345 \
   --backend filesystem --data-dir ./internal-service-data \
-  --stun-servers stun.cloudflare.com:3478,stun1.l.google.com:19302,stun4.l.google.com:19302
+  --stun-servers stun.cloudflare.com:3478,stun1.l.google.com:19302,stun4.l.google.com:19302 \
+  --direct-path probe_interval_ms=2000,probe_timeout_ms=10000,ack_timeout_ms=10000
 ```
 
 ### Testing

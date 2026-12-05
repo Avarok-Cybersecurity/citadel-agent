@@ -66,7 +66,7 @@ export class StandbyAgent implements HandoverPort {
                 }
             };
             const start: PageToAgent = { kind: 'start', config: { ...agent, role: { kind: 'standby' } } };
-            worker.postMessage(start);
+            worker.postMessage(start, []);
         });
     }
 
@@ -77,7 +77,7 @@ export class StandbyAgent implements HandoverPort {
         return new Promise<InternalServiceResponse>((resolve, reject) => {
             this.pending.push({ resolve, reject });
             const message: PageToAgent = { kind: 'handover', request };
-            this.worker.postMessage(message);
+            this.worker.postMessage(message, []);
         });
     }
 

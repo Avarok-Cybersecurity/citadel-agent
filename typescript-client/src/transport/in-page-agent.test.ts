@@ -6,7 +6,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createInPageAgent, IN_PAGE_STORE_LOCK_WAIT_MS, NoDurableAgentStoreError, type InPageAgentSettings } from './in-page-agent.js';
-import type { WorkerLike } from './agent-transport.js';
+import { createAgentTransport, type WorkerLike } from './agent-transport.js';
+import type { RtcPageHostDeps } from './rtc-page-types.js';
 
 const writableOpfs = {
     getDirectory: async () => ({
@@ -15,6 +16,12 @@ const writableOpfs = {
     }),
 };
 const noWorker = (): WorkerLike => { throw new Error('not started in these tests'); };
+const pageHost: RtcPageHostDeps = {
+    createPeerConnection: () => { throw new Error('no peer connection in these tests'); },
+    createMessageChannel: () => { throw new Error('no channel in these tests'); },
+};
+// Test values (PCND): the SDK's conservative thresholds, as a production caller would pass.
+const DIRECT_PATH = { probeIntervalMs: 2_000, probeTimeoutMs: 10_000, ackTimeoutMs: 10_000 };
 
 function settings(over: Partial<InPageAgentSettings> = {}): InPageAgentSettings {
     return {
@@ -26,6 +33,8 @@ function settings(over: Partial<InPageAgentSettings> = {}): InPageAgentSettings 
         // Test values (PCND): any positive bound; nothing waits on them here.
         readyTimeoutMs: 30_000,
         leaseTtlMs: 15_000,
+        rtcPageHost: null,
+        directPathPolicy: DIRECT_PATH,
         browser: { storage: writableOpfs, indexedDb: { open: () => ({}) } },
         ...over,
     };
@@ -40,7 +49,10 @@ describe('createInPageAgent', () => {
             server_certificate: 'required',
             store_lock_wait_ms: IN_PAGE_STORE_LOCK_WAIT_MS,
             role: { kind: 'active', lease_ttl_ms: 15_000 },
+            webrtc: 'none',
+            direct_path: { probe_interval_ms: 2_000, probe_timeout_ms: 10_000, ack_timeout_ms: 10_000 },
         });
+        assert.equal(agent.rtcPageHost, null);
         assert.equal(agent.durable, true);
         assert.equal(agent.readyTimeoutMs, 30_000);
     });
@@ -62,5 +74,21 @@ describe('createInPageAgent', () => {
     it('refuses a bound that is not a positive number', async () => {
         await assert.rejects(createInPageAgent(settings({ leaseTtlMs: 0 })), /leaseTtlMs/);
         await assert.rejects(createInPageAgent(settings({ readyTimeoutMs: Number.NaN })), /readyTimeoutMs/);
+    });
+
+    it('asks for direct P2P through the page host it is given, and hands that host to the transport', async () => {
+        const agent = await createInPageAgent(settings({ rtcPageHost: pageHost }));
+        assert.equal(agent.agent.webrtc, 'page_host');
+        assert.equal(agent.rtcPageHost, pageHost);
+        assert.doesNotThrow(() => createAgentTransport({ kind: 'worker', ...agent }));
+        const relayed = await createInPageAgent(settings());
+        assert.doesNotThrow(() => createAgentTransport({ kind: 'worker', ...relayed }));
+    });
+
+    it('refuses direct-path thresholds that are not positive numbers', async () => {
+        for (const field of ['probeIntervalMs', 'probeTimeoutMs', 'ackTimeoutMs'] as const) {
+            const directPathPolicy = { ...DIRECT_PATH, [field]: 0 };
+            await assert.rejects(createInPageAgent(settings({ directPathPolicy })), new RegExp(field));
+        }
     });
 });

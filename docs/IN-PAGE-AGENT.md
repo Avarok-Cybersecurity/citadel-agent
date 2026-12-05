@@ -7,7 +7,8 @@ the page owns. This note says what was split, what is cfg'd or abstracted, how t
 speaks the agent protocol, and what is still missing before mobile ships.
 
 Status: spike (owner approval 2026-12-03). Proven end to end in Chromium and WebKit (see
-"Evidence"); not wired into the UI.
+"Evidence"), including direct P2P through a page-held WebRTC bridge and `wss://` dials by
+hostname; not wired into the UI.
 
 ## Shape
 
@@ -18,7 +19,9 @@ UI -> WASM client  --AgentTransport-->     agent-worker.js -> wasm agent
       (citadel-internal-service-              CitadelWorkspaceService<WorkerPortInterface>
        wasm-client)                           + citadel_sdk node (no default features)
                                               C2S: WebSocket from the worker
-                                              P2P: server relay (see "WebRTC")
+RtcPageHost  <--MessagePort (rtc bridge)-->  PortRtcHost (the SDK's RtcHost)
+  RTCPeerConnection + data channels           P2P: direct over the page's channels
+                                              (server relay when there is no host)
 ```
 
 The page never sees a different protocol. The WASM client sends the same JSON
@@ -38,7 +41,7 @@ That now goes through one seam, `citadel-internal-service/src/rt.rs`:
 | `spawn_into(JoinSet)` | `set.spawn` | `set.spawn_local` |
 | timers (`time::*`, `timeout_at`) | tokio | wasmtimer, via `citadel_io::time` |
 | wall clock | `std::time` | `web_time` (std panics on wasm32) |
-| `lookup_host` | tokio DNS | IP literals only; a name is refused with `Unsupported` |
+| `lookup_host` | tokio DNS | IP literals only; a name is reached as a `wss://` URL, which the browser resolves |
 | `fs::{read, remove_*}` | tokio fs | `Unsupported` ("the in-page agent has no filesystem") |
 | `fs::path_source` | the path (SDK opens it) | a source whose open fails |
 
@@ -78,8 +81,9 @@ wasm-pack build citadel-internal-service-wasm-agent --target web --release
 | Browser upload staging | `rt::fs` returns `Unsupported`; uploads by path fail cleanly | an OPFS staging area |
 | Process spawning: updater, `updates_handoff`, app host ports | not compiled; `updates_in_page.rs` never fires, and `UpdateGetStatus` reports "updated with the page that serves it" | none: the deploy is the update |
 | App egress (`apps/net/system`) and well-known identity fetch (`HttpsWellKnownFetch`) | not compiled | browser `fetch` behind the existing traits |
-| `wss://` URL endpoints in Register/Recover | refused with an explicit message (`requests/in_page.rs`); SDK `register_to_endpoint_admitted` and `recover_at_endpoint` are native-only | SDK: dial a URL on wasm |
-| DNS | IP literals only (`rt::address_literal`) | resolve through the URL dial above |
+| `wss://` URL endpoints in Register/Recover | dialled by the browser (SDK `WasmIO::connect_endpoint`); `required` refuses `ws://` | none |
+| DNS | a `host:port` name is refused (`rt::address_literal`); a `wss://host/` URL is resolved by the browser as it dials | none |
+| WebRTC | no `RTCPeerConnection` in a worker: the page holds it (see "WebRTC") | none |
 | Logs | `tracing` to `console.log` (`wasm-agent/src/console.rs`) | level from config |
 
 ## 3. The worker protocol
@@ -92,7 +96,11 @@ src/transport/agent-envelope.ts`):
 ```
 page  -> agent  {kind:'start', config:{stun_servers:[3],
                    backend:{kind:'opfs',root}|{kind:'indexeddb',database}|{kind:'in_memory'},
-                   server_certificate:'required'|'self_signed_accepted', store_lock_wait_ms}}
+                   server_certificate:'required'|'self_signed_accepted', store_lock_wait_ms,
+                   role:{kind:'active',lease_ttl_ms}|{kind:'standby'},
+                   webrtc:'page_host'|'none',
+                   direct_path:{probe_interval_ms, probe_timeout_ms, ack_timeout_ms}},
+                 rtc_port?: MessagePort}   // transferred; present exactly when page_host
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}
               | {kind:'store_held', store}
@@ -170,52 +178,78 @@ calls the page's `AgentFramePort` (`send` / `attach` / `detach`). The two share 
 decoding and the death report (`carrier/mod.rs`), so either carrier reaches the same
 connector and the same `onWasmWebSocketDisconnected`.
 
-## WebRTC: the P2P blocker
+## WebRTC: the page holds the connections
 
-`RTCPeerConnection` does not exist in a dedicated worker in Chromium or WebKit. The SDK's
-hole punch (`wasm_rtc::create_peer_connection`) throws `ReferenceError`. The P2P campaign
-records `Direct: PunchFailed` and attaches **ServerRelay**. Messages flow, end to end
-encrypted between the two agents, through the server. Direct P2P needs the RTC objects to
-live on the page:
+`RTCPeerConnection` does not exist in a dedicated worker in Chromium or WebKit. The SDK's hole
+punch no longer touches it: it speaks to an `RtcHost` (Citadel-Protocol `wasm_rtc_host.rs`,
+SBIO), chosen by `WasmClientConfig::rtc_host`. `PageRtcHost` holds the connection in its own
+realm (the SDK's browser default, for a node on a page); `NoRtcHost` has none, so peers stay on
+the relay. The worker configures its host explicitly from `config.webrtc` (no default):
 
-- **Option a:** the page hosts `RTCPeerConnection` for the worker, as a signalling proxy
-  over the same envelope (`{kind:'rtc', ...}`), and hands each open `RTCDataChannel` to the
-  worker where the engine can transfer an `RTCDataChannel` (WebKit can; Chromium's support
-  is not verified here), and pumps bytes over the envelope where it cannot.
-- **Option b:** the SDK gains an `RtcHost` trait (SBIO) with a page implementation.
+- `page_host`: `PortRtcHost` (`wasm-agent/src/rtc_bridge*.rs`) forwards each call over a
+  dedicated MessagePort to `RtcPageHost` (`typescript-client src/transport/rtc-page-host.ts`),
+  which owns the `RTCPeerConnection` and its data channels. The transport creates the
+  MessageChannel, keeps port1 for the host and transfers port2 in `start`.
+- `none`: `NoRtcHost`. A config of `page_host` without a port, or `none` with one, is fatal.
 
-Either way the change belongs in the SDK's `wasm_io` and is outside this spike.
-
-## Evidence (2026-12-03, macOS, Playwright 1.59.1)
-
-No Docker, no tilt, all on loopback, on ports the spike owns:
+The bridge's messages are `rtc_wire.rs` / `rtc-page-types.ts`:
 
 ```
-# STUN answers for the browsers' ICE (SDK example; it also binds 25521/25522, unused)
-cargo run --example wasm_test_server --features localhost-testing      # Citadel-Protocol 89c713bc
-# A post-quantum sign-in server with a WebSocket listener (issues recovery phrases;
-# wasm_test_server does not, and the agent refuses such a registration)
-cargo run -p citadel-internal-service-wasm-agent --example e2e_server -- 127.0.0.1:25621 127.0.0.1:25622
-node citadel-internal-service-wasm-agent/e2e/serve.mjs <root> 18741     # static page + pkgs
-PLAYWRIGHT_FROM=<dir with playwright>/package.json \
-  node citadel-internal-service-wasm-agent/e2e/run.mjs http://127.0.0.1:18741 127.0.0.1:25622 chromium   # then webkit
+worker -> page  {op:'create', peer, ice_servers, role, unreliable}
+                {op:'offer'|'accept'|'answer'|'open', id, peer, ...}   answered by id
+                {op:'send', peer, channel, data:ArrayBuffer}           transferred
+                {op:'close_channel', peer, channel} | {op:'close', peer}
+page -> worker  {kind:'reply', id, error, description}
+                {kind:'message', peer, channel, data:ArrayBuffer}      transferred
+                {kind:'closed'|'error', peer, channel, ...}
 ```
 
-`run.mjs` opens two pages. Each page has its own worker agent and its own WASM client bound
-through the production `WorkerAgentTransport`. The steps:
+Bytes cross the port as transferred `ArrayBuffer`s: the port never copies them; each is copied
+once out of (or into) wasm memory, as an in-page channel's are. `open` is answered once the
+channel is open, or with an error if it closes or ICE fails; the worker bounds every answer at
+45 s (`PAGE_REPLY_TIMEOUT`), after which the punch fails and the relay stays. Event delivery and
+request bookkeeping are pure (`rtc_core.rs`) and unit-tested natively; the page host is tested
+against scripted peer connections, including that a received buffer is transferred, not copied.
 
-1. Register and connect alice and bob over C2S WebSocket, from inside the workers.
-2. PeerRegister, with bob accepting.
-3. PeerConnect, with bob accepting.
-4. alice sends a message to bob, and bob replies.
-5. Watch for 30 seconds for a path upgrade.
+The relay fallback is unchanged: a failed punch (no host, no page answer, ICE failure) is
+reported `PunchFailed`, and the connection stays on `server_relay`.
 
-Both engines exit 0. Chromium: Register at +0.8 s, `PeerConnectSuccess` with path
-`server_relay` at +1.5 s, bob receives "hello from a worker agent" at +1.5 s, and alice
-receives "and back". WebKit: the same, by +2.4 s.
+A later option, where a browser supports it: transfer the `RTCDataChannel` itself to the worker
+(transferable data channels) instead of bridging each send over the port. The `RtcHost` seam
+would take it without changing the SDK's hole punch; WebKit and Chromium do not both ship it yet.
 
-Negative control: the transport's `send` was changed to drop frames. The run failed ("no
-RegisterSuccess within 90000 ms"). With `send` restored, the run passed again.
+### A direct path is earned, and lost, by probes
+
+An open data channel proves nothing (a page host that drops sends, a middlebox that passes the
+handshake and blackholes the rest). So a channel starts as a candidate that carries no traffic
+and is not the connection's route (Citadel-Protocol `peer::direct_probe`, `direct_probe_link`,
+`misc::wasm_direct_probe`):
+
+- Promotion: a probe, an 8-byte nonce sealed under the peer session's ratchet, goes out over
+  the channel; the peer answers it over its own end of the same channel; only that answer
+  promotes the channel to `direct`. A forged, altered or replayed probe fails the seal. No
+  answer within `probe_timeout`: the candidate is closed, the attempt reports `ProbeFailed`, and
+  traffic stays on the relay throughout.
+- Demotion: after promotion the probes go on. When no probe has been answered for
+  `probe_timeout`, or a message has waited `ack_timeout` for its ack, or the channel closes, the
+  route falls back to the relay (`fall_back_to_server_relay`), which re-sends every message not
+  yet acknowledged (the existing direct journal, re-sealed); the receiver drops copies it
+  already delivered, so nothing is lost and nothing arrives twice.
+- Thresholds are explicit config (`direct_path`, required). The values used here are the SDK's
+  `DirectPathPolicy::CONSERVATIVE`: probe every 2 s, timeouts 10 s for probes and acks (five
+  missed probes before a demotion, so a briefly stalled mobile link does not flap; a message
+  waits at most about 10 s for its re-send). The SDK has no default: every node is built with
+  a policy (`NodeBuilder::with_direct_path`), and production nodes pass
+  `PRODUCTION_DIRECT_PATH_POLICY`, these values.
+- Native routes take the same policy (`NodeBuilder::with_direct_path`). Their hole punch is
+  already a sealed round trip, so the policy sets the P2P QUIC keep-alive (every probe
+  interval) and idle timeout (the shorter timeout); a silent route closes, falls back and
+  re-sends its journal. The desktop agent takes the policy on `--direct-path`
+  (`INTERNAL_SERVICE_DIRECT_PATH`), required; its installers ship the production values.
+
+## Evidence
+
+How it was proven, and the negative controls: [IN-PAGE-AGENT-EVIDENCE.md](IN-PAGE-AGENT-EVIDENCE.md).
 
 ## Assumptions
 
@@ -230,9 +264,8 @@ RegisterSuccess within 90000 ms"). With `send` restored, the run passed again.
 
 ## Remaining for production mobile
 
-- Direct P2P via page-hosted WebRTC (above).
 - Web Push to wake the agent: a closed tab has no worker.
 - iOS Add to Home Screen onboarding, which push and persistent storage need.
 - Cross-signing a new device by QR from an existing one (approved as next).
-- The network watch, egress and well-known fetch, wss URL dialling and DNS listed in §2.
+- The network watch, egress and well-known fetch listed in §2.
 - UI wiring: choose `worker` on mobile and `loopback-websocket` on desktop, explicitly.

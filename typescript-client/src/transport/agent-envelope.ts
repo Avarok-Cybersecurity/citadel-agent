@@ -8,7 +8,8 @@ import type { InternalServiceRequest } from '../types/InternalServiceRequest.js'
 import type { InternalServiceResponse } from '../types/InternalServiceResponse.js';
 
 export type PageToAgent =
-    | { kind: 'start'; config: InPageAgentConfig }
+    /** `rtc_port` (a transferred MessagePort) exactly when `config.webrtc` is `page_host`. */
+    | { kind: 'start'; config: InPageAgentConfig; rtc_port?: unknown }
     | { kind: 'frame'; data: string }
     /** To a standby only: one handover request as a structured-cloned object (BigInt, Uint8Array). */
     | { kind: 'handover'; request: InternalServiceRequest };

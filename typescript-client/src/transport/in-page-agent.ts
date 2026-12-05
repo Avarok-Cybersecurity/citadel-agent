@@ -2,10 +2,11 @@
  * The in-page agent, ready to wire: `createInPageAgent` chooses its browser store
  * (`probeAgentStore`), sets how long it waits for a reloading tab's agent to let the store go,
  * and returns what the worker transport needs, plus a standby over the same store for handover.
- * The onboarding selector only passes it to `createAgentTransport`.
+ * The onboarding selector only passes it to `createAgentTransport` (`{ kind: 'worker', ...agent }`).
  */
 import type { InPageAgentConfig, WorkerLike } from './agent-transport.js';
 import { probeAgentStore, type IndexedDbSurface, type StorageProbeSurface } from './agent-store.js';
+import type { RtcPageHostDeps } from './rtc-page-types.js';
 import { StandbyAgent } from './standby-agent.js';
 
 /**
@@ -36,6 +37,19 @@ export interface InPageAgentSettings {
      * the page's mirror (`mirrorInstalledAgent`), which must run more often than this.
      */
     readonly leaseTtlMs: number;
+    /**
+     * The page's WebRTC host (`{ createPeerConnection, createMessageChannel }` over this page's
+     * `RTCPeerConnection` and `MessageChannel`): a worker has no RTCPeerConnection, so peers go
+     * direct only through it. `null` keeps every peer on the server relay.
+     */
+    readonly rtcPageHost: RtcPageHostDeps | null;
+    /**
+     * When a direct P2P route carries traffic: once a sealed probe has round-tripped, sent every
+     * `probeIntervalMs`; it is demoted to the relay when no probe is answered for `probeTimeoutMs`
+     * or a message waits `ackTimeoutMs` for its ack. The agent refuses an interval not below the
+     * timeout.
+     */
+    readonly directPathPolicy: { readonly probeIntervalMs: number; readonly probeTimeoutMs: number; readonly ackTimeoutMs: number };
     /** `navigator.storage` and `indexedDB`, read for the probe only. */
     readonly browser: { readonly storage: StorageProbeSurface; readonly indexedDb: IndexedDbSurface };
 }
@@ -45,6 +59,8 @@ export interface InPageAgent {
     readonly createWorker: () => WorkerLike;
     readonly agent: InPageAgentConfig;
     readonly readyTimeoutMs: number;
+    /** The page host `agent.webrtc` asks for, or null: `createAgentTransport` needs exactly this. */
+    readonly rtcPageHost: RtcPageHostDeps | null;
     /** False when the agent runs in memory: nothing survives a reload, and no standby exists. */
     readonly durable: boolean;
     /** Starts a standby over the same store, while the installed agent is the writer. */
@@ -66,6 +82,12 @@ function positive(name: string, value: number): number {
 export async function createInPageAgent(settings: InPageAgentSettings): Promise<InPageAgent> {
     const readyTimeoutMs = positive('readyTimeoutMs', settings.readyTimeoutMs);
     const leaseTtlMs = positive('leaseTtlMs', settings.leaseTtlMs);
+    const { probeIntervalMs, probeTimeoutMs, ackTimeoutMs } = settings.directPathPolicy;
+    const direct_path = {
+        probe_interval_ms: positive('probeIntervalMs', probeIntervalMs),
+        probe_timeout_ms: positive('probeTimeoutMs', probeTimeoutMs),
+        ack_timeout_ms: positive('ackTimeoutMs', ackTimeoutMs),
+    };
     const store = await probeAgentStore(settings.browser.storage, settings.browser.indexedDb, settings.storeName);
     if (store === null && settings.withoutDurableStore === 'refuse') throw new NoDurableAgentStoreError();
     const base: Omit<InPageAgentConfig, 'role'> = {
@@ -73,11 +95,14 @@ export async function createInPageAgent(settings: InPageAgentSettings): Promise<
         backend: store ?? { kind: 'in_memory' },
         server_certificate: settings.serverCertificate,
         store_lock_wait_ms: IN_PAGE_STORE_LOCK_WAIT_MS,
+        webrtc: settings.rtcPageHost === null ? 'none' : 'page_host',
+        direct_path,
     };
     return {
         createWorker: settings.createWorker,
         agent: { ...base, role: { kind: 'active', lease_ttl_ms: leaseTtlMs } },
         readyTimeoutMs,
+        rtcPageHost: settings.rtcPageHost,
         durable: store !== null,
         startStandby: () => StandbyAgent.start(settings.createWorker, base, readyTimeoutMs),
     };

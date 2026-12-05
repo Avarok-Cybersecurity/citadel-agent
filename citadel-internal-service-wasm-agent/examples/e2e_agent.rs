@@ -45,6 +45,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut builder,
         &service,
         &StunServers::parse(STUN)?,
+        // As the E2E's in-page agents are given (e2e/drive.mjs DIRECT_PATH).
+        DirectPathPolicy::CONSERVATIVE,
         backend,
     )
     .await?;

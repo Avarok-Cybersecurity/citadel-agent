@@ -34,7 +34,6 @@ mod get_account_information;
 mod get_sessions;
 mod handover;
 mod identity;
-#[cfg(target_arch = "wasm32")]
 pub(crate) mod in_page;
 mod media;
 pub(crate) mod message;

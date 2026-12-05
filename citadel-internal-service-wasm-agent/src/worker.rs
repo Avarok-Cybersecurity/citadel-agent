@@ -3,17 +3,16 @@
 //! every message arrives here. The first must be `start`; every later one a `frame` to an active
 //! agent, or a `handover` request to a standby (citadel-internal-service docs/AGENT-HANDOVER.md).
 
-use crate::config::{AgentConfig, AgentRole};
+use crate::config::{AgentConfig, WebRtc};
 use crate::envelope::{AgentToPage, PageToAgent};
 use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::browser_records::BrowserShelf;
-use citadel_internal_service::kernel::handover::{ClaimRefused, Standby};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_RECONNECT};
 use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use citadel_io::tokio::task::LocalSet;
-use citadel_sdk::prelude::{NodeBuilder, StackedRatchet};
+use citadel_sdk::prelude::{NoRtcHost, NodeBuilder, RtcHost, StackedRatchet, WasmClientConfig};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -21,7 +20,7 @@ use std::sync::Arc;
 use tracing_subscriber::filter::LevelFilter;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
+use web_sys::{DedicatedWorkerGlobalScope, MessageEvent, MessagePort};
 
 /// Never created: the worker has no filesystem, and a request that needs a browser-upload
 /// directory fails with `Unsupported` rather than writing anywhere (src/rt.rs).
@@ -34,7 +33,7 @@ fn scope() -> DedicatedWorkerGlobalScope {
 }
 
 /// u64 as BigInt and bytes as Uint8Array, as the page's WASM client hands them over.
-fn post(message: &AgentToPage) {
+pub(crate) fn post(message: &AgentToPage) {
     let serializer =
         serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);
     match serde::Serialize::serialize(message, &serializer) {
@@ -66,10 +65,13 @@ struct Agent {
 
 impl Agent {
     fn receive(&self, data: JsValue) {
+        // A MessagePort cannot pass through serde: `start` carries the WebRTC bridge's port
+        // beside its config, and it is taken off before the envelope is parsed.
+        let rtc_port = take_rtc_port(&data);
         match serde_wasm_bindgen::from_value::<PageToAgent>(data) {
             Ok(PageToAgent::Start { config }) => match self.awaiting_start.borrow_mut().take() {
                 Some((from_page, handovers)) => {
-                    wasm_bindgen_futures::spawn_local(run(config, from_page, handovers))
+                    wasm_bindgen_futures::spawn_local(run(config, rtc_port, from_page, handovers))
                 }
                 None => fatal("the agent was started twice".into()),
             },
@@ -90,6 +92,27 @@ impl Agent {
             }
             Err(err) => fatal(format!("a message outside the envelope: {err}")),
         }
+    }
+}
+
+/// The `rtc_port` field, removed from `data` (a `start` message), if it has one.
+fn take_rtc_port(data: &JsValue) -> Option<MessagePort> {
+    let key = JsValue::from_str("rtc_port");
+    let port = js_sys::Reflect::get(data, &key).ok()?;
+    let _ = js_sys::Reflect::delete_property(data.dyn_ref()?, &key);
+    port.dyn_into::<MessagePort>().ok()
+}
+
+/// The configured WebRTC host. `page_host` needs the port the page sent; `none` refuses one, so
+/// a page and a config that disagree fail start-up instead of picking one silently.
+fn rtc_host(webrtc: WebRtc, rtc_port: Option<MessagePort>) -> Result<Arc<dyn RtcHost>, String> {
+    match (webrtc, rtc_port) {
+        (WebRtc::PageHost, Some(port)) => Ok(Arc::new(crate::rtc_bridge::PortRtcHost::new(port))),
+        (WebRtc::PageHost, None) => {
+            Err("webrtc is page_host, but start carried no rtc_port".into())
+        }
+        (WebRtc::None, None) => Ok(Arc::new(NoRtcHost)),
+        (WebRtc::None, Some(_)) => Err("webrtc is none, but start carried an rtc_port".into()),
     }
 }
 
@@ -121,11 +144,12 @@ pub fn attach(early: js_sys::Array) {
 /// `citadel_io::spawn`, which is `spawn_local` on wasm) before the node has its own.
 async fn run(
     config: AgentConfig,
+    rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
     handovers: UnboundedReceiver<InternalServiceRequest>,
 ) {
     let served = LocalSet::new()
-        .run_until(serve(config, from_page, handovers))
+        .run_until(serve(config, rtc_port, from_page, handovers))
         .await;
     let reason = match served {
         Ok(()) => "the agent's node ended".to_string(),
@@ -136,36 +160,15 @@ async fn run(
 
 async fn serve(
     config: AgentConfig,
+    rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
     handovers: UnboundedReceiver<InternalServiceRequest>,
 ) -> Result<(), String> {
     let config = config.resolve()?;
-    if let Some(lock) = config.store.lock_name() {
-        if !crate::store_lock::hold(&lock, config.store_lock_wait_ms).await? {
-            post(&AgentToPage::StoreHeld { store: lock });
-            // Not an error of this agent's: it never started, and must not report a fatal.
-            return std::future::pending().await;
-        }
-    }
-    let backend = config.store.backend_type();
-    match config.role {
-        AgentRole::Standby => return standby(backend, handovers).await,
-        AgentRole::Active { lease_ttl_ms } if config.store.keeps_sessions() => {
-            drop(handovers);
-            let shelf = Arc::new(BrowserShelf::beside(&backend)?);
-            let records = Standby::open(backend.clone(), shelf).await?;
-            match records.claim_lease(u64::from(lease_ttl_ms)).await {
-                Ok(()) => {}
-                Err(ClaimRefused::Held(reason)) => {
-                    post(&AgentToPage::LeaseHeld { reason });
-                    // Not an error of this agent's, as for a held store: it never started.
-                    return std::future::pending().await;
-                }
-                Err(ClaimRefused::Store(why)) => return Err(why),
-            }
-        }
-        AgentRole::Active { .. } => drop(handovers),
-    }
+    let Some(backend) = crate::worker_role::admit(&config, handovers).await? else {
+        return Ok(());
+    };
+    let rtc_host = rtc_host(config.webrtc, rtc_port)?;
     let origin = scope().location().origin();
     let (to_page, mut for_page) = unbounded_channel::<InternalServicePayload>();
     let io = WorkerPortInterface::new(to_page, from_page, origin);
@@ -182,10 +185,19 @@ async fn serve(
     };
 
     let mut builder = NodeBuilder::default();
+    builder.with_client_config(WasmClientConfig {
+        // A server given as ip:port is dialled at ws://ip:port, which only a
+        // `self_signed_accepted` config permits; `required` dials wss:// URLs only.
+        use_tls: false,
+        endpoint: None,
+        pre_built_stream: None,
+        rtc_host,
+    });
     citadel_internal_service::agent_node::configure(
         &mut builder,
         &service,
         &config.stun_servers,
+        config.direct_path,
         backend,
     )
     .await?;
@@ -204,23 +216,4 @@ async fn serve(
 
     post(&AgentToPage::Ready);
     node.await.map(|_| ()).map_err(|err| err.to_string())
-}
-
-/// The store only: answers handover requests until the page ends the worker.
-async fn standby(
-    backend: citadel_sdk::prelude::BackendType,
-    mut requests: UnboundedReceiver<InternalServiceRequest>,
-) -> Result<(), String> {
-    let shelf = Arc::new(BrowserShelf::beside(&backend)?);
-    let records = Standby::open(backend, shelf).await?;
-    post(&AgentToPage::Ready);
-    while let Some(request) = requests.recv().await {
-        match records.answer(request).await {
-            Some(response) => post(&AgentToPage::Handover {
-                response: Box::new(response),
-            }),
-            None => return Err("a standby answers only the handover requests".into()),
-        }
-    }
-    Ok(())
 }

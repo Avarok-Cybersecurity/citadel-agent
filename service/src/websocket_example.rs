@@ -24,6 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let server_node = stun_servers
         .apply(&mut NodeBuilder::<RatchetType>::default())
+        .with_direct_path(citadel_sdk::prelude::PRODUCTION_DIRECT_PATH_POLICY)
         .with_node_type(NodeType::Server(server_addr))
         .with_path_policy(citadel_internal_service::path_policy::every_path_policy()?)
         // An example server on this machine: the SDK's limits for a localhost server.
@@ -79,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Build and run the internal service node
     let internal_service_node = stun_servers
         .apply(&mut NodeBuilder::default())
+        .with_direct_path(citadel_sdk::prelude::PRODUCTION_DIRECT_PATH_POLICY)
         .with_node_type(NodeType::Peer)
         .with_backend(BackendType::InMemory)
         .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)

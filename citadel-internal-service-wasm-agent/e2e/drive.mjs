@@ -14,6 +14,9 @@ export const SECURITY = {
     header_obfuscator_settings: 'Disabled',
 };
 
+// The thresholds the SDK calls conservative (DirectPathPolicy::CONSERVATIVE), set explicitly.
+export const DIRECT_PATH = { probe_interval_ms: 2000, probe_timeout_ms: 10000, ack_timeout_ms: 10000 };
+
 const t0 = Date.now();
 export const step = (who, what) => console.log(`[+${((Date.now() - t0) / 1000).toFixed(1)}s] ${who}: ${what}`);
 export const variant = (m) => Object.keys(m)[0];

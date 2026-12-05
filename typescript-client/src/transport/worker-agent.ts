@@ -14,6 +14,8 @@ import type {
     WorkerLike,
 } from './agent-transport.js';
 import { parseAgentMessage, type PageToAgent } from './agent-envelope.js';
+import { RtcPageHost } from './rtc-page-host.js';
+import type { RtcPageHostDeps } from './rtc-page-types.js';
 
 /**
  * Another tab's agent holds the store this one was to run over. Only one agent may run per
@@ -44,7 +46,10 @@ class WorkerFramePort implements AgentFramePort {
     private readonly held: string[] = [];
     private closedWith: string | null = null;
 
-    constructor(private readonly worker: WorkerLike) {}
+    constructor(
+        private readonly worker: WorkerLike,
+        private readonly rtcHost: RtcPageHost | null,
+    ) {}
 
     get closed(): boolean {
         return this.closedWith !== null;
@@ -55,7 +60,7 @@ class WorkerFramePort implements AgentFramePort {
             throw new Error(`the in-page agent is closed: ${this.closedWith}`);
         }
         const message: PageToAgent = { kind: 'frame', data: frame };
-        this.worker.postMessage(message);
+        this.worker.postMessage(message, []);
     }
 
     attach(onFrame: (frame: string) => void, onClose: (reason: string) => void): void {
@@ -79,6 +84,7 @@ class WorkerFramePort implements AgentFramePort {
         if (this.closedWith !== null) return;
         this.closedWith = reason;
         this.worker.terminate();
+        this.rtcHost?.close();
         this.onClose?.(reason);
     }
 }
@@ -91,6 +97,7 @@ export class WorkerAgentTransport implements AgentTransport {
         private readonly createWorker: () => WorkerLike,
         private readonly agent: InPageAgentConfig,
         private readonly readyTimeoutMs: number,
+        private readonly rtcPageHost: RtcPageHostDeps | null,
     ) {}
 
     async connect(wasm: WasmTransportBindings): Promise<void> {
@@ -113,7 +120,13 @@ export class WorkerAgentTransport implements AgentTransport {
 
     private start(): Promise<WorkerFramePort> {
         const worker = this.createWorker();
-        const port = new WorkerFramePort(worker);
+        // The agent's WebRTC bridge: this page holds its peer connections (rtc-page-host.ts).
+        const deps = this.rtcPageHost;
+        const bridge = deps === null ? null : deps.createMessageChannel();
+        const host = deps === null || bridge === null
+            ? null
+            : new RtcPageHost(bridge.port1, (config) => deps.createPeerConnection(config));
+        const port = new WorkerFramePort(worker, host);
         return new Promise<WorkerFramePort>((resolve, reject) => {
             let ready = false;
             const fail = (reason: string, error?: Error) => {
@@ -159,8 +172,13 @@ export class WorkerAgentTransport implements AgentTransport {
                     port.deliver(message.data);
                 }
             };
-            const start: PageToAgent = { kind: 'start', config: this.agent };
-            worker.postMessage(start);
+            if (bridge === null) {
+                const start: PageToAgent = { kind: 'start', config: this.agent };
+                worker.postMessage(start, []);
+            } else {
+                const start: PageToAgent = { kind: 'start', config: this.agent, rtc_port: bridge.port2 };
+                worker.postMessage(start, [bridge.port2]);
+            }
         });
     }
 }

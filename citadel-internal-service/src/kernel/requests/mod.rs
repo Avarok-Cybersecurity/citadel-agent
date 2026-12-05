@@ -16,6 +16,7 @@ pub(crate) struct HandledRequestResult {
     pub uuid: Uuid,
 }
 
+mod account_devices;
 mod agent_own;
 mod app_notices;
 mod app_session;
@@ -29,16 +30,16 @@ pub(crate) mod connect_install;
 pub(crate) mod connect_mode;
 mod conversation;
 mod deregister;
+mod device_certificate;
+pub(crate) mod device_pairing;
 mod disconnect;
 mod get_account_information;
 mod get_sessions;
 mod identity;
-#[cfg(target_arch = "wasm32")]
-pub(crate) mod in_page;
 mod media;
 pub(crate) mod message;
 mod notices;
-mod recover_account;
+pub(crate) mod recover_account;
 mod register;
 mod security_key;
 mod send_reliable;
@@ -308,6 +309,27 @@ where
         InternalServiceRequest::GetPeerIdentity { .. }
         | InternalServiceRequest::AcceptPeerIdentityKey { .. } => {
             peer::identity::handle(this, uuid, command)
+        }
+
+        InternalServiceRequest::GetDeviceStanding { .. }
+        | InternalServiceRequest::ListAccountDevices { .. }
+        | InternalServiceRequest::RevokeAccountDevice { .. } => {
+            account_devices::handle(this, uuid, command).await
+        }
+
+        InternalServiceRequest::GetDeviceCertificate { .. }
+        | InternalServiceRequest::CertifyWakeKey { .. } => {
+            device_certificate::handle(this, uuid, command).await
+        }
+
+        InternalServiceRequest::DeviceJoinBegin { .. }
+        | InternalServiceRequest::DeviceJoinHello { .. }
+        | InternalServiceRequest::DeviceJoinConfirm { .. }
+        | InternalServiceRequest::DeviceJoinGrant { .. }
+        | InternalServiceRequest::DeviceApproveBegin { .. }
+        | InternalServiceRequest::DeviceApproveConfirm { .. }
+        | InternalServiceRequest::DeviceHandoverComplete { .. } => {
+            device_pairing::handle(this, uuid, command).await
         }
 
         InternalServiceRequest::ListAllPeers { .. } => {
@@ -848,6 +870,31 @@ fn refusal_response(
         } => InternalServiceResponse::LocalDBClearAllKVFailure(LocalDBClearAllKVFailure {
             cid: *cid,
             peer_cid: *peer_cid,
+            message: message.to_string(),
+            request_id: Some(*request_id),
+        }),
+        InternalServiceRequest::DeviceApproveBegin { .. }
+        | InternalServiceRequest::DeviceApproveConfirm { .. }
+        | InternalServiceRequest::DeviceHandoverComplete { .. } => {
+            let (cid, pairing_id, request_id) = device_pairing::names(command)
+                .unwrap_or_else(|| unreachable!("a device pairing request"));
+            InternalServiceResponse::DevicePairingFailure(DevicePairingFailure {
+                cid,
+                pairing_id,
+                message: message.to_string(),
+                request_id: Some(request_id),
+            })
+        }
+        InternalServiceRequest::GetDeviceStanding { request_id, cid }
+        | InternalServiceRequest::ListAccountDevices { request_id, cid }
+        | InternalServiceRequest::RevokeAccountDevice {
+            request_id, cid, ..
+        }
+        | InternalServiceRequest::GetDeviceCertificate { request_id, cid }
+        | InternalServiceRequest::CertifyWakeKey {
+            request_id, cid, ..
+        } => InternalServiceResponse::AccountDevicesFailure(AccountDevicesFailure {
+            cid: *cid,
             message: message.to_string(),
             request_id: Some(*request_id),
         }),

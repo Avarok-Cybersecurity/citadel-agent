@@ -11,6 +11,7 @@ use citadel_internal_service_types::{
     BatchedResponseData, LocalDBDeleteKVSuccess, LocalDBGetAllKVSuccess, LocalDBGetKVFailure,
     LocalDBGetKVSuccess, LocalDBSetKVSuccess, SecurityLevel, KEY_NOT_FOUND,
 };
+use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
 use intersession_layer_messaging::Backend;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -29,6 +30,8 @@ struct FakeAgent {
     peer: u64,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     peer_registry: Mutex<Weak<IlmRegistry>>,
+    /// The device of the peer's account the link reaches.
+    peer_device: Mutex<DeviceId>,
     accepts: AtomicBool,
     delivered: UnboundedSender<MessageNotification>,
 }
@@ -152,8 +155,8 @@ impl HostIo for FakeAgent {
         })
     }
 
-    fn connected_peers(&self, _cid: u64) -> Vec<u64> {
-        vec![self.peer]
+    fn connected_peers(&self, _cid: u64) -> Vec<(u64, DeviceId)> {
+        vec![(self.peer, *self.peer_device.lock())]
     }
 
     fn deliver(&self, cid: u64, notification: MessageNotification) -> BoxFuture<'static, bool> {
@@ -177,6 +180,7 @@ fn account(cid: u64, peer: u64) -> Account {
         peer,
         store: Default::default(),
         peer_registry: Mutex::new(Weak::new()),
+        peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),
         delivered: delivered_tx,
     });

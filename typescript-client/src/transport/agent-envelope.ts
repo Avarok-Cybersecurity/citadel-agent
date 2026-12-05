@@ -6,7 +6,8 @@
 import type { InPageAgentConfig } from './agent-transport.js';
 
 export type PageToAgent =
-    | { kind: 'start'; config: InPageAgentConfig }
+    /** `rtc_port` (a transferred MessagePort) exactly when `config.webrtc` is `page_host`. */
+    | { kind: 'start'; config: InPageAgentConfig; rtc_port?: unknown }
     | { kind: 'frame'; data: string };
 
 export type AgentToPage =

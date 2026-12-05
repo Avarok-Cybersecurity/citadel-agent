@@ -18,7 +18,7 @@ mod inbound;
 mod tests;
 
 pub use decode::{decode_notification, DecodeError, Decoded};
-pub use inbound::{carried_notification, into_inbound_frame};
+pub use inbound::{carried_notification, into_inbound_frame, ArrivedOver};
 
 use super::{InternalMessage, WrappedMessage};
 use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
@@ -116,8 +116,8 @@ fn data_request(
     };
     let wrapper = match extensions {
         FrameExtensions::None => WireWrapper::Message {
-            source: source_id,
-            destination: destination_id,
+            source: source_id.cid,
+            destination: destination_id.cid,
             message_id,
             contents: raw,
         },
@@ -138,15 +138,15 @@ fn data_request(
                 // Compression did not pay and nothing else rides along: the
                 // plain frame is smaller and says exactly the same thing.
                 WireWrapper::Message {
-                    source: source_id,
-                    destination: destination_id,
+                    source: source_id.cid,
+                    destination: destination_id.cid,
                     message_id,
                     contents: encoded.bytes,
                 }
             } else {
                 WireWrapper::MessageV2 {
-                    source: source_id,
-                    destination: destination_id,
+                    source: source_id.cid,
+                    destination: destination_id.cid,
                     message_id,
                     codec: encoded.codec.to_wire(),
                     dict_id: 0,
@@ -174,8 +174,9 @@ fn control_request(
     control: InternalMessage,
     extensions: FrameExtensions<u64>,
 ) -> Result<InternalServiceRequest, EncodeError> {
-    let cid = control.source_id();
-    let peer_cid = control.destination_id();
+    // The wire names accounts; the devices are the links'.
+    let cid = control.source_id().cid;
+    let peer_cid = control.destination_id().cid;
     let (capabilities, expired_through) = match extensions {
         FrameExtensions::Advertise(capabilities) => (capabilities, None),
         FrameExtensions::AdvertiseAndSkip {

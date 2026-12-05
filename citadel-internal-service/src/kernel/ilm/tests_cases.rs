@@ -171,3 +171,37 @@ async fn a_message_to_your_own_account_is_refused_and_never_queued() {
             .expect("the account's store is readable");
     assert!(pending.is_empty(), "a message to itself was queued");
 }
+
+/// Bob's link moves from his first device to his second, which numbers its messages from its
+/// own store. Each device is its own conversation, so the second device's first message is not
+/// held behind the first device's frontier, and Alice's reply goes to the device her link
+/// reaches. Control: have `IlmHost::arrived_over` name `FIRST_DEVICE` for every link → the
+/// second device's message is held as a gap and never delivered.
+#[tokio::test]
+async fn a_conversation_follows_the_peers_device() {
+    let (mut alice, bob_1) = pair();
+    let a = host(&alice).await;
+    let b1 = host(&bob_1).await;
+    send(&b1, ALICE, b"from bob's first device").await;
+    assert_eq!(
+        next(&mut alice.delivered).await.message,
+        b"from bob's first device"
+    );
+    // Bob's first device goes away: its ILM stops and its link is gone.
+    bob_1.registry.stop(BOB);
+    drop(b1);
+    *bob_1.io.peer_registry.lock() = Weak::new();
+
+    let mut bob_2 = account(BOB, ALICE);
+    *bob_2.io.peer_registry.lock() = Arc::downgrade(&alice.registry);
+    *alice.io.peer_registry.lock() = Arc::downgrade(&bob_2.registry);
+    *alice.io.peer_device.lock() = [2; 16];
+    let b2 = host(&bob_2).await;
+    send(&b2, ALICE, b"from bob's second device").await;
+    assert_eq!(
+        next(&mut alice.delivered).await.message,
+        b"from bob's second device"
+    );
+    send(&a, BOB, b"reply").await;
+    assert_eq!(next(&mut bob_2.delivered).await.message, b"reply");
+}

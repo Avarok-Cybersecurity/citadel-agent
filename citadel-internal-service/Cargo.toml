@@ -25,6 +25,8 @@ citadel_io = { workspace = true }
 # The keep-alive constants that bound how long a server holds a dead session
 # (kernel/reconnect/policy.rs), from the SDK rather than copied.
 citadel_proto = { workspace = true }
+# device_roster (enrolment grants): not yet in citadel_sdk's prelude.
+citadel_user = { workspace = true }
 bincode2 = { workspace = true }
 citadel-internal-service-types = { workspace = true }
 # Every ILM codec natively, brotli included: a native messenger has no module

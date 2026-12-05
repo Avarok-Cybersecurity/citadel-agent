@@ -71,9 +71,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let revfs_keys = service.revfs_key_source(std::sync::Arc::new(MemoryRevfsVault::default()))?;
     let kex_identity = service
-        .p2p_kex_identity(std::sync::Arc::new(
-            citadel_internal_service::kernel::p2p_kex::MemoryPeerKeyStore::default(),
-        ))
+        .p2p_kex_identity(
+            citadel_internal_service::kernel::p2p_kex::KexStores::for_backend(
+                &BackendType::InMemory,
+            )?,
+        )
         .await?;
 
     // Build and run the internal service node

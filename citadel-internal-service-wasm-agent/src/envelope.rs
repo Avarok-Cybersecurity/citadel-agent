@@ -70,7 +70,7 @@ mod tests {
         assert_eq!(frame, PageToAgent::Frame { data: "a".into() });
         let start: PageToAgent = serde_json::from_value(json!({"kind": "start", "config": {
             "stun_servers": ["a:1", "b:2", "c:3"], "backend": {"kind": "in_memory"},
-            "server_certificate": "required", "store_lock_wait_ms": 1}}))
+            "server_certificate": "required", "store_lock_wait_ms": 1, "webrtc": "none"}}))
         .unwrap();
         assert!(matches!(start, PageToAgent::Start { .. }));
     }

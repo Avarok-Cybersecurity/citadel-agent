@@ -25,6 +25,7 @@ use citadel_sdk::prefabs::ClientServerRemote;
 use citadel_sdk::prelude::remote_specialization::PeerRemote;
 use citadel_sdk::prelude::VirtualTargetType;
 use citadel_sdk::prelude::*;
+use citadel_user::device_cert::DeviceId;
 use futures::{Sink, SinkExt};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
@@ -79,6 +80,7 @@ pub(crate) mod membership;
 mod membership_hosting;
 pub mod notices;
 pub mod p2p_kex;
+pub(crate) mod pairing;
 pub(crate) mod private_file;
 pub(crate) mod requests;
 pub(crate) mod responses;
@@ -197,6 +199,11 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     pub(crate) p2p_kex_pins: Arc<std::sync::OnceLock<Arc<p2p_kex::pins::PeerKeyPins>>>,
     /// Sessions kept across a restart, when the binary gave a shelf (kernel/kept_sessions).
     pub(crate) kept_sessions: Option<Arc<kept_sessions::KeptSessions>>,
+    /// What each account is on this device, set with the pins (kernel/p2p_kex/standing.rs).
+    pub(crate) p2p_kex_standings:
+        Arc<std::sync::OnceLock<Arc<p2p_kex::standings::DeviceStandings>>>,
+    /// The device pairings under way (kernel/pairing).
+    pub(crate) pairings: Arc<pairing::pending::Pairings>,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -237,6 +244,8 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             revfs_dialing: self.revfs_dialing.clone(),
             p2p_kex_pins: self.p2p_kex_pins.clone(),
             kept_sessions: self.kept_sessions.clone(),
+            p2p_kex_standings: self.p2p_kex_standings.clone(),
+            pairings: self.pairings.clone(),
             io: self.io.clone(),
         }
     }
@@ -292,6 +301,8 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             revfs_dialing: Default::default(),
             p2p_kex_pins: Default::default(),
             kept_sessions: None,
+            p2p_kex_standings: Default::default(),
+            pairings: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
     }
@@ -351,20 +362,26 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     }
 
     /// The node's P2P key-exchange identity (`NodeBuilder::with_p2p_kex_identity`): each
-    /// session's identity key signs its stages, and the peers' keys are pinned in `store`
+    /// session signs its stages with its account's key, as its identity or as a device the
+    /// identity certified (`stores.standings`), and the peers' keys are pinned in `stores.pins`
     /// (kernel/p2p_kex). Required, once, before the node starts.
     pub async fn p2p_kex_identity(
         &self,
-        store: Arc<dyn p2p_kex::PeerKeyStore>,
+        stores: p2p_kex::KexStores,
     ) -> Result<citadel_sdk::prelude::P2pKexIdentities, String> {
-        let pins = p2p_kex::pins::PeerKeyPins::load(store).await?;
+        let pins = p2p_kex::pins::PeerKeyPins::load(stores.pins).await?;
+        let standings = p2p_kex::standings::DeviceStandings::load(stores.standings).await?;
         self.p2p_kex_pins
             .set(pins.clone())
             .map_err(|_| "this service already has a P2P key-exchange identity".to_string())?;
+        self.p2p_kex_standings
+            .set(standings.clone())
+            .map_err(|_| "this service already has device standings".to_string())?;
         Ok(Arc::new(p2p_kex::KexIdentityPort {
             sessions: self.server_connection_map.clone(),
             clients: self.tx_to_localhost_clients.clone(),
             pins,
+            standings,
         }))
     }
 
@@ -572,6 +589,9 @@ pub struct Connection<R: Ratchet> {
 #[allow(dead_code)]
 pub struct PeerConnection<R: Ratchet> {
     pub sink: AsyncSink<R>,
+    /// The peer's device this link reaches: what its key exchange named
+    /// (`p2p_kex::link_device`). ILM keeps one conversation per peer device.
+    pub(crate) device: DeviceId,
     /// The SDK's P2P connection the sink is; a disconnect report of another is not this
     /// peer's. See kernel/reconnect/instance.rs.
     pub(crate) instance: Option<reconnect::instance::Instance>,
@@ -664,21 +684,23 @@ impl<R: Ratchet> Connection<R> {
     fn add_peer_connection(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         remote: PeerRemote<R>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
     ) {
-        self.upsert_peer_connection(peer_cid, sink, Some(remote), udp_rx);
+        self.upsert_peer_connection(peer_cid, device, sink, Some(remote), udp_rx);
     }
 
     /// Add a peer connection without a PeerRemote (for acceptor-side channels)
     pub fn add_peer_connection_channel_only(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
     ) {
-        self.upsert_peer_connection(peer_cid, sink, None, udp_rx);
+        self.upsert_peer_connection(peer_cid, device, sink, None, udp_rx);
     }
 
     /// Insert-or-update. On update the fresh sink replaces the stale one, but a
@@ -689,6 +711,7 @@ impl<R: Ratchet> Connection<R> {
     fn upsert_peer_connection(
         &mut self,
         peer_cid: u64,
+        device: DeviceId,
         sink: PeerChannelSendHalf<R>,
         remote: Option<PeerRemote<R>>,
         udp_rx: Option<OneshotReceiver<UdpChannel<R>>>,
@@ -696,6 +719,8 @@ impl<R: Ratchet> Connection<R> {
         match self.peers.entry(peer_cid) {
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 let peer = entry.get_mut();
+                // A new link may reach another of the peer's devices.
+                peer.device = device;
                 peer.instance = sink.connection_id();
                 peer.sink = Arc::new(tokio::sync::Mutex::new(sink));
                 if remote.is_some() {
@@ -719,6 +744,7 @@ impl<R: Ratchet> Connection<R> {
             }
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PeerConnection {
+                    device,
                     instance: sink.connection_id(),
                     sink: Arc::new(tokio::sync::Mutex::new(sink)),
                     remote,

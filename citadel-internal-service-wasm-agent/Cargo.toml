@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 serde = { workspace = true }
 serde_json = "1"
 citadel-internal-service = { workspace = true }
+# The WebRTC bridge's request and channel bookkeeping (src/rtc_core.rs), tested natively.
+tokio = { workspace = true, features = ["sync"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 citadel_sdk = { workspace = true, features = ["std", "filesystem"] }
@@ -35,7 +37,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 serde-wasm-bindgen = "0.6"
-web-sys = { version = "0.3", features = ["console", "DedicatedWorkerGlobalScope", "WorkerGlobalScope", "WorkerLocation", "MessageEvent"] }
+web-sys = { version = "0.3", features = ["console", "DedicatedWorkerGlobalScope", "WorkerGlobalScope", "WorkerLocation", "MessageEvent", "MessagePort"] }
 
 # wasm-pack's post-build wasm-opt downloads binaryen at build time; off, as for the WASM client.
 [package.metadata.wasm-pack.profile.release]

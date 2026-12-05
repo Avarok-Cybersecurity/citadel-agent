@@ -1,6 +1,7 @@
 //! Frames as this build writes and reads them.
 
 pub(super) use super::*;
+pub(super) use crate::messenger::PeerAddress;
 pub(super) use citadel_internal_service_types::{InternalServiceRequest, SecurityLevel};
 pub(super) use intersession_layer_messaging::{CapabilityEvidence, PeerCapabilities};
 
@@ -14,8 +15,8 @@ pub(super) fn everything() -> PeerCapabilities {
 
 pub(super) fn data(contents: Vec<u8>) -> WrappedMessage {
     WrappedMessage {
-        source_id: ALICE,
-        destination_id: BOB,
+        source_id: PeerAddress::first_device(ALICE),
+        destination_id: PeerAddress::first_device(BOB),
         message_id: ID,
         contents: InternalServicePayload::Request(InternalServiceRequest::Message {
             request_id: Uuid::nil(),
@@ -36,16 +37,16 @@ pub(super) fn frame_bytes(frame: OutboundFrame<WrappedMessage>) -> Vec<u8> {
 
 pub(super) fn ack() -> InternalMessage {
     InternalMessage::Ack {
-        from_id: BOB,
-        to_id: ALICE,
+        from_id: PeerAddress::first_device(BOB),
+        to_id: PeerAddress::first_device(ALICE),
         message_id: ID,
     }
 }
 
 pub(super) fn poll() -> InternalMessage {
     InternalMessage::Poll {
-        from_id: BOB,
-        to_id: ALICE,
+        from_id: PeerAddress::first_device(BOB),
+        to_id: PeerAddress::first_device(ALICE),
         last_received_from_peer: Some(ID),
     }
 }

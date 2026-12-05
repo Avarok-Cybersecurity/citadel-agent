@@ -1,24 +1,14 @@
 //! Which accounts have an agent-hosted ILM, and the one place one is started.
 
-use super::channel::AgentChannel;
-use super::delivery::AgentDelivery;
-use super::transport::AgentTransport;
+pub(crate) use super::host::IlmHost;
 use super::HostIo;
-use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
-use citadel_internal_service_connector::messenger::{
-    wire, CompressionHint, IlmOptions, WrappedMessage, ACCOUNT_ILM_OPTIONS,
-};
-use citadel_internal_service_types::{
-    InternalServicePayload, InternalServiceRequest, MessageNotification, SecurityLevel,
-};
+use citadel_internal_service_connector::messenger::{wire, IlmOptions, ACCOUNT_ILM_OPTIONS};
+use citadel_internal_service_types::MessageNotification;
 use citadel_sdk::logging::{error, info};
-use intersession_layer_messaging::{BackendError, InboundFrame, PeerCapabilities, ILM};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc::UnboundedSender;
-use uuid::Uuid;
 
 /// The account options, and internal HTTP: the agent validates every `citadel-ihttp/1`
 /// envelope before a window sees one (kernel/apps/ihttp), so its ILM may say it reads them.
@@ -26,59 +16,6 @@ pub(crate) const AGENT_ILM_OPTIONS: IlmOptions = IlmOptions {
     internal_http: true,
     ..ACCOUNT_ILM_OPTIONS
 };
-
-pub(crate) type AgentIlm =
-    ILM<WrappedMessage, CitadelWorkspaceBackend<AgentChannel>, AgentDelivery, AgentTransport>;
-
-/// One account's ILM and the way frames are fed to it.
-pub(crate) struct IlmHost {
-    cid: u64,
-    ilm: AgentIlm,
-    inbound: UnboundedSender<InboundFrame<WrappedMessage>>,
-}
-
-impl IlmHost {
-    /// The error is reduced to its text: ILM's own error type carries a whole
-    /// message inline, and nothing here acts on more than what it says.
-    async fn start(cid: u64, io: Arc<dyn HostIo>) -> Result<Self, String> {
-        let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
-        let (transport, inbound) = AgentTransport::new(cid, io.clone());
-        let delivery = AgentDelivery { cid, io };
-        let queues = super::queues::agent_queues(cid).map_err(|err| format!("{err:?}"))?;
-        let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS, queues)
-            .await
-            .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;
-        Ok(Self { cid, ilm, inbound })
-    }
-
-    /// What `peer_cid`'s ILM last advertised, as far as this one also offers it.
-    pub(crate) fn peer_capabilities(&self, peer_cid: u64) -> PeerCapabilities {
-        self.ilm.peer_capabilities(peer_cid)
-    }
-
-    /// Queue `message` for `peer_cid`. `Ok` means ILM has it and will keep
-    /// sending it until the peer acknowledges -- not that it arrived.
-    pub(crate) async fn send(
-        &self,
-        peer_cid: u64,
-        request_id: Uuid,
-        message: Vec<u8>,
-        security_level: SecurityLevel,
-        hint: Option<CompressionHint>,
-    ) -> Result<(), String> {
-        let payload = InternalServicePayload::Request(InternalServiceRequest::Message {
-            request_id,
-            message,
-            cid: self.cid,
-            peer_cid: Some(peer_cid),
-            security_level,
-        });
-        self.ilm
-            .send_to_with_hint(peer_cid, payload, hint)
-            .await
-            .map_err(|err| format!("{err:?}"))
-    }
-}
 
 #[derive(Debug)]
 pub(crate) enum StartError {
@@ -204,7 +141,12 @@ impl IlmRegistry {
         };
         match wire::decode_notification(&notification.message) {
             Ok(decoded) => {
-                let frame = wire::into_inbound_frame(decoded, notification);
+                let Some(over) = host.arrived_over(notification.peer_cid) else {
+                    // The sender retransmits it once a link names its device.
+                    error!(target: "citadel", "[ILM-HOST] {}: a frame from {} with no live link to it; dropped", host.cid, notification.peer_cid);
+                    return Ok(());
+                };
+                let frame = wire::into_inbound_frame(decoded, notification, over);
                 if host.inbound.send(frame).is_err() {
                     error!(target: "citadel", "[ILM-HOST] {}: its ILM has stopped; frame dropped", host.cid);
                 }

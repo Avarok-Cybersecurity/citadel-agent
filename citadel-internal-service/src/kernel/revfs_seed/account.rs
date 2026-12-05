@@ -3,8 +3,9 @@
 //! no `LocalDB*` request can reach them. The current root is the seed the account's recovery
 //! phrase encodes: stored when the registration issued the phrase, or when the phrase recovered
 //! the account on this device. Nothing here draws one: an account with no stored root has no
-//! RE-VFS key. A root never leaves the agent: only the key derived from it reaches the SDK, and
-//! neither is logged.
+//! RE-VFS key. A root never leaves the agent but in one way: sealed in a pairing grant to a new
+//! device of the same account, after the person confirmed the pairing's code on both devices
+//! (kernel/pairing). Only the key derived from it reaches the SDK, and neither is logged.
 
 use super::roots::Roots;
 use super::seal::{self, SeedSealError, NONCE_LEN, SEED_LEN, VAULT_KEY_LEN};

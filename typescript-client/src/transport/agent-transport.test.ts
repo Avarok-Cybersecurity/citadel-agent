@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgentTransport } from './agent-transport.js';
-import type { AgentFramePort, AgentTransportConfig, WasmTransportBindings } from './agent-transport.js';
+import type { AgentFramePort, AgentTransportConfig, InPageAgentConfig, WasmTransportBindings } from './agent-transport.js';
 
 function wasmRecorder(): WasmTransportBindings & { calls: string[] } {
     const calls: string[] = [];
@@ -44,13 +44,33 @@ describe('transport selection', () => {
                 () => createAgentTransport({
                     kind: 'worker',
                     createWorker: () => { throw new Error('not reached'); },
-                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000 },
+                    agent: { stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc: 'none' },
                     readyTimeoutMs,
+                    rtcPageHost: null,
                 }),
                 /readyTimeoutMs/,
                 String(readyTimeoutMs),
             );
         }
+    });
+
+    it('refuses a worker transport whose WebRTC host disagrees with the agent config', () => {
+        const agent = (webrtc: 'page_host' | 'none'): InPageAgentConfig =>
+            ({ stun_servers: ['a:1', 'b:2', 'c:3'], backend: { kind: 'in_memory' }, server_certificate: 'required', store_lock_wait_ms: 1000, webrtc });
+        const host = { createPeerConnection: () => { throw new Error('not reached'); }, createMessageChannel: () => { throw new Error('not reached'); } };
+        const worker = () => { throw new Error('not reached'); };
+        assert.throws(
+            () => createAgentTransport({ kind: 'worker', createWorker: worker, agent: agent('page_host'), readyTimeoutMs: 1, rtcPageHost: null }),
+            /needs an rtcPageHost/,
+        );
+        assert.throws(
+            () => createAgentTransport({ kind: 'worker', createWorker: worker, agent: agent('none'), readyTimeoutMs: 1, rtcPageHost: host }),
+            /must be null/,
+        );
+        assert.throws(
+            () => createAgentTransport({ kind: 'worker', createWorker: worker, agent: { ...agent('none'), webrtc: undefined } as unknown as InPageAgentConfig, readyTimeoutMs: 1, rtcPageHost: null }),
+            /agent.webrtc/,
+        );
     });
 
     it('refuses a loopback transport with an empty URL', () => {

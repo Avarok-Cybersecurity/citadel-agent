@@ -8,8 +8,8 @@ const PEER: u64 = 9;
 
 fn wrapped(id: u64, contents: InternalServicePayload) -> WrappedMessage {
     WrappedMessage {
-        source_id: OWNER,
-        destination_id: PEER,
+        source_id: PeerAddress::first_device(OWNER),
+        destination_id: PeerAddress::first_device(PEER),
         message_id: id,
         contents,
     }

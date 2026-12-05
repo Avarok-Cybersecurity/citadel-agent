@@ -11,6 +11,7 @@ fn valid() -> serde_json::Value {
         "backend": {"kind": "in_memory"},
         "server_certificate": "self_signed_accepted",
         "store_lock_wait_ms": 5000,
+        "webrtc": "page_host",
     })
 }
 
@@ -39,6 +40,7 @@ fn every_field_is_required() {
         "backend",
         "server_certificate",
         "store_lock_wait_ms",
+        "webrtc",
     ] {
         let mut value = valid();
         value.as_object_mut().unwrap().remove(field);
@@ -98,4 +100,15 @@ fn stun_servers_are_held_to_the_installed_agents_rules() {
     value["stun_servers"] = json!(["127.0.0.1:25530", "127.0.0.1:25531"]);
     let err = parse(value).unwrap().resolve().unwrap_err();
     assert!(err.starts_with("invalid stun_servers"), "{err}");
+}
+
+#[test]
+fn webrtc_is_the_page_host_or_none_and_nothing_else() {
+    assert_eq!(parse(valid()).unwrap().webrtc, WebRtc::PageHost);
+    let mut value = valid();
+    value["webrtc"] = json!("none");
+    assert_eq!(parse(value).unwrap().webrtc, WebRtc::None);
+    let mut value = valid();
+    value["webrtc"] = json!("worker");
+    assert!(parse(value).is_err());
 }

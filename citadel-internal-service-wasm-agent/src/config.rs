@@ -18,6 +18,18 @@ pub struct AgentConfig {
     /// How long to wait for another agent over the same store to let it go (a tab being
     /// reloaded) before refusing to start beside it.
     pub store_lock_wait_ms: u32,
+    pub webrtc: WebRtc,
+}
+
+/// Who holds the agent's WebRTC objects for a direct P2P path. A worker has no
+/// `RTCPeerConnection`, so either the page that owns it holds them (the start message then
+/// carries the MessagePort they are reached by), or nobody does and every peer stays on the
+/// server relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRtc {
+    PageHost,
+    None,
 }
 
 /// Where the agent keeps accounts, and its own records beside them. The page chooses: OPFS
@@ -86,6 +98,10 @@ impl AgentStore {
     }
 }
 
+/// What the agent demands of a server's certificate. In a browser the browser verifies every
+/// `wss://` certificate itself and cannot be told to accept a self-signed one, so
+/// `self_signed_accepted` only lets the agent dial plaintext `ws://` (a loopback test server);
+/// `required` dials `wss://` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerCertificate {
@@ -100,6 +116,7 @@ pub struct ResolvedConfig {
     pub store: AgentStore,
     pub server_certificate: CertVerification,
     pub store_lock_wait_ms: u32,
+    pub webrtc: WebRtc,
 }
 
 impl AgentConfig {
@@ -125,6 +142,7 @@ impl AgentConfig {
             store,
             server_certificate,
             store_lock_wait_ms: self.store_lock_wait_ms,
+            webrtc: self.webrtc,
         })
     }
 }

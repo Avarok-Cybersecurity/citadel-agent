@@ -25,6 +25,7 @@ use std::time::Duration;
 
 pub mod backend;
 pub mod backend_channel;
+pub mod peer_address;
 pub mod queue_row;
 pub mod stored_map;
 pub mod wire;
@@ -44,6 +45,7 @@ pub const ACCOUNT_ILM_OPTIONS: IlmOptions = IlmOptions {
     dynamic_compression: DynamicCompression::All,
     internal_http: false,
 };
+pub use peer_address::PeerAddress;
 pub use wire::WireWrapper;
 
 /// Platform-agnostic async sleep function
@@ -63,14 +65,28 @@ pub type InternalMessage = Payload<WrappedMessage>;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct WrappedMessage {
-    source_id: u64,
-    destination_id: u64,
+    source_id: PeerAddress,
+    destination_id: PeerAddress,
     message_id: u64,
     contents: InternalServicePayload,
 }
 
+impl WrappedMessage {
+    /// This message with its addresses' devices set: the wire and a stored message name
+    /// accounts only (`peer_address`).
+    pub fn on_devices(
+        mut self,
+        source: citadel_user::device_cert::DeviceId,
+        destination: citadel_user::device_cert::DeviceId,
+    ) -> Self {
+        self.source_id = self.source_id.on_device(source);
+        self.destination_id = self.destination_id.on_device(destination);
+        self
+    }
+}
+
 impl MessageMetadata for WrappedMessage {
-    type PeerId = u64;
+    type PeerId = PeerAddress;
     type MessageId = u64;
     type Contents = InternalServicePayload;
 
@@ -106,7 +122,7 @@ impl MessageMetadata for WrappedMessage {
 
     /// Seeded from the wall clock, not from zero.
     ///
-    /// This backend's store is the agent's LocalDB, keyed by CID. A user on a
+    /// This backend's store is the agent's LocalDB, kept per device. A user on a
     /// new device, or one who has cleared site data, arrives with the same CID
     /// and an EMPTY store -- while the peer's durable delivery frontier for
     /// them is untouched. Re-minting from zero put every message at or below

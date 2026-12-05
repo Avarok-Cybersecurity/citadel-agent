@@ -8,7 +8,8 @@
 
 use super::book::{NotAccepted, PinBook};
 use async_trait::async_trait;
-use citadel_sdk::prelude::BackendType;
+use citadel_sdk::prelude::device_cert::RevocationList;
+use citadel_sdk::prelude::{BackendType, PinUpdate};
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,49 +42,80 @@ impl PeerKeyStore for MemoryPeerKeyStore {
     }
 }
 
-const FILE_NAME: &str = "peer-identity-keys.json";
-const TEMP_NAME: &str = "peer-identity-keys.json.tmp";
-
-/// `<dir>/peer-identity-keys.json`, private (0700 directory, 0600 file), written whole.
+/// One private record in a directory: `<dir>/<file>`, 0700 directory and 0600 file, written
+/// whole. The pin book is one; the device standings (`standings.rs`) another.
 pub struct FsPeerKeyStore {
     dir: PathBuf,
+    file: &'static str,
+    temp: &'static str,
 }
 
+const PINS_FILE: &str = "peer-identity-keys.json";
+const PINS_TEMP: &str = "peer-identity-keys.json.tmp";
+
 impl FsPeerKeyStore {
+    /// `<dir>/peer-identity-keys.json`: the pin book.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self::named(dir, PINS_FILE, PINS_TEMP)
+    }
+
+    pub(crate) fn named(dir: PathBuf, file: &'static str, temp: &'static str) -> Self {
+        Self { dir, file, temp }
     }
 }
 
 #[async_trait]
 impl PeerKeyStore for FsPeerKeyStore {
     async fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        crate::kernel::private_file::read(&self.dir, FILE_NAME).await
+        crate::kernel::private_file::read(&self.dir, self.file).await
     }
 
     async fn save(&self, book: Vec<u8>) -> Result<(), String> {
-        crate::kernel::private_file::write(&self.dir, FILE_NAME, TEMP_NAME, book).await
+        crate::kernel::private_file::write(&self.dir, self.file, self.temp, book).await
     }
 }
 
 /// Where pins are kept: `<data dir>/peer-identity-keys` beside a filesystem backend's accounts,
-/// memory with an in-memory backend. They persist exactly when the accounts do.
+/// a record beside a browser backend's, memory with an in-memory backend. They persist exactly
+/// when the accounts do.
 pub fn peer_key_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>, String> {
+    record_store_for(backend, "peer-identity-keys", PINS_FILE, PINS_TEMP)
+}
+
+/// Where device standings are kept (`standings.rs`): `<data dir>/device-standings`, by the same
+/// rule as pins.
+pub fn device_standing_store_for(backend: &BackendType) -> Result<Arc<dyn PeerKeyStore>, String> {
+    record_store_for(
+        backend,
+        "device-standings",
+        "device-standings.json",
+        "device-standings.json.tmp",
+    )
+}
+
+#[cfg_attr(target_family = "wasm", allow(unused_variables))]
+fn record_store_for(
+    backend: &BackendType,
+    subdir: &str,
+    file: &'static str,
+    temp: &'static str,
+) -> Result<Arc<dyn PeerKeyStore>, String> {
     match backend {
         BackendType::InMemory => Ok(Arc::new(MemoryPeerKeyStore::default())),
         #[cfg(not(target_family = "wasm"))]
-        BackendType::Filesystem(dir) => Ok(Arc::new(FsPeerKeyStore::new(
-            std::path::Path::new(dir).join("peer-identity-keys"),
+        BackendType::Filesystem(dir) => Ok(Arc::new(FsPeerKeyStore::named(
+            std::path::Path::new(dir).join(subdir),
+            file,
+            temp,
         ))),
         #[cfg(target_arch = "wasm32")]
         BackendType::Opfs(_) | BackendType::IndexedDb(_) => Ok(Arc::new(
-            crate::kernel::browser_records::BrowserRecords::beside(backend)?.record(FILE_NAME),
+            crate::kernel::browser_records::BrowserRecords::beside(backend)?.record(file),
         )),
         #[allow(unreachable_patterns)]
-        _ => Err(
-            "peer identity keys are kept only beside an in-memory, filesystem or browser backend"
-                .into(),
-        ),
+        _ => Err(format!(
+            "{subdir} are kept only beside an in-memory, filesystem or browser backend"
+        )),
     }
 }
 
@@ -140,19 +172,29 @@ impl PeerKeyPins {
         }
     }
 
-    /// Pins `key` for a peer with no pin, returning once the book holding it is saved; only then
-    /// is it in the book. `Err` leaves the peer unpinned.
-    pub(crate) async fn pin_first(&self, local: u64, peer: u64, key: &[u8]) -> Result<(), String> {
+    /// The freshest revocation list kept for the identity pinned for `peer`.
+    pub(crate) fn revocations(&self, local: u64, peer: u64) -> Option<RevocationList> {
+        self.book.lock().pin(local, peer)?.revocations.clone()
+    }
+
+    /// Keeps `update`, returning once the book holding it is saved; only then is it in the book.
+    /// `Err` leaves the book as it was.
+    pub(crate) async fn save(
+        &self,
+        local: u64,
+        peer: u64,
+        update: &PinUpdate,
+    ) -> Result<(), String> {
         let _one_save = self.saving.lock().await;
         let bytes = {
             let mut next = self.book.lock().clone();
-            if !next.pin_first(local, peer, key) {
+            if !next.save(local, peer, update) {
                 return Ok(());
             }
             next.encode()
         };
         self.store.save(bytes).await?;
-        self.book.lock().pin_first(local, peer, key);
+        self.book.lock().save(local, peer, update);
         Ok(())
     }
 

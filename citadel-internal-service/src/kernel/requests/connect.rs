@@ -296,6 +296,25 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         cid: 0,
         request_id,
     };
+    // An account this device enrolled in signs in with its device key when the window offers
+    // nothing else (kernel/pairing).
+    let device = match (&password, &recovery_phrase, security_key) {
+        (None, None, false) => match crate::kernel::pairing::enrolled_sign_in(this, &username) {
+            Ok(device) => device,
+            Err(message) => {
+                cleanup_username(this, &username_for_cleanup);
+                let response = InternalServiceResponse::ConnectFailure(ConnectFailure {
+                    cid: 0,
+                    message,
+                    request_id: Some(request_id),
+                    reason_code: None,
+                    admission_challenge: None,
+                });
+                return Some(HandledRequestResult { response, uuid });
+            }
+        },
+        _ => None,
+    };
     let (challenges, clients) = (&this.key_challenges, &this.tx_to_localhost_clients);
     let (factors, underway) = factors::begin(
         challenges,
@@ -307,6 +326,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
             recovery_phrase,
             admission: admission_token,
             resume_lifetime_s,
+            device,
         },
     );
 

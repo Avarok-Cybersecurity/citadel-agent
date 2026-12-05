@@ -128,13 +128,6 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     }
 
     let registered = match address {
-        #[cfg(target_arch = "wasm32")]
-        crate::kernel::server_address::ServerAddress::WebSocket(endpoint) => {
-            return refuse(crate::kernel::requests::in_page::no_endpoint_dial(
-                &endpoint,
-            ))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         crate::kernel::server_address::ServerAddress::WebSocket(endpoint) => {
             info!(target: "citadel", "About to register to {endpoint} for user {username}");
             remote

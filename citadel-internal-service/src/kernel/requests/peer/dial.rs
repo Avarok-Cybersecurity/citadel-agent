@@ -170,6 +170,9 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
                     let peer_identity = crate::kernel::p2p_kex::mark(
                         peer_connect_success.channel.peer_kex_identity(),
                     );
+                    let peer_device = crate::kernel::p2p_kex::link_device(
+                        peer_connect_success.channel.peer_kex_identity(),
+                    );
                     this.supervisors.set_path_control(
                         cid,
                         peer_cid,
@@ -195,6 +198,7 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
                             ));
                             conn.add_peer_connection(
                                 peer_cid,
+                                peer_device,
                                 sink,
                                 peer_connect_success.remote,
                                 udp_rx,

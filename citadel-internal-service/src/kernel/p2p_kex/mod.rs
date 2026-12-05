@@ -50,6 +50,7 @@ use citadel_internal_service_types::{
 };
 use citadel_sdk::prelude::device_cert::RevocationList;
 use citadel_sdk::prelude::{KexAuth, P2pKexIdentity, PeerKexIdentity, PinUpdate, Ratchet};
+use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
 use futures::future::BoxFuture;
 use parking_lot::RwLock;
 use pins::PeerKeyPins;
@@ -139,6 +140,19 @@ pub(crate) fn mark(identity: Option<&PeerKexIdentity>) -> PeerIdentityMark {
             }
         }
         Some(PeerKexIdentity::Unsigned) | None => PeerIdentityMark::Unverified,
+    }
+}
+
+/// The peer's device a channel reaches: the certified device its key exchange was signed by;
+/// the account's first device when the account key signed it itself, or nothing was signed
+/// (a peer from before device certificates).
+pub(crate) fn link_device(identity: Option<&PeerKexIdentity>) -> DeviceId {
+    match identity {
+        Some(PeerKexIdentity::Signed {
+            device: Some(device),
+            ..
+        }) => *device,
+        _ => FIRST_DEVICE,
     }
 }
 

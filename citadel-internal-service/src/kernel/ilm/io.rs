@@ -9,6 +9,7 @@ use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, MessageNotification, SecurityLevel,
 };
 use citadel_sdk::prelude::Ratchet;
+use citadel_user::device_cert::DeviceId;
 use futures::future::BoxFuture;
 use uuid::Uuid;
 
@@ -41,11 +42,16 @@ where
         })
     }
 
-    fn connected_peers(&self, cid: u64) -> Vec<u64> {
+    fn connected_peers(&self, cid: u64) -> Vec<(u64, DeviceId)> {
         self.server_connection_map
             .read()
             .get(&cid)
-            .map(|conn| conn.peers.keys().copied().collect())
+            .map(|conn| {
+                conn.peers
+                    .iter()
+                    .map(|(peer_cid, peer)| (*peer_cid, peer.device))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 

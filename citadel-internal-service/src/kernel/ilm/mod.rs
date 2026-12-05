@@ -21,6 +21,7 @@
 mod backlog;
 mod channel;
 mod delivery;
+mod host;
 mod io;
 mod queues;
 mod registry;
@@ -35,6 +36,7 @@ pub(crate) use registry::IlmRegistry;
 use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, MessageNotification,
 };
+use citadel_user::device_cert::DeviceId;
 use futures::future::BoxFuture;
 
 /// What an account's ILM needs from the agent around it.
@@ -47,8 +49,9 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     /// Put an encoded frame (`InternalServiceRequest::Message`) on the peer link.
     fn send_frame(&self, request: InternalServiceRequest)
         -> BoxFuture<'static, Result<(), String>>;
-    /// The peers this account has a live P2P link to right now.
-    fn connected_peers(&self, cid: u64) -> Vec<u64>;
+    /// The peers this account has a live P2P link to right now, each with the device of the
+    /// peer's account that link reaches.
+    fn connected_peers(&self, cid: u64) -> Vec<(u64, DeviceId)>;
     /// Hand a delivered message on. `false` means nobody took it, and ILM keeps
     /// it to deliver again.
     fn deliver(&self, cid: u64, notification: MessageNotification) -> BoxFuture<'static, bool>;

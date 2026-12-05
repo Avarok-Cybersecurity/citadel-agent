@@ -14,6 +14,9 @@
 // Usage: PLAYWRIGHT_FROM=... node handover-back.mjs <origin> <tcp server> <ws server> <engine> <profile dir> <agent bin> <agent ws port> <agent dir> <continues|refused> [no-mirror]
 // `refused` is for a server that names no browser URL (e2e_server --no-web-endpoint): at 3 the
 // browser must refuse alice's session with the typed NoWebEndpoint reason, within the bound.
+// A <ws server> of `-` is a server with no WebSocket at all (a native workspace server with no
+// [web]): there is no browser peer, so bob, the pairing and the messages are skipped, and only
+// `refused` makes sense.
 // `no-mirror` is a negative control: the page never mirrors, so at 3 the browser holds nothing of
 // alice's and `continues` must fail.
 import { account, DIRECT_PATH, openAgent, pair, playwrightFrom, step } from './drive.mjs';
@@ -21,6 +24,8 @@ import { installedAgent, message, sessions, signedInAgain, until } from './hando
 
 const [origin, tcpServer, wsServer, engine, profile, agentBin, agentPort, agentDir, outcome, control] = process.argv.slice(2);
 const mirroring = control !== 'no-mirror';
+const withPeer = wsServer !== '-';
+if (!withPeer && outcome !== 'refused') throw new Error('a server with no WebSocket (<ws server> -) can only be refused');
 if (!origin || !tcpServer || !wsServer || !engine || !profile || !agentBin || !agentPort || !agentDir || !['continues', 'refused'].includes(outcome)) {
     throw new Error('usage: PLAYWRIGHT_FROM=... node handover-back.mjs <origin> <tcp server> <ws server> <engine> <profile> <agent bin> <agent ws port> <agent dir> <continues|refused>');
 }
@@ -53,15 +58,17 @@ try {
         webrtc: 'none', direct_path: DIRECT_PATH });
     await page.evaluate(([u, a, ms]) => window.e2e.bindInstalled(u, a, ms), [installed.url, agent(store), READY_MS]);
     const alice = { name: 'alice', page };
-    const bob = { name: 'bob', ...(await openAgent(context, origin, 'bob', agent({ kind: 'in_memory' }), READY_MS)) };
+    const bob = withPeer ? { name: 'bob', ...(await openAgent(context, origin, 'bob', agent({ kind: 'in_memory' }), READY_MS)) } : null;
     step('alice', `bound to the installed agent; standby store ${JSON.stringify(store)}`);
 
     // 1, 2
     alice.cid = await account(alice.page, tcpServer, 'alice', `alice${stamp}`, RESUME_LIFETIME_S, STEP_MS);
-    bob.cid = await account(bob.page, wsServer, 'bob', `bob${stamp}`, null, STEP_MS);
-    await pair(alice, bob, STEP_MS);
-    await alice.page.evaluate(() => window.e2e.forget('PeerConnectSuccess'));
-    await bob.page.evaluate(() => window.e2e.forget('PeerConnectNotification'));
+    if (bob) {
+        bob.cid = await account(bob.page, wsServer, 'bob', `bob${stamp}`, null, STEP_MS);
+        await pair(alice, bob, STEP_MS);
+        await alice.page.evaluate(() => window.e2e.forget('PeerConnectSuccess'));
+        await bob.page.evaluate(() => window.e2e.forget('PeerConnectNotification'));
+    }
     await alice.page.evaluate(() => window.e2e.restartStandby());
     if (mirroring) {
         const lease = await alice.page.evaluate((t) => window.e2e.mirror(t).then((l) => `${l.holder}#${l.generation}`), LEASE_TTL_MS);

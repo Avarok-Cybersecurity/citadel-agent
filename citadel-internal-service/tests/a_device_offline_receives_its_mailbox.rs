@@ -11,10 +11,10 @@ use citadel_multipath::memory::MemOutboxStore;
 use citadel_multipath::memory::{key_of, MemAccountState, MemClock, MemCrypto, MemEnv, MemLink};
 use citadel_multipath::messenger::{Limits, Messenger, SendOpts};
 use citadel_multipath::outbox::RetryPolicy;
-use citadel_multipath::server::Router;
-use citadel_multipath::DeviceId;
 use citadel_sdk::prelude::BackendType;
-use mailbox_support::{client_backend, service, sign_in, MailboxKernel, Path, Session, Svc};
+use mailbox_support::{
+    client_backend, service, sign_in, until_offline, MailboxKernel, Path, Session,
+};
 use tokio::sync::oneshot;
 
 /// Test values: retries far apart so nothing resends mid-test.
@@ -49,16 +49,6 @@ async fn open(
     .await
     .expect("open");
     (node, s.close)
-}
-
-async fn until_offline(svc: &Svc, device: DeviceId) {
-    for _ in 0..200 {
-        if !svc.router.online(device) {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    panic!("the server never saw {device:?} leave");
 }
 
 #[tokio::test(flavor = "multi_thread")]

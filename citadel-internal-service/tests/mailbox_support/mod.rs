@@ -71,12 +71,27 @@ impl NetKernel<StackedRatchet> for MailboxKernel {
         &self,
         event: NodeResult<StackedRatchet>,
     ) -> Result<(), NetworkError> {
-        let NodeResult::ConnectSuccess(success) = event else {
-            return Ok(());
+        let success = match event {
+            NodeResult::ConnectSuccess(success) => success,
+            NodeResult::DevicesRevoked(revoked) => {
+                for device in revoked.devices {
+                    let dev = DeviceId {
+                        cid: Cid(revoked.cid),
+                        device,
+                    };
+                    self.0
+                        .store
+                        .revoke(dev)
+                        .expect("the revoked device's box is dropped");
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
         };
+        // Each signed-in device is its own session: the device the SDK admitted it as.
         let device = DeviceId {
             cid: Cid(success.session_cid),
-            device: [0; 16],
+            device: success.device,
         };
         let (mut tx, mut rx) = success.channel.split();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
@@ -141,39 +156,37 @@ pub fn client_backend(user: &str, run: &str) -> BackendType {
     BackendType::Filesystem(dir.to_string_lossy().into_owned())
 }
 
-pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
-    let settings = if register {
-        DefaultServerConnectionSettingsBuilder::credentialed_registration(
-            addr,
-            user,
-            user,
-            "password-1234",
-            common::TEST_SERVER_CERTIFICATE,
-        )
-    } else {
-        DefaultServerConnectionSettingsBuilder::credentialed_login(
-            addr,
-            user,
-            "password-1234",
-            common::TEST_SERVER_CERTIFICATE,
-        )
-    };
-    let settings = settings.disable_udp().build().expect("settings");
-    let (hand_tx, hand_rx) = oneshot::channel();
-    let (close, closed) = oneshot::channel::<()>();
-    let kernel = SingleClientServerConnectionKernel::new(settings, move |mut conn| async move {
-        let (sink, stream) = conn.take_channel().expect("channel").split();
-        let _ = hand_tx.send((conn.cid, sink, stream));
-        let _ = closed.await;
-        conn.remote.shutdown_kernel().await
-    });
+/// Waits until the server no longer routes to `device`: its session ended.
+pub async fn until_offline(svc: &Svc, device: DeviceId) {
+    for _ in 0..200 {
+        if !svc.router.online(device) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the server never saw {device:?} leave");
+}
+
+/// Test value: every test account's password.
+pub const PASSWORD: &str = "password-1234";
+
+/// A C2S channel as the messenger's server path.
+pub fn path_of(channel: PeerChannel<StackedRatchet>) -> Path {
+    let (sink, stream) = channel.split();
+    let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
+    let link = ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up);
+    C2sServerPath::new(link, BACKOFF, IoSleeper)
+}
+
+/// Runs a client node with its own account store in `backend`, until the test ends.
+pub fn run_client<K: NetKernel<StackedRatchet> + 'static>(kernel: K, backend: BackendType) {
     let node = DefaultNodeBuilder::default()
         .with_link_manager(LinkManagerMode::Legacy)
         .with_stun_servers(citadel_sdk::test_common::LOCALHOST_STUN_SERVERS)
         .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
         .with_max_security_level(citadel_sdk::test_common::localhost_max_security_level())
         .with_node_type(NodeType::Peer)
-        .with_backend(client_backend(user, run))
+        .with_backend(backend)
         .build(kernel)
         .expect("client");
     tokio::spawn(async move {
@@ -181,14 +194,41 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
             citadel_sdk::logging::error!(target: "citadel", "client node ended: {e:?}");
         }
     });
-    let (cid, sink, stream) = hand_rx.await.expect("connected");
-    let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
-    let link = ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up);
+}
+
+pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
+    let settings = if register {
+        DefaultServerConnectionSettingsBuilder::credentialed_registration(
+            addr,
+            user,
+            user,
+            PASSWORD,
+            common::TEST_SERVER_CERTIFICATE,
+        )
+    } else {
+        DefaultServerConnectionSettingsBuilder::credentialed_login(
+            addr,
+            user,
+            PASSWORD,
+            common::TEST_SERVER_CERTIFICATE,
+        )
+    };
+    let settings = settings.disable_udp().build().expect("settings");
+    let (hand_tx, hand_rx) = oneshot::channel();
+    let (close, closed) = oneshot::channel::<()>();
+    let kernel = SingleClientServerConnectionKernel::new(settings, move |mut conn| async move {
+        let channel = conn.take_channel().expect("channel");
+        let _ = hand_tx.send((conn.cid, conn.device, channel));
+        let _ = closed.await;
+        conn.remote.shutdown_kernel().await
+    });
+    run_client(kernel, client_backend(user, run));
+    let (cid, device, channel) = hand_rx.await.expect("connected");
     Session {
-        path: C2sServerPath::new(link, BACKOFF, IoSleeper),
+        path: path_of(channel),
         device: DeviceId {
             cid: Cid(cid),
-            device: [0; 16],
+            device,
         },
         close,
     }

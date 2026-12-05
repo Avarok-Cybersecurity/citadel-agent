@@ -29,6 +29,13 @@ impl SharedMailbox {
     pub fn len(&self, dev: DeviceId) -> Result<usize, StoreError> {
         Ok(self.core()?.len(dev))
     }
+
+    /// `dev` was revoked: its box and everything in it go (`MailboxCore::revoke`), and a
+    /// deposit to it is then refused.
+    pub fn revoke(&self, dev: DeviceId) -> Result<(), StoreError> {
+        self.core()?.revoke(dev);
+        Ok(())
+    }
 }
 
 impl MailboxStore for SharedMailbox {

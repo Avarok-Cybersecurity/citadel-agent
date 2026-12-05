@@ -174,6 +174,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// What every connection this service makes to a workspace server demands of the server's
     /// certificate. The binary states it (each build has one value); there is no default.
     pub(crate) server_certificate: CertVerification,
+    /// Each session's server-operation frames, for its multipath server path
+    /// (kernel/multipath/c2s_demux.rs).
+    pub(crate) server_frames: Arc<multipath::ServerFrameRoutes>,
     /// Opt-in telemetry uploads, when the shipped binary configured them (telemetry/uplink).
     pub(crate) telemetry: Option<Arc<crate::telemetry::TelemetryUplink>>,
     /// Citadel apps: host egress, `local` storage, the internal-HTTP relay (kernel/apps).
@@ -225,6 +228,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             key_challenges: self.key_challenges.clone(),
             browser_transfers: self.browser_transfers.clone(),
             server_certificate: self.server_certificate,
+            server_frames: self.server_frames.clone(),
             telemetry: self.telemetry.clone(),
             apps: self.apps.clone(),
             identity: self.identity.clone(),
@@ -277,6 +281,9 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             key_challenges: Default::default(),
             browser_transfers,
             server_certificate,
+            server_frames: Arc::new(multipath::ServerFrameRoutes::new(
+                multipath::SERVER_FRAMES_HELD,
+            )),
             telemetry: None,
             apps: Default::default(),
             identity: None,

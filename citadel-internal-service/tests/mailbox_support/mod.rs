@@ -2,7 +2,7 @@
 //! clients that sign in to it: the pieces of the SDK-level mailbox proof.
 
 use citadel_internal_service::kernel::multipath::{
-    C2sServerPath, ChannelLink, HealthProbe, SystemClock,
+    C2sServerPath, ChannelLink, HealthProbe, IoSleeper, RateLimitBackoff, SystemClock,
 };
 use citadel_internal_service_test_common as common;
 use citadel_multipath::server::{
@@ -117,7 +117,15 @@ impl HealthProbe for Up {
 pub type Bytes = futures::stream::BoxStream<'static, Vec<u8>>;
 pub type Path = C2sServerPath<
     ChannelLink<citadel_internal_service::kernel::AsyncSink<StackedRatchet>, Bytes, Up>,
+    IoSleeper,
 >;
+
+/// Test values: nothing here is rate limited; a refusal would retry briefly, then surface.
+const BACKOFF: RateLimitBackoff = RateLimitBackoff {
+    first_ms: 10,
+    max_ms: 40,
+    attempts: 3,
+};
 
 /// A signed-in session, held open until `close` is sent.
 pub struct Session {
@@ -176,7 +184,7 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
     let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
     let link = ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up);
     Session {
-        path: C2sServerPath::new(link),
+        path: C2sServerPath::new(link, BACKOFF, IoSleeper),
         device: DeviceId {
             cid: Cid(cid),
             slot: 0,

@@ -56,3 +56,12 @@ impl<R: Ratchet> SessionLink for ServerLinks<R> {
         })
     }
 }
+
+impl<R: Ratchet> crate::kernel::multipath::SessionLinkStatus for ServerLinks<R> {
+    fn is_up(&self, cid: u64) -> bool {
+        self.map
+            .read()
+            .get(&cid)
+            .is_some_and(|conn| conn.link == crate::kernel::reconnect::LinkState::Up)
+    }
+}

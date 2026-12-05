@@ -3,7 +3,7 @@
 //! tests/a_device_offline_receives_its_mailbox.rs).
 
 use super::tests::{linked, Link};
-use super::{C2sError, C2sServerPath};
+use super::{C2sError, C2sServerPath, IoSleeper, RateLimitBackoff};
 use citadel_multipath::memory::MemMailbox;
 use citadel_multipath::memory::{key_of, MemClock, MemCrypto};
 use citadel_multipath::path::{Directory, ForwardOutcome, Forwarder, Mailbox};
@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 /// Live sessions: the server-side sender of each connected device's channel.
 #[derive(Clone, Default)]
-pub(super) struct Sessions(Rc<RefCell<BTreeMap<DeviceId, UnboundedSender<Vec<u8>>>>>);
+pub(super) struct Sessions(pub(super) Rc<RefCell<BTreeMap<DeviceId, UnboundedSender<Vec<u8>>>>>);
 
 impl Router for Sessions {
     fn online(&self, device: DeviceId) -> bool {
@@ -32,6 +32,13 @@ impl Router for Sessions {
             .is_some_and(|tx| tx.unbounded_send(frame).is_ok())
     }
 }
+
+/// Test values: no test here is rate limited except the one that says so.
+pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
+    first_ms: 1,
+    max_ms: 4,
+    attempts: 3,
+};
 
 pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock>;
 
@@ -66,7 +73,10 @@ pub(super) fn dev(cid: u64) -> DeviceId {
 
 /// Connect `device`: its server side answers on a local task until the
 /// client side is dropped. Returns the device's `ServerPath`.
-pub(super) fn connect(server: &Rc<TestService>, device: DeviceId) -> C2sServerPath<Link> {
+pub(super) fn connect(
+    server: &Rc<TestService>,
+    device: DeviceId,
+) -> C2sServerPath<Link, IoSleeper> {
     let (client, mut at_server, _) = linked();
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<u8>>();
     server.router.0.borrow_mut().insert(device, tx);
@@ -87,7 +97,7 @@ pub(super) fn connect(server: &Rc<TestService>, device: DeviceId) -> C2sServerPa
         }
         server.router.0.borrow_mut().remove(&device);
     });
-    C2sServerPath::new(client)
+    C2sServerPath::new(client, TEST_BACKOFF, IoSleeper)
 }
 
 pub(super) async fn local<F: std::future::Future<Output = ()>>(test: F) {
@@ -169,7 +179,7 @@ async fn an_envelope_relayed_during_a_call_waits_for_recv() {
 async fn a_reply_to_another_call_is_not_taken_for_this_one() {
     use citadel_multipath::server::{Answer, ServerFrame};
     let (client, mut server, _) = linked();
-    let mut path = C2sServerPath::new(client);
+    let mut path = C2sServerPath::new(client, TEST_BACKOFF, IoSleeper);
     let answering = async {
         let frame = server.recv().await.expect("the request");
         let Ok(ServerFrame::Request { id, .. }) = ServerFrame::decode(&frame.0) else {

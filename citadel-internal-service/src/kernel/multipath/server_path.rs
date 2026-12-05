@@ -11,6 +11,7 @@
 //! hands this path the frames `is_server_frame` accepts, and the rest to the
 //! workspace protocol. A foreign frame here is a wiring fault and is reported.
 
+use super::rate_limited::{RateLimitBackoff, Sleeper};
 use citadel_multipath::path::{
     Batch, Deposit, DeviceKey, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox,
 };
@@ -42,20 +43,26 @@ impl<E: LinkError> LinkError for C2sError<E> {
     }
 }
 
-pub struct C2sServerPath<L> {
+pub struct C2sServerPath<L, Z> {
     link: L,
     next_id: u64,
     forwarded: VecDeque<Frame>,
     receipts: Vec<Expired>,
+    backoff: RateLimitBackoff,
+    sleeper: Z,
 }
 
-impl<L> C2sServerPath<L> {
-    pub fn new(link: L) -> Self {
+impl<L, Z> C2sServerPath<L, Z> {
+    /// An operation the server answers `RateLimited` is tried again after `backoff`'s waits,
+    /// on `sleeper`.
+    pub fn new(link: L, backoff: RateLimitBackoff, sleeper: Z) -> Self {
         Self {
             link,
             next_id: 0,
             forwarded: VecDeque::new(),
             receipts: Vec::new(),
+            backoff,
+            sleeper,
         }
     }
 
@@ -71,7 +78,7 @@ enum Read {
     Kept,
 }
 
-impl<L: FrameLink> C2sServerPath<L> {
+impl<L: FrameLink, Z: Sleeper> C2sServerPath<L, Z> {
     /// Publish this device's long-term key to the server's directory.
     pub async fn publish(&mut self, key: DeviceKey) -> Result<(), C2sError<L::Error>> {
         match self.call(Op::Publish { key }).await? {
@@ -99,7 +106,23 @@ impl<L: FrameLink> C2sServerPath<L> {
         }
     }
 
+    /// `op`, asked again after a wait while the server answers `RateLimited`.
     async fn call(&mut self, op: Op) -> Result<Answer, C2sError<L::Error>> {
+        let mut retry = 0;
+        loop {
+            match self.call_once(op.clone()).await {
+                Err(C2sError::Refused(Refusal::RateLimited))
+                    if retry + 1 < self.backoff.attempts =>
+                {
+                    self.sleeper.sleep_ms(self.backoff.delay_ms(retry)).await;
+                    retry += 1;
+                }
+                answered => return answered,
+            }
+        }
+    }
+
+    async fn call_once(&mut self, op: Op) -> Result<Answer, C2sError<L::Error>> {
         self.next_id += 1;
         let id = self.next_id;
         let request = ServerFrame::Request { id, op }.encode();
@@ -121,7 +144,7 @@ fn unexpected<E>(answer: &Answer) -> C2sError<E> {
     C2sError::Protocol(format!("unexpected answer {answer:?}"))
 }
 
-impl<L: FrameLink> FrameLink for C2sServerPath<L> {
+impl<L: FrameLink, Z: Sleeper> FrameLink for C2sServerPath<L, Z> {
     type Error = C2sError<L::Error>;
 
     /// A raw envelope sent to the server is forwarded to its recipient.
@@ -146,7 +169,7 @@ impl<L: FrameLink> FrameLink for C2sServerPath<L> {
     }
 }
 
-impl<L: FrameLink> Forwarder for C2sServerPath<L> {
+impl<L: FrameLink, Z: Sleeper> Forwarder for C2sServerPath<L, Z> {
     type Error = C2sError<L::Error>;
 
     async fn forward(
@@ -168,7 +191,7 @@ impl<L: FrameLink> Forwarder for C2sServerPath<L> {
     }
 }
 
-impl<L: FrameLink> Directory for C2sServerPath<L> {
+impl<L: FrameLink, Z: Sleeper> Directory for C2sServerPath<L, Z> {
     type Error = C2sError<L::Error>;
 
     async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, C2sError<L::Error>> {
@@ -179,7 +202,7 @@ impl<L: FrameLink> Directory for C2sServerPath<L> {
     }
 }
 
-impl<L: FrameLink> Mailbox for C2sServerPath<L> {
+impl<L: FrameLink, Z: Sleeper> Mailbox for C2sServerPath<L, Z> {
     type Error = C2sError<L::Error>;
 
     async fn deposit(

@@ -205,9 +205,7 @@ pub(crate) async fn install<T: IOInterface + Sync, R: Ratchet>(
         cid,
         stream,
         request_id,
-        this.telemetry.clone(),
-        this.apps.net.as_ref().map(|net| net.grants.clone()),
-        this.identity.as_ref().map(|id| id.waiters.clone()),
+        this.c2s_readers(),
     );
 
     if let Some(seed) = unrooted {

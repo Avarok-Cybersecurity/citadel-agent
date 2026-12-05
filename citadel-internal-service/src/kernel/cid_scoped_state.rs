@@ -51,6 +51,7 @@ impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
             self.ilm_hosts.stop(cid);
             self.supervisors.stop(cid);
             self.telemetry_forget_session(cid);
+            self.server_frames.detach(cid);
             if let Some(net) = &self.apps.net {
                 net.grants.session_ended(cid);
             }

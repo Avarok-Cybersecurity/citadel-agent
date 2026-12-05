@@ -12,8 +12,14 @@ use citadel_multipath::outbox::RetryPolicy;
 use citadel_multipath::Cid;
 use citadel_multipath::DeviceId;
 
-type Node =
-    Messenger<C2sServerPath<Link>, MemLink, MemAccountState, MemCrypto, MemEnv, MemOutboxStore>;
+type Node = Messenger<
+    C2sServerPath<Link, super::IoSleeper>,
+    MemLink,
+    MemAccountState,
+    MemCrypto,
+    MemEnv,
+    MemOutboxStore,
+>;
 
 /// Test values for the messenger: retries far apart, caps far above use.
 const LIMITS: Limits = Limits {
@@ -28,7 +34,7 @@ const LIMITS: Limits = Limits {
 };
 
 async fn open(
-    path: C2sServerPath<Link>,
+    path: C2sServerPath<Link, super::IoSleeper>,
     me: DeviceId,
     account: &MemAccountState,
     store: &MemOutboxStore,

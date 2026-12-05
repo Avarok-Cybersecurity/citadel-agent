@@ -93,6 +93,21 @@ impl DeviceStandings {
         *self.book.lock() = next;
         Ok(answer)
     }
+
+    /// The book as its store keeps it, for a handover to this device's other agent.
+    pub(crate) fn encoded(&self) -> Result<Vec<u8>, String> {
+        self.book.lock().encode()
+    }
+
+    /// Takes the book a handover brought (the other agent's, newer by generation) in place of
+    /// this one. It must read, and it is saved before it takes effect.
+    pub(crate) async fn adopt(&self, bytes: &[u8]) -> Result<(), String> {
+        let _one = self.changing.lock().await;
+        let next = StandingBook::decode(bytes)?;
+        self.store.save(next.encode()?).await?;
+        *self.book.lock() = next;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

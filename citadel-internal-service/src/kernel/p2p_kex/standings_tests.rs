@@ -65,3 +65,50 @@ async fn an_unreadable_saved_book_is_an_error_not_an_empty_one() {
     store.save(b"garbage".to_vec()).await.unwrap();
     assert!(DeviceStandings::load(store).await.is_err());
 }
+
+// Handover (docs/AGENT-HANDOVER.md): the book moves between a device's two agents whole.
+// Control: in `adopt`, assign the book before `store.save` → the refusing store's test fails;
+// skip the decode → the unreadable test fails.
+
+#[tokio::test]
+async fn a_handed_over_book_is_what_the_other_agent_reads_and_keeps() {
+    let from = DeviceStandings::load(Arc::new(MemoryPeerKeyStore::default()))
+        .await
+        .unwrap();
+    from.change(4, become_identity).await.unwrap();
+    let store: Arc<MemoryPeerKeyStore> = Arc::default();
+    let to = DeviceStandings::load(store.clone()).await.unwrap();
+    to.adopt(&from.encoded().unwrap()).await.unwrap();
+    assert_eq!(to.get(4), from.get(4));
+    assert_eq!(
+        DeviceStandings::load(store).await.unwrap().get(4),
+        from.get(4)
+    );
+}
+
+#[tokio::test]
+async fn a_handed_over_book_that_does_not_read_changes_nothing() {
+    let store: Arc<MemoryPeerKeyStore> = Arc::default();
+    let to = DeviceStandings::load(store.clone()).await.unwrap();
+    to.change(4, become_identity).await.unwrap();
+    let before = store.load().await.unwrap();
+    assert!(to.adopt(b"garbage").await.is_err());
+    assert!(matches!(to.get(4), Some(Standing::Identity(_))));
+    assert_eq!(store.load().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_handed_over_book_that_was_not_saved_does_not_take_effect() {
+    let from = DeviceStandings::load(Arc::new(MemoryPeerKeyStore::default()))
+        .await
+        .unwrap();
+    from.change(4, become_identity).await.unwrap();
+    let to = DeviceStandings::load(Arc::new(RefusingStore))
+        .await
+        .unwrap();
+    assert_eq!(
+        to.adopt(&from.encoded().unwrap()).await,
+        Err("disk full".to_string())
+    );
+    assert_eq!(to.get(4), None);
+}

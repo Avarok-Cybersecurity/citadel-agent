@@ -23,6 +23,10 @@ pub enum AccountRecordKey {
     RevfsVault,
     Identity,
     PeerPins,
+    /// The device standings book: which accounts this device is certified for, and its device
+    /// sign-ins. Before the accounts, so no session signs in here without its standing (a device
+    /// with none signs as the identity).
+    DeviceStandings,
     /// The SDK's account file: credentials, peers, the device signing key.
     Account {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]

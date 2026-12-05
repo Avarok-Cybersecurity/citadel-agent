@@ -41,6 +41,9 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         if let Some(pins) = self.p2p_kex_pins.get().cloned() {
             ports.push(pins_port(pins));
         }
+        if let Some(standings) = self.p2p_kex_standings.get().cloned() {
+            ports.push(standings_port(standings));
+        }
         if let Some(keys) = self.mailbox_keys.get().cloned() {
             ports.push(Arc::new(MailboxKeysPort(keys)));
         }
@@ -83,6 +86,24 @@ fn pins_port(pins: Arc<crate::kernel::p2p_kex::pins::PeerKeyPins>) -> Arc<dyn Re
         save: move |bytes: Vec<u8>| -> BoxFuture<'static, _> {
             let done = saving.replace(&bytes).map_err(store_error);
             Box::pin(async move { done })
+        },
+    })
+}
+
+/// The live standings book: what this agent signs with, adopted whole from the other agent.
+pub(super) fn standings_port(
+    standings: Arc<crate::kernel::p2p_kex::standings::DeviceStandings>,
+) -> Arc<dyn RecordPort> {
+    let saving = standings.clone();
+    Arc::new(SinglePort {
+        key: AccountRecordKey::DeviceStandings,
+        load: move || -> BoxFuture<'static, _> {
+            let book = standings.encoded().map_err(store_error);
+            Box::pin(async move { book.map(Some) })
+        },
+        save: move |bytes: Vec<u8>| -> BoxFuture<'static, _> {
+            let standings = saving.clone();
+            Box::pin(async move { standings.adopt(&bytes).await.map_err(store_error) })
         },
     })
 }

@@ -888,6 +888,17 @@ pub fn server_info_skip_cert_verification<'a, R: Ratchet>(
     server_test_node_skip_cert_verification(EmptyKernel::<R>::default(), |_| {})
 }
 
+/// A server that holds no session whose link drops, as a release before managed links does: a
+/// client's heal is refused at once, and the agent's own reconnect signs the session in again.
+/// The tests of that reconnect run against one; with a managed server the protocol heals the link
+/// itself and the reconnect never runs.
+pub fn server_info_holding_no_session<'a, R: Ratchet>(
+) -> (NodeFuture<'a, EmptyKernel<R>>, SocketAddr) {
+    server_test_node_skip_cert_verification(EmptyKernel::<R>::default(), |builder| {
+        let _ = builder.with_link_manager(LinkManagerMode::Legacy);
+    })
+}
+
 pub fn server_info_skip_cert_verification_with_password<'a, R: Ratchet>(
     server_password: PreSharedKey,
 ) -> (NodeFuture<'a, EmptyKernel<R>>, SocketAddr) {

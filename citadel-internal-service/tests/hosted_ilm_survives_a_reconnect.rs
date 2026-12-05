@@ -77,7 +77,7 @@ fn sent(answer: &InternalServiceResponse) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hosted_account_still_sends_after_its_link_comes_back() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();

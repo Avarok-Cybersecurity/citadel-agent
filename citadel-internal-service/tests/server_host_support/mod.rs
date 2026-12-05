@@ -2,13 +2,10 @@
 
 use citadel_internal_service_test_common as common;
 
-use citadel_internal_service::kernel::CitadelWorkspaceService;
-use citadel_internal_service::{ReconnectPolicy, SERVER_RECONNECT};
 use citadel_internal_service_connector::connector::{
     InternalServiceConnector, WrappedSink, WrappedStream,
 };
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;
-use citadel_internal_service_test_common::node_settings::TestNode;
 use citadel_internal_service_types::{
     AccountInformation, Accounts, GetSessionsResponse, InternalServiceRequest,
     InternalServiceResponse, RegisterFailure, SessionInformation,
@@ -18,10 +15,13 @@ use citadel_sdk::prelude::*;
 use futures::StreamExt;
 use std::error::Error;
 use std::net::SocketAddr;
-use std::path::Path;
 use std::time::Duration;
-use tokio::task::JoinHandle;
 use uuid::Uuid;
+
+mod agent;
+// Each test binary that includes this module uses some of them.
+#[allow(unused_imports)]
+pub use agent::{spawn_agent, spawn_agent_healing_once, spawn_agent_with};
 
 pub type Stream = WrappedStream<TcpIOInterface>;
 
@@ -43,40 +43,6 @@ pub async fn spawn_server() -> Result<u16, Box<dyn Error>> {
     );
     tokio::spawn(server);
     Ok(addr.port())
-}
-
-/// An agent storing its accounts under `store`. Aborting the handle stops it.
-pub async fn spawn_agent(store: &Path) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
-    spawn_agent_with(store, SERVER_RECONNECT).await
-}
-
-/// As `spawn_agent`, reconnecting dropped sessions by `policy`.
-pub async fn spawn_agent_with(
-    store: &Path,
-    policy: ReconnectPolicy,
-) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn Error>> {
-    let bind: SocketAddr = format!("127.0.0.1:{}", common::get_free_port()).parse()?;
-    let kernel = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
-        bind,
-        policy,
-        citadel_internal_service_test_common::test_transfers(),
-        citadel_internal_service_test_common::test_launcher(),
-        citadel_internal_service_test_common::TEST_SERVER_CERTIFICATE,
-    )
-    .await?;
-    let backend = BackendType::Filesystem(store.to_string_lossy().into_owned());
-    let mut builder = NodeBuilder::<StackedRatchet>::default();
-    let node = common::test_stun_servers()
-        .apply(&mut builder)
-        .with_backend(backend.clone())
-        .with_node_type(NodeType::Peer)
-        .as_restartable_test_agent(&kernel, &backend)
-        .build(kernel)?;
-    let handle = tokio::spawn(async move {
-        let _ = node.await;
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    Ok((bind, handle))
 }
 
 /// Signs `name` in on `typed` after an agent restart. The server may still hold the aborted

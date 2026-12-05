@@ -50,8 +50,16 @@ jobs:
       # integration test is its own binary, each carrying full debug info.
       # Line tables keep file:line in backtraces at a fraction of the size, and
       # incremental state is never reused on a fresh runner.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      #
+      # Windows needs less still. There every test binary also gets a PDB, and with line tables
+      # the ~140 binaries (88 integration tests in citadel-internal-service alone, each linking
+      # the agent and the SDK) filled the runner's 150 GB D: drive -- target/ was 139 GB, 1.4 GB
+      # left -- and pq_sign_in_recovery's PDB passed the linker's limit (LNK1140 "limit exceeded
+      # for program database", then LNK1180 out of disk; master run 47485470754). With no
+      # debuginfo the PDB keeps public symbols only, so a Windows backtrace still names each
+      # function, without file:line; Linux and macOS keep line tables.
+      CARGO_PROFILE_DEV_DEBUG: ${{ startsWith(matrix.os, 'windows') && 'none' || 'line-tables-only' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ startsWith(matrix.os, 'windows') && 'none' || 'line-tables-only' }}
       CARGO_INCREMENTAL: 0
     steps:
       # Hosted ubuntu images ship ~30 GB of toolchains this job never uses
@@ -111,6 +119,17 @@ jobs:
         run: |
           df -h . || true
           du -sh target 2>/dev/null || true
+      # What fills the Windows runner: the debug files against the binaries they describe. A report
+      # only: it counts with Git Bash's GNU find, and nothing it finds or fails to find fails the job.
+      - name: Debug files against binaries (windows)
+        if: always() && startsWith(matrix.os, 'windows')
+        shell: bash
+        continue-on-error: true
+        run: |
+          for ext in pdb exe; do
+            bytes=$(find target -name "*.$ext" -printf '%s\n' 2>/dev/null | awk '{ s += $1; n += 1 } END { printf "%.1f GB in %d files", s / 1e9, n }') || bytes="not counted"
+            echo "$ext: $bytes"
+          done
 
   fork-safety:
     name: No fork's pull request can reach the self-hosted Mac

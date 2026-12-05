@@ -69,7 +69,7 @@ pub async fn client(backend: BackendType) -> Client {
         started: Mutex::new(Some(started)),
         events: events_tx,
     };
-    run_client(kernel, backend);
+    let _runs_until_the_test_ends = run_client(kernel, backend);
     let remote = remote.await.expect("the client started");
     Client { remote, events }
 }

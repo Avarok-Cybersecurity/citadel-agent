@@ -1,8 +1,11 @@
 //! R3 over the real C2S channel: a Citadel server hosts the mailbox service on
 //! each session, and two clients' messengers speak to it through
-//! `C2sServerPath`. Bob is offline while Alice sends; he signs in again under
-//! the same CID and receives everything once, in order; a crash between take
-//! and commit re-delivers.
+//! `C2sServerPath`. Bob signs out, and is offline while Alice sends; he signs in
+//! again under the same CID and receives everything once, in order. A crash
+//! between take and commit (his client killed, never signing out) re-delivers.
+//!
+//! Control: commit right after the take, before the crash, as an app that
+//! commits before it saved would → the server holds nothing to re-deliver.
 
 mod mailbox_support;
 
@@ -38,7 +41,7 @@ async fn open(
     account: &MemAccountState,
     store: &MemOutboxStore,
     stream: u32,
-) -> (Node, oneshot::Sender<()>) {
+) -> (Node, Open) {
     let env = MemEnv::new(MemClock::default(), stream);
     let node = Messenger::open(
         LIMITS,
@@ -50,7 +53,19 @@ async fn open(
     )
     .await
     .expect("open");
-    (node, s.close)
+    (
+        node,
+        Open {
+            _held: s.close,
+            node: s.node,
+        },
+    )
+}
+
+/// An open session: dropping `_held` signs it out, aborting `node` is a crash.
+struct Open {
+    _held: oneshot::Sender<()>,
+    node: tokio::task::JoinHandle<()>,
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -101,9 +116,10 @@ async fn a_device_offline_receives_its_mailbox_once_in_order_and_a_crash_redeliv
         bodies,
         [&b"one"[..], b"two", b"three", b"four", b"five"].map(|b| b.to_vec())
     );
-    drop(bob); // crash between take and commit
-    let _ = bob_open.send(());
-    until_offline(&svc, bob_device).await;
+    // Crash between take and commit: the client is killed, and never signs out.
+    drop(bob);
+    bob_open.node.abort();
+    let _killed = bob_open.node.await;
     assert_eq!(
         svc.store.len(bob_device).unwrap(),
         5,

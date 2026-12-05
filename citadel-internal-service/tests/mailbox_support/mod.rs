@@ -146,11 +146,13 @@ const BACKOFF: RateLimitBackoff = RateLimitBackoff {
     attempts: 3,
 };
 
-/// A signed-in session, held open until `close` is sent.
+/// A signed-in session, held open until `close` is sent, which signs it out. Aborting `node`
+/// instead is a crash: the client stops without a word, as a killed process does.
 pub struct Session {
     pub path: Path,
     pub device: DeviceId,
     pub close: oneshot::Sender<()>,
+    pub node: tokio::task::JoinHandle<()>,
 }
 
 /// Each user's client keeps its account in a directory of its own, so a
@@ -182,8 +184,12 @@ pub fn path_of(channel: PeerChannel<StackedRatchet>) -> Path {
     C2sServerPath::new(link, BACKOFF, IoSleeper)
 }
 
-/// Runs a client node with its own account store in `backend`, until the test ends.
-pub fn run_client<K: NetKernel<StackedRatchet> + 'static>(kernel: K, backend: BackendType) {
+/// Runs a client node with its own account store in `backend`, until the test ends or the
+/// returned task is aborted.
+pub fn run_client<K: NetKernel<StackedRatchet> + 'static>(
+    kernel: K,
+    backend: BackendType,
+) -> tokio::task::JoinHandle<()> {
     let node = DefaultNodeBuilder::default()
         .with_link_manager(LinkManagerMode::Legacy)
         .with_stun_servers(citadel_sdk::test_common::LOCALHOST_STUN_SERVERS)
@@ -197,7 +203,7 @@ pub fn run_client<K: NetKernel<StackedRatchet> + 'static>(kernel: K, backend: Ba
         if let Err(e) = node.await {
             citadel_sdk::logging::error!(target: "citadel", "client node ended: {e:?}");
         }
-    });
+    })
 }
 
 pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
@@ -229,7 +235,7 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
         conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
-    run_client(kernel, client_backend(user, run));
+    let node = run_client(kernel, client_backend(user, run));
     let (cid, device, channel) = hand_rx.await.expect("connected");
     Session {
         path: path_of(channel),
@@ -238,5 +244,6 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
             device,
         },
         close,
+        node,
     }
 }

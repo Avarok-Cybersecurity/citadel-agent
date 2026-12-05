@@ -4,8 +4,8 @@
 
 use super::tests::{linked, Link};
 use super::{C2sError, C2sServerPath, IoSleeper, RateLimitBackoff};
-use citadel_multipath::memory::MemMailbox;
 use citadel_multipath::memory::{key_of, MemClock, MemCrypto};
+use citadel_multipath::memory::{AnyKey, MemMailbox};
 use citadel_multipath::path::{Directory, ForwardOutcome, Forwarder, Mailbox};
 use citadel_multipath::server::{
     MailboxLimits, NoDepositNotifier, Quota, QuotaKind, Refusal, Router, Service, StoreError,
@@ -40,7 +40,7 @@ pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
     attempts: 3,
 };
 
-pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock>;
+pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock, AnyKey>;
 
 /// Test values: one cap low enough for the quota case to reach.
 pub(super) fn service(device_items: u64) -> Rc<TestService> {
@@ -54,6 +54,9 @@ pub(super) fn service(device_items: u64) -> Rc<TestService> {
         store: MemMailbox::new(quota),
         router: Sessions::default(),
         notifier: NoDepositNotifier,
+        // Delivery is on trial here, not whose key it is: the server's key check is
+        // citadel-multipath's server_publish and the SDK's PublishedMailboxKey tests.
+        verifier: AnyKey,
         clock: MemClock::default(),
         limits: MailboxLimits {
             max_ttl_ms: 60_000,

@@ -7,8 +7,8 @@
 use citadel_multipath::memory::{MemClock, MemMailbox};
 use citadel_multipath::path::DeviceKey;
 use citadel_multipath::server::{
-    Conversation, DepositNotifier, MailboxLimits, MailboxStore, Op, Quota, Router, ServerFrame,
-    Service,
+    Conversation, DepositNotifier, KeyVerifier, MailboxLimits, MailboxStore, Op, Quota, Router,
+    ServerFrame, Service,
 };
 use citadel_multipath::wire::{Header, Kind, SealedEnvelope};
 use citadel_multipath::{Cid, Cursor, DeviceId, Instant, MessageId, Seq, Ttl};
@@ -80,7 +80,27 @@ impl DepositNotifier for Notifier {
     }
 }
 
-pub type TestService = Service<MemMailbox, Sessions, Notifier, MemClock>;
+/// A device's key here begins with its CID's low byte: the stand-in for "signed by a key its account
+/// certified" (the SDK's `PublishedMailboxKey::verify`, run by a real server). It keeps the
+/// rule's shape: one device's key is never another's.
+#[derive(Clone, Copy, Default)]
+pub struct OwnKeyOnly;
+
+pub fn own_key(device: DeviceId) -> DeviceKey {
+    DeviceKey(vec![device.cid.0 as u8])
+}
+
+impl KeyVerifier for OwnKeyOnly {
+    async fn verify(&self, device: DeviceId, key: &DeviceKey) -> Result<(), String> {
+        if key.0.first() == own_key(device).0.first() {
+            Ok(())
+        } else {
+            Err("not this device's key".into())
+        }
+    }
+}
+
+pub type TestService = Service<MemMailbox, Sessions, Notifier, MemClock, OwnKeyOnly>;
 
 pub struct Server {
     pub service: TestService,
@@ -101,6 +121,7 @@ impl Server {
             router: Sessions::default(),
             notifier: Notifier::default(),
             clock: MemClock::default(),
+            verifier: OwnKeyOnly,
             limits: limits(quota),
         };
         let server = Self {
@@ -108,13 +129,7 @@ impl Server {
             next_id: 0,
         };
         for cid in [1, 2, 3] {
-            block_on(
-                server
-                    .service
-                    .store
-                    .publish(dev(cid), DeviceKey(vec![cid as u8])),
-            )
-            .expect("publish");
+            block_on(server.service.store.publish(dev(cid), own_key(dev(cid)))).expect("publish");
         }
         server
     }

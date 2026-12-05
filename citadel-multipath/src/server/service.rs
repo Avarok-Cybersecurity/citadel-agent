@@ -1,14 +1,16 @@
 //! The server side of `ServerPath`: one request from one authenticated
-//! session in, one reply out. Pure decisions over three ports: the store, the
-//! live sessions (`Router`) and the notifier (`DepositNotifier`).
+//! session in, one reply out. Pure decisions over four ports: the store, the
+//! live sessions (`Router`), the notifier (`DepositNotifier`) and what decides
+//! a published key is the publishing device's own (`KeyVerifier`).
 
 use super::mailbox::{expires_at, Expired, MailboxLimits, MailboxStore};
 use super::proto::{Answer, Conversation, Op, Refusal, ServerFrame};
 use crate::ids::{Cursor, DeviceId, Instant};
 use crate::messenger::Clock;
-use crate::path::{DeviceEntry, DeviceSet, ForwardOutcome};
+use crate::path::{DeviceEntry, DeviceKey, DeviceSet, ForwardOutcome};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The server's live sessions, by device.
@@ -44,15 +46,26 @@ impl DepositNotifier for NoDepositNotifier {
     async fn acked(&self, _: DeviceId, _: Cursor) {}
 }
 
-pub struct Service<S, R, N, K> {
+/// Whether `key` is one `device` may publish: signed by the device's own key,
+/// which its account's identity certified (part 3.6). The server's: a server
+/// stores a key only when this says so, and the directory serves only such keys.
+pub trait KeyVerifier {
+    /// `Err` says why, for the publisher's refusal.
+    async fn verify(&self, device: DeviceId, key: &DeviceKey) -> Result<(), String>;
+}
+
+pub struct Service<S, R, N, K, V> {
     pub store: S,
     pub router: R,
     pub notifier: N,
     pub clock: K,
+    pub verifier: V,
     pub limits: MailboxLimits,
 }
 
-impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, K> {
+impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock, V: KeyVerifier>
+    Service<S, R, N, K, V>
+{
     /// Answer `frame` from the session authenticated as `session`. `None` for
     /// a frame that is not a request: nothing to answer.
     pub async fn handle(&self, session: DeviceId, frame: &[u8]) -> Option<Vec<u8>> {
@@ -114,6 +127,10 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock> Service<S, R, N, 
                 if key.0.len() as u64 > max {
                     return Err(Refusal::KeyTooLarge { max });
                 }
+                self.verifier
+                    .verify(session, &key)
+                    .await
+                    .map_err(Refusal::KeyNotVouched)?;
                 self.store
                     .publish(session, key)
                     .await

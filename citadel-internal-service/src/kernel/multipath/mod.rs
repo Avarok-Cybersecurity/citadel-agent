@@ -7,6 +7,7 @@
 
 mod c2s_demux;
 mod channel_link;
+mod mailbox_key;
 mod rate_limited;
 mod sdk;
 mod server_path;

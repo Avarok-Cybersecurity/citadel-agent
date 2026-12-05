@@ -5,6 +5,7 @@ use citadel_internal_service::kernel::multipath::{
     C2sServerPath, ChannelLink, HealthProbe, IoSleeper, RateLimitBackoff, SystemClock,
 };
 use citadel_internal_service_test_common as common;
+use citadel_multipath::memory::AnyKey;
 use citadel_multipath::server::{
     MailboxLimits, NoDepositNotifier, Quota, Router, Service, SharedMailbox,
 };
@@ -31,7 +32,7 @@ impl Router for Sessions {
     }
 }
 
-pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock>;
+pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock, AnyKey>;
 
 /// Test values: a day's TTL as the product uses, caps far above this test.
 pub fn service() -> Arc<Svc> {
@@ -45,6 +46,9 @@ pub fn service() -> Arc<Svc> {
         store: SharedMailbox::new(quota),
         router: Sessions::default(),
         notifier: NoDepositNotifier,
+        // Delivery is on trial here, not whose key it is: the server's key check is
+        // citadel-multipath's server_publish and the SDK's PublishedMailboxKey tests.
+        verifier: AnyKey,
         clock: SystemClock,
         limits: MailboxLimits {
             max_ttl_ms: 86_400_000,

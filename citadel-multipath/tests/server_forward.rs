@@ -152,7 +152,7 @@ fn the_directory_lists_published_keys_with_presence() {
     answer(s.call(
         dev(2),
         Op::Publish {
-            key: DeviceKey(vec![9; 64]),
+            key: DeviceKey(vec![2; 64]),
         },
     ))
     .expect("published");
@@ -160,7 +160,7 @@ fn the_directory_lists_published_keys_with_presence() {
     match answer(s.call(dev(1), Op::Devices { cid: Cid(2) })) {
         Ok(Answer::Devices(set)) => {
             assert_eq!(set.0.len(), 1);
-            assert_eq!(set.0[0].key, DeviceKey(vec![9; 64]), "the newest key");
+            assert_eq!(set.0[0].key, DeviceKey(vec![2; 64]), "the newest key");
             assert_eq!(set.0[0].presence, Presence::Online);
         }
         other => panic!("{other:?}"),

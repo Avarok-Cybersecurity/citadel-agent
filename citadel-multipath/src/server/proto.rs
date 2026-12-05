@@ -112,6 +112,9 @@ pub enum Refusal {
     /// The session sent more than its server's rate limit allows; try later.
     #[n(5)]
     RateLimited,
+    /// The published key is not the session device's own: why, in words.
+    #[n(6)]
+    KeyNotVouched(#[n(0)] alloc::string::String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]

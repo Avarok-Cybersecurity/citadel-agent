@@ -143,3 +143,19 @@ impl MailboxStore for MemMailbox {
         Ok(self.0.borrow().devices(cid))
     }
 }
+
+/// A key check that takes every key: for tests about delivery, where whose key it is is not on
+/// trial. A real server checks the SDK's `PublishedMailboxKey` (part 3.6); a test of that check
+/// uses a verifier that refuses.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct AnyKey;
+
+impl crate::server::KeyVerifier for AnyKey {
+    async fn verify(
+        &self,
+        _: crate::ids::DeviceId,
+        _: &crate::path::DeviceKey,
+    ) -> Result<(), alloc::string::String> {
+        Ok(())
+    }
+}

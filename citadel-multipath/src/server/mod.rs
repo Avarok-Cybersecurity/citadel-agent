@@ -16,6 +16,6 @@ pub use mailbox::{
 pub use proto::{
     is_server_frame, refuse, Answer, Conversation, Op, Refusal, ServerFrame, SERVER_FRAME_TAG,
 };
-pub use service::{DepositNotifier, NoDepositNotifier, Router, Service};
+pub use service::{DepositNotifier, KeyVerifier, NoDepositNotifier, Router, Service};
 #[cfg(feature = "std")]
 pub use shared::SharedMailbox;

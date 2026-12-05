@@ -6,7 +6,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { StandbyAgent } from './standby-agent.js';
-import { AgentStoreHeldError } from './worker-agent.js';
+import { AgentStoreHeldError } from './agent-errors.js';
 import type { InPageAgentConfig, WorkerLike } from './agent-transport.js';
 
 const STORE: Omit<InPageAgentConfig, 'role'> = {

@@ -7,7 +7,7 @@
 import { parseAgentMessage, type PageToAgent } from './agent-envelope.js';
 import type { InPageAgentConfig, WorkerLike } from './agent-transport.js';
 import type { HandoverPort } from './handover.js';
-import { AgentStoreHeldError } from './worker-agent.js';
+import { AgentStoreHeldError } from './agent-errors.js';
 import type { InternalServiceRequest } from '../types/InternalServiceRequest.js';
 import type { InternalServiceResponse } from '../types/InternalServiceResponse.js';
 

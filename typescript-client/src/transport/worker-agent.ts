@@ -12,32 +12,12 @@ import type {
     InPageAgentConfig,
     WasmTransportBindings,
     WorkerLike,
+    WorkerTransportConfig,
 } from './agent-transport.js';
 import { parseAgentMessage, type PageToAgent } from './agent-envelope.js';
 import { RtcPageHost } from './rtc-page-host.js';
 import type { RtcPageHostDeps } from './rtc-page-types.js';
-
-/**
- * Another tab's agent holds the store this one was to run over. Only one agent may run per
- * store, so this tab reaches that agent through the tab that holds it, as a follower does.
- */
-export class AgentStoreHeldError extends Error {
-    constructor(readonly store: string) {
-        super(`another tab's agent holds the store ${store}`);
-        this.name = 'AgentStoreHeldError';
-    }
-}
-
-/**
- * The installed agent holds an unexpired writer lease over this browser store
- * (citadel-internal-service docs/AGENT-HANDOVER.md): the page reaches the installed agent instead.
- */
-export class AgentLeaseHeldError extends Error {
-    constructor(readonly reason: string) {
-        super(`the installed agent is the writer: ${reason}`);
-        this.name = 'AgentLeaseHeldError';
-    }
-}
+import { AgentLeaseHeldError, AgentStoreHeldError } from './agent-errors.js';
 
 /** One live worker agent, as the frame duplex the WASM client attaches to. */
 class WorkerFramePort implements AgentFramePort {
@@ -181,4 +161,21 @@ export class WorkerAgentTransport implements AgentTransport {
             }
         });
     }
+}
+
+/** The in-page agent's transport, its config checked first: every bound and the WebRTC host explicit (PCND). */
+export function createWorkerTransport(worker: WorkerTransportConfig): AgentTransport {
+    if (!Number.isFinite(worker.readyTimeoutMs) || worker.readyTimeoutMs <= 0) {
+        throw new Error(`worker transport needs a positive, finite readyTimeoutMs (got ${worker.readyTimeoutMs})`);
+    }
+    const wantsHost = worker.agent?.webrtc === 'page_host';
+    if (worker.agent?.webrtc !== 'page_host' && worker.agent?.webrtc !== 'none') {
+        throw new Error(`worker transport needs agent.webrtc 'page_host' or 'none' (got ${String(worker.agent?.webrtc)})`);
+    }
+    if (wantsHost !== (worker.rtcPageHost !== null && worker.rtcPageHost !== undefined)) {
+        throw new Error(wantsHost
+            ? "agent.webrtc is 'page_host', so the transport needs an rtcPageHost"
+            : "agent.webrtc is 'none', so rtcPageHost must be null");
+    }
+    return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs, worker.rtcPageHost);
 }

@@ -6,7 +6,9 @@
 export { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 export { loadWasmModule } from './wasm-module.js';
 export { createAgentTransport } from './transport/agent-transport.js';
-export { AgentLeaseHeldError, AgentStoreHeldError } from './transport/worker-agent.js';
+export { createLoopbackTransport } from './transport/loopback-websocket.js';
+export { createWorkerTransport } from './transport/worker-agent.js';
+export { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 export { StandbyAgent } from './transport/standby-agent.js';
 export { createInPageAgent, NoDurableAgentStoreError, IN_PAGE_STORE_LOCK_WAIT_MS } from './transport/in-page-agent.js';
 export type { InPageAgent, InPageAgentSettings } from './transport/in-page-agent.js';
@@ -33,6 +35,7 @@ export type {
     InPageAgentConfig,
     WasmTransportBindings,
     WorkerLike,
+    WorkerTransportConfig,
 } from './transport/agent-transport.js';
 export type {
     WasmClientConfig,

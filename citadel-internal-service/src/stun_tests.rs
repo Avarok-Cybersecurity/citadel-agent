@@ -138,7 +138,7 @@ fn peer_builder() -> NodeBuilder<StackedRatchet> {
         .with_backend(BackendType::InMemory)
         .with_node_type(NodeType::Peer)
         .with_max_security_level(citadel_sdk::test_common::localhost_max_security_level())
-        .with_link_manager(citadel_sdk::prelude::LinkManagerMode::Legacy)
+        .with_link_manager(citadel_sdk::prelude::LinkManagerMode::production().unwrap())
         .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE);
     builder
 }

@@ -7,7 +7,7 @@ use crate::kernel::supervisor::types::ProbeOutcome;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_sdk::logging::info;
-use citadel_sdk::prelude::{ProtocolRemoteExt, Ratchet, ServerProbeOutcome};
+use citadel_sdk::prelude::{NetworkError, ProtocolRemoteExt, Ratchet, ServerProbeOutcome};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use parking_lot::Mutex;
@@ -50,11 +50,13 @@ impl<T: IOInterface + Sync, R: Ratchet> ServerLink for KernelLink<T, R> {
         .boxed()
     }
 
-    /// Abandons the SDK session locally, with no server ack, then runs the reconnect a
-    /// dropped link gets: it signs in again with the stored credentials, keeps the CID, and
-    /// the resume token replaces the server's stale copy. `Err` when the SDK holds no such
-    /// session, or when the link is no longer the one the probes went unanswered on: the SDK
-    /// abandons by CID, and the link that replaced it has not been found dead.
+    /// Asks the SDK to heal the path (`repath_session`): a managed session is reattached over a
+    /// new path and keeps everything, and its heal's steps reach the supervisor and the windows
+    /// (responses/link_heal.rs). A session the SDK cannot heal is abandoned locally, with no
+    /// server ack, and gets the reconnect a dropped link gets: it signs in again with the stored
+    /// credentials, keeps the CID, and the resume token replaces the server's stale copy. `Err`
+    /// when the SDK holds no such session, or when the link is no longer the one the probes went
+    /// unanswered on: the SDK acts by CID, and the link that replaced it has not been found dead.
     fn force_reconnect(&self) -> BoxFuture<'static, Result<(), String>> {
         let (this, cid, probed) = (self.this.clone(), self.cid, *self.probed.lock());
         async move {
@@ -78,6 +80,12 @@ impl<T: IOInterface + Sync, R: Ratchet> ServerLink for KernelLink<T, R> {
                     "the link probed ({probed:?}) is no longer the session's ({current:?})"
                 ));
             }
+            let repath = this.remote().repath_session(cid).await;
+            if left_to_the_heal(&repath) {
+                info!(target: "citadel::supervisor", "{cid}: the protocol heals the link over a new path");
+                return Ok(());
+            }
+            info!(target: "citadel::supervisor", "{cid}: the link cannot be healed ({repath:?}); abandoning it");
             this.remote()
                 .abandon_session(cid)
                 .await
@@ -87,5 +95,30 @@ impl<T: IOInterface + Sync, R: Ratchet> ServerLink for KernelLink<T, R> {
             Ok(())
         }
         .boxed()
+    }
+}
+
+/// Whether the SDK's answer to a repath leaves the link to its heal. Anything else (legacy links,
+/// or no answer) leaves it to the agent: the session is abandoned and signed in again.
+fn left_to_the_heal(repath: &Result<bool, NetworkError>) -> bool {
+    matches!(repath, Ok(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::left_to_the_heal;
+    use citadel_sdk::prelude::NetworkError;
+
+    #[test]
+    fn only_a_heal_the_sdk_took_on_spares_the_session() {
+        assert!(left_to_the_heal(&Ok(true)));
+        assert!(
+            !left_to_the_heal(&Ok(false)),
+            "a legacy session is abandoned"
+        );
+        assert!(
+            !left_to_the_heal(&Err(NetworkError::msg("no answer"))),
+            "a repath that failed is no heal"
+        );
     }
 }

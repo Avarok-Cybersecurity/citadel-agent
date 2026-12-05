@@ -7,6 +7,8 @@ pub mod agent_node;
 pub mod data_format;
 pub mod direct_path;
 pub mod kernel;
+#[cfg(test)]
+mod link_mode_guard_tests;
 pub mod path_policy;
 pub(crate) mod rt;
 pub mod stun;

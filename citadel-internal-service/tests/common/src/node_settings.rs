@@ -52,6 +52,22 @@ impl<R: Ratchet> TestNode<R> for NodeBuilder<R> {
 
     fn as_test_node(&mut self) -> &mut Self {
         self.with_max_security_level(citadel_sdk::test_common::localhost_max_security_level())
-            .with_link_manager(LinkManagerMode::Legacy)
+            .with_link_manager(
+                LinkManagerMode::production().expect("the SDK accepts its production link policy"),
+            )
     }
+}
+
+/// The production link mode with a heal that gives up after its first attempt. The agent's own
+/// reconnect runs only once the protocol's heal gives up; a test of that reconnect against a
+/// server it cannot reach reaches it at once instead of after the production heal's minute.
+pub fn heal_once() -> citadel_sdk::prelude::LinkManagerMode {
+    use citadel_sdk::prelude::{
+        LinkManagerMode, ManagedLinks, RuntimeClock, PRODUCTION_LINK_POLICY,
+    };
+    let mut policy = PRODUCTION_LINK_POLICY;
+    policy.heal.max_attempts = Some(1);
+    let links = ManagedLinks::new(Arc::new(RuntimeClock::new()), policy)
+        .expect("one heal attempt is a policy the SDK accepts");
+    LinkManagerMode::Managed(links)
 }

@@ -224,6 +224,9 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
         let channel = conn.take_channel().expect("channel");
         let _ = hand_tx.send((conn.cid, conn.device, channel));
         let _ = closed.await;
+        // Signs out: a link that only drops is held for a reattach (the C2S journal), so the
+        // server would still route to the device.
+        conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
     run_client(kernel, client_backend(user, run));

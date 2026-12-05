@@ -18,8 +18,8 @@ mod support;
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{
-    InternalServiceRequest, InternalServiceResponse, MessageStatus, MessageType, SecurityLevel,
-    SupervisorState,
+    InternalServiceRequest, InternalServiceResponse, MessageStatus, MessageType, RetryTarget,
+    SecurityLevel, SupervisorState,
 };
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -31,9 +31,8 @@ use uuid::Uuid;
 /// the protocol keep-alive takes 45 minutes.
 const SILENT_DEATH_BUDGET: Duration = Duration::from_secs(30);
 
-/// A path that dies silently is noticed, the SDK session abandoned, and the link brought
-/// back as a recovered drop is: same CID, no release of the stalled path, then the peer is
-/// redialled and messages flow.
+/// A path that dies silently is noticed, and the protocol heals it over a new path
+/// (`repath_session`): the same session, never signed in again, then the peer's messages flow.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_silent_dead_path_is_replaced_and_the_peers_come_back() -> Result<(), Box<dyn Error>> {
     let mut phases = Phases::new();
@@ -47,17 +46,26 @@ async fn a_silent_dead_path_is_replaced_and_the_peers_come_back() -> Result<(), 
     tokio::time::timeout(
         SILENT_DEATH_BUDGET + RECOVERY_BUDGET,
         expect(&mut pair.a.stream, |response| match response {
+            // The heal's end, as the protocol reports it (responses/link_heal.rs).
+            InternalServiceResponse::SupervisorNotification(n)
+                if n.retrying == Some(RetryTarget::ServerLink)
+                    && n.state == SupervisorState::Healed =>
+            {
+                Some(n.cid)
+            }
             InternalServiceResponse::SupervisorNotification(n) => {
                 told.push((n.peer_cid, n.state));
                 None
             }
-            InternalServiceResponse::ServerReconnected(r) => Some(r.cid),
+            InternalServiceResponse::ServerReconnected(r) => {
+                panic!("the session was signed in again instead of healed: {r:?}")
+            }
             _ => None,
         }),
     )
     .await
     .map_err(|_| phases.failed(&format!("the dead path was not replaced; told {told:?}")))??;
-    phases.mark("dead path replaced (ServerReconnected)");
+    phases.mark("dead path healed");
     eprintln!("replaced after {:?}", started.elapsed());
     assert_eq!(
         told.first(),

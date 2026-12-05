@@ -1,8 +1,14 @@
 //! The protocol's heal of a session's link to its server (`NodeResult::LinkHeal`), told to the
 //! session's windows as a `SupervisorNotification` about the server link: each failed attempt
 //! with its reason and the wait until the next, then how the heal ended.
+//!
+//! The session's supervisor hears it too: a failed attempt means the link is down and is being
+//! brought back, a reattach that it is up. A heal that gives up, or that the server refuses, ends
+//! the session in the protocol, and the drop it reports runs the agent's own reconnect (a fresh
+//! sign-in, `kernel/reconnect`): only then does the agent reconnect anything itself.
 
 use crate::kernel::retry_notice::{notice, Retry};
+use crate::kernel::supervisor::{LinkStatus, Signal};
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
@@ -16,6 +22,10 @@ pub(super) fn handle<T: IOInterface + Sync, R: Ratchet>(
     event: &LinkHealEvent,
 ) {
     info!(target: "citadel", "[LinkHeal] {}: attempt {}: {:?}", event.session_cid, event.attempt, event.step);
+    if let Some(status) = link_status_of(&event.step) {
+        this.supervisors
+            .signal(event.session_cid, Signal::Link(status));
+    }
     match heal_notice(event) {
         Some(notification) => crate::kernel::membership::tell_windows(
             this,
@@ -41,7 +51,7 @@ pub(super) fn heal_notice(event: &LinkHealEvent) -> Option<SupervisorNotificatio
             *next_retry_in,
         ),
         HealStep::Reattached => (SupervisorState::Healed, None, None),
-        HealStep::Refused => (
+        HealStep::Refused { .. } => (
             SupervisorState::SigningInAgain,
             Some(RetryReason::Refused),
             None,
@@ -56,6 +66,16 @@ pub(super) fn heal_notice(event: &LinkHealEvent) -> Option<SupervisorNotificatio
         next,
     };
     Some(notice(event.session_cid, None, state, Some(retry)))
+}
+
+/// Where the server link stands after `step`, for the session's supervisor. `None` when the heal
+/// ended without one: the protocol reports the session's drop next, and the reconnect takes over.
+pub(super) fn link_status_of(step: &HealStep) -> Option<LinkStatus> {
+    match step {
+        HealStep::Failed { .. } => Some(LinkStatus::Reconnecting),
+        HealStep::Reattached => Some(LinkStatus::Up),
+        _ => None,
+    }
 }
 
 fn reason_of(failure: HealFailure) -> RetryReason {

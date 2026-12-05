@@ -22,7 +22,7 @@ use std::error::Error;
 
 async fn after_a_drop(policy: SignInPolicy) -> Result<Vec<String>, Box<dyn Error>> {
     setup_log();
-    let proxy = Proxy::start(spawn_server(Server::PostQuantum)).await?;
+    let proxy = Proxy::start(spawn_server(Server::PostQuantumHoldingNoSession)).await?;
     let mut window = Window::open(spawn_agent().await?).await?;
     let key = FakeKey::new(7);
     let user = account(&mut window, proxy.addr, policy, &key).await?;
@@ -54,7 +54,7 @@ async fn link_events_to_the_end(
 /// A session the password alone opened, on a new account, behind a proxy that can cut it.
 async fn password_session() -> Result<(Proxy, Window, u64), Box<dyn Error>> {
     setup_log();
-    let proxy = Proxy::start(spawn_server(Server::PostQuantum)).await?;
+    let proxy = Proxy::start(spawn_server(Server::PostQuantumHoldingNoSession)).await?;
     let mut window = Window::open(spawn_agent().await?).await?;
     let name = username("acct");
     let _ = window.register(proxy.addr, &name, PASSWORD).await??;

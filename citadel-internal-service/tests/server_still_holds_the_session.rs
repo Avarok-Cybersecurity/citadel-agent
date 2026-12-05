@@ -42,7 +42,7 @@ const QUICK: ReconnectPolicy = ReconnectPolicy {
 #[tokio::test]
 async fn the_reconnect_replaces_the_dead_session_the_server_holds() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();

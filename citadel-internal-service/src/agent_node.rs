@@ -34,8 +34,7 @@ pub async fn configure<'a, T: IOInterface + Sync, R: Ratchet>(
         .with_backend(backend)
         .with_node_type(NodeType::Peer)
         .with_max_security_level(max_level)
-        // Managed links are not switched on in this release.
-        .with_link_manager(LinkManagerMode::Legacy)
+        .with_link_manager(LinkManagerMode::production().map_err(|err| err.to_string())?)
         .with_revfs_key_source(revfs_keys)
         .with_p2p_kex_identity(kex_identity))
 }

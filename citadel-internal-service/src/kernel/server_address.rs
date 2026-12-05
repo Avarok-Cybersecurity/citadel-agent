@@ -8,10 +8,15 @@
 //! - anything else (`host:port`, `ip:port`): a server with a socket of its own, resolved and
 //!   dialled over TCP exactly as before.
 
-use citadel_sdk::prelude::WebSocketEndpoint;
+use citadel_sdk::prelude::{WebSocketEndpoint, WebTransportEndpoint};
 
 /// Hosted workspaces live exactly one DNS label under this suffix.
 const TENANT_HOST_SUFFIX: &str = ".work.avarok.net";
+
+/// Where a hosted workspace also answers WebTransport: the edge that relays it to the workspace's
+/// WebSocket (R6). The edge's hostnames and hosting are an open owner decision (D1), so this names
+/// no deployed edge yet, and no agent is given routes built from it until one is.
+const TENANT_WEBTRANSPORT_SUFFIX: &str = ".wt.avarok.net";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ServerAddress {
@@ -62,6 +67,21 @@ pub(crate) fn dial_form(input: &str) -> Result<String, String> {
     Ok(form)
 }
 
+/// The WebTransport route of the server known by `endpoint`: a hosted workspace's edge, at
+/// `https://<org>.wt.avarok.net/` for `wss://<org>.work.avarok.net/`. Any other server has none,
+/// and is dialled by its WebSocket alone.
+pub(crate) fn webtransport_route(endpoint: &WebSocketEndpoint) -> Option<WebTransportEndpoint> {
+    let host = endpoint
+        .as_str()
+        .strip_prefix("wss://")?
+        .strip_suffix('/')?;
+    if !is_tenant_host(host) {
+        return None;
+    }
+    let org = host.strip_suffix(TENANT_HOST_SUFFIX)?;
+    WebTransportEndpoint::parse(&format!("https://{org}{TENANT_WEBTRANSPORT_SUFFIX}/")).ok()
+}
+
 /// One DNS label (letters, digits, inner hyphens) directly under the tenant suffix, no port.
 fn is_tenant_host(lower: &str) -> bool {
     let Some(label) = lower.strip_suffix(TENANT_HOST_SUFFIX) else {
@@ -78,7 +98,35 @@ fn is_tenant_host(lower: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, ServerAddress};
+    use super::{classify, webtransport_route, ServerAddress};
+    use citadel_sdk::prelude::WebSocketEndpoint;
+
+    fn route_of(url: &str) -> Option<String> {
+        webtransport_route(&WebSocketEndpoint::parse(url).unwrap()).map(|r| r.to_string())
+    }
+
+    #[test]
+    fn a_hosted_workspace_has_its_edges_webtransport_route() {
+        assert_eq!(
+            route_of("wss://acme-2.work.avarok.net/").as_deref(),
+            Some("https://acme-2.wt.avarok.net/")
+        );
+    }
+
+    #[test]
+    fn no_other_server_has_a_webtransport_route() {
+        for url in [
+            "ws://acme.work.avarok.net/",
+            "wss://acme.work.avarok.net/other",
+            "wss://acme.work.avarok.net:8443/",
+            "wss://a.b.work.avarok.net/",
+            "wss://acme.work.avarok.net.evil.com/",
+            "wss://self-hosted.example.com/",
+            "ws://127.0.0.1:12349/",
+        ] {
+            assert_eq!(route_of(url), None, "{url}");
+        }
+    }
 
     fn websocket(input: &str) -> String {
         match classify(input).unwrap() {

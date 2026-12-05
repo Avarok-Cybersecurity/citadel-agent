@@ -201,6 +201,7 @@ async fn serve(
         &config.stun_servers,
         config.direct_path,
         backend,
+        citadel_internal_service::agent_node::NO_WEBTRANSPORT_UNTIL_THE_EDGE,
     )
     .await?;
     let node = builder.build(service).map_err(|err| err.to_string())?;

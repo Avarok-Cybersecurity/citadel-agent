@@ -153,3 +153,6 @@ async fn a_mailbox_key_pair_moves_to_the_other_agent_and_opens_there() {
     assert_eq!(kept.unwrap(), made);
     assert_eq!(opened.unwrap(), b"for alice's device");
 }
+
+#[path = "standby_standings_tests.rs"]
+mod standings;

@@ -14,12 +14,11 @@ use ts_rs::TS;
 
 /// Which record. One per account for an account's file and its kept session; one per agent for
 /// the rest.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[cfg_attr(feature = "typescript", ts(export))]
 pub enum AccountRecordKey {
-    // Declaration order is import order: the vault before the accounts sealed under it, an
-    // account before the session that signs it in.
+    // Variants are only appended (their bincode tags cross the wire); import order is `Ord`'s.
     RevfsVault,
     Identity,
     PeerPins,
@@ -39,6 +38,38 @@ pub enum AccountRecordKey {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
     },
+    /// The device standings book: which accounts this device is certified for, and its device
+    /// sign-ins.
+    DeviceStandings,
+}
+
+impl AccountRecordKey {
+    /// Where the kind is imported: the vault before the accounts sealed under it, the standings
+    /// before any account (a session that signs in with no standing signs as the identity), an
+    /// account before the session that signs it in. Then by CID.
+    fn import_rank(&self) -> (u8, u64) {
+        match *self {
+            Self::RevfsVault => (0, 0),
+            Self::Identity => (1, 0),
+            Self::PeerPins => (2, 0),
+            Self::DeviceStandings => (3, 0),
+            Self::Account { cid } => (4, cid),
+            Self::MailboxKey { cid } => (5, cid),
+            Self::KeptSession { cid } => (6, cid),
+        }
+    }
+}
+
+impl Ord for AccountRecordKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.import_rank().cmp(&other.import_rank())
+    }
+}
+
+impl PartialOrd for AccountRecordKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// When a record was last written: under which lease, and which write under it. Ordered by
@@ -123,8 +154,9 @@ pub enum HandoverRefusal {
     NotAPage,
     /// FollowLease with no lease to follow.
     NoLeaseToFollow,
-    /// The importer holds a different RE-VFS vault key, so the incoming accounts' roots could
-    /// not be opened there.
+    /// No longer answered: an importer adds the other agent's RE-VFS vault keys to its own and
+    /// seals each account's roots again at its next sign-in. Kept so an older agent's answer
+    /// still reads.
     VaultDiffers,
     /// The store could not be read or written.
     Store,
@@ -172,4 +204,38 @@ pub struct HandoverFailure {
     pub reason: HandoverRefusal,
     pub message: String,
     pub request_id: Option<Uuid>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AccountRecordKey::*;
+
+    // Control: rank DeviceStandings after the accounts (as its declaration is) → this fails.
+    #[test]
+    fn records_import_in_dependency_order_not_declaration_order() {
+        let mut keys = vec![
+            KeptSession { cid: 7 },
+            DeviceStandings,
+            MailboxKey { cid: 7 },
+            Account { cid: 8 },
+            Account { cid: 7 },
+            PeerPins,
+            Identity,
+            RevfsVault,
+        ];
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![
+                RevfsVault,
+                Identity,
+                PeerPins,
+                DeviceStandings,
+                Account { cid: 7 },
+                Account { cid: 8 },
+                MailboxKey { cid: 7 },
+                KeptSession { cid: 7 },
+            ]
+        );
+    }
 }

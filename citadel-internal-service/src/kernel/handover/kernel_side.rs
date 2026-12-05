@@ -13,7 +13,7 @@ use crate::kernel::revfs_seed::Vault;
 use crate::kernel::CitadelWorkspaceService;
 use async_trait::async_trait;
 use citadel_internal_service_connector::io_interface::IOInterface;
-use citadel_internal_service_types::{AccountRecordKey, HandoverRefusal, LeaseHolder};
+use citadel_internal_service_types::{AccountRecordKey, LeaseHolder};
 use citadel_sdk::prelude::{Ratchet, SessionScope};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -40,6 +40,9 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         ];
         if let Some(pins) = self.p2p_kex_pins.get().cloned() {
             ports.push(pins_port(pins));
+        }
+        if let Some(standings) = self.p2p_kex_standings.get().cloned() {
+            ports.push(standings_port(standings));
         }
         if let Some(keys) = self.mailbox_keys.get().cloned() {
             ports.push(Arc::new(MailboxKeysPort(keys)));
@@ -87,6 +90,24 @@ fn pins_port(pins: Arc<crate::kernel::p2p_kex::pins::PeerKeyPins>) -> Arc<dyn Re
     })
 }
 
+/// The live standings book: what this agent signs with, adopted whole from the other agent.
+pub(super) fn standings_port(
+    standings: Arc<crate::kernel::p2p_kex::standings::DeviceStandings>,
+) -> Arc<dyn RecordPort> {
+    let saving = standings.clone();
+    Arc::new(SinglePort {
+        key: AccountRecordKey::DeviceStandings,
+        load: move || -> BoxFuture<'static, _> {
+            let book = standings.encoded().map_err(store_error);
+            Box::pin(async move { book.map(Some) })
+        },
+        save: move |bytes: Vec<u8>| -> BoxFuture<'static, _> {
+            let standings = saving.clone();
+            Box::pin(async move { standings.adopt(&bytes).await.map_err(store_error) })
+        },
+    })
+}
+
 /// The vault once the node has it; the handover is answered only after the node is up.
 pub(super) type HeldVault = Arc<std::sync::OnceLock<Vault>>;
 
@@ -111,15 +132,7 @@ pub(super) fn vault_port(vault: HeldVault) -> Arc<dyn RecordPort> {
             let vault = saving.clone();
             Box::pin(async move {
                 let bytes = Zeroizing::new(bytes);
-                held(&vault)?
-                    .adopt(&bytes)
-                    .await
-                    .map_err(|why| match why.as_str() {
-                        crate::kernel::revfs_seed::VAULT_DIFFERS => {
-                            (HandoverRefusal::VaultDiffers, why)
-                        }
-                        _ => (HandoverRefusal::Store, why),
-                    })
+                held(&vault)?.adopt(&bytes).await.map_err(store_error)
             })
         },
     })

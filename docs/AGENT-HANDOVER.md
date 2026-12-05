@@ -20,7 +20,8 @@ differing:
 |---|---|---|
 | accounts | SDK layout, unchanged | SDK layout, unchanged |
 | peer pins | `peer-identity-keys/peer-identity-keys.json` | `peer-identity-keys.json` |
-| RE-VFS vault key | `revfs-vault/revfs-vault.key` | `revfs-vault.key` |
+| device standings | `device-standings/device-standings.json` | `device-standings.json` |
+| RE-VFS vault keys | `revfs-vault/revfs-vault.key` | `revfs-vault.key` |
 | identity | `identity/identity.json` | `identity.json` |
 | kept sessions | memory only (kernel/resume) | `sessions/<cid>.session` |
 | mailbox key pairs | `mailbox-keys/mailbox-keys.bin` | `mailbox-keys.bin` |
@@ -31,10 +32,20 @@ stamps", and the first export stamps what it finds (migration test:
 `handover::tests::an_existing_install_exports_without_a_manifest`).
 
 Handover never copies paths. It moves typed records (`AccountRecordKey`): an account by CID,
-a kept session by CID, an account's mailbox key pair by CID, the identity, the pins, the vault
-key. A request cannot name a file. The mailbox key pair is this device's: it moves between the
+a kept session by CID, an account's mailbox key pair by CID, the identity, the pins, the device
+standings, the vault key. A request cannot name a file. The mailbox key pair is this device's: it moves between the
 device's two agents with its account and never to another device, which makes its own when it
-enrols (kernel/mailbox_keys).
+enrols (kernel/mailbox_keys). The device standings (kernel/p2p_kex/standings) move before
+the accounts: a session that signs in with no standing signs as the identity, so the standing
+has to be there first. A standby refuses a standings book it cannot read rather than store one
+the agent would refuse to start over.
+
+The vault holds keys, not one key (kernel/revfs_seed/keyring.rs): this agent's current key, then
+any adopted from the device's other agent. It moves before the accounts, and an importer adds the
+incoming keys after its own instead of refusing a different one, so two agents that each drew a
+key converge. An account's roots open under any key held; at the account's next sign-in they are
+sealed again under the current key. Old keys stay in the vault, so a crash between the two steps
+loses nothing. `HandoverRefusal::VaultDiffers` is no longer answered.
 
 ## 2. One writer at a time: the writer lease
 
@@ -96,8 +107,10 @@ store, answers those three requests, and starts no network node.
 4. The page claims its sessions on the installed agent (`ClaimSession`), as after a reload.
 
 **Agent to browser, while the installed agent is active** (`mirrorInstalledAgent`): export
-from the installed agent and import into the standby with `FollowLease`, at an interval the
-caller sets. The browser store then holds current account files, resume credentials and the
+from the installed agent and import into the standby with `FollowLease`. `startMirroring`
+(`transport/mirror-schedule.ts`) repeats it at an interval the caller sets, which must be shorter
+than the lease TTL each mirror renews; one mirror runs at a time, each result goes to the
+caller, and `stop()` ends it before the standby closes. The browser store then holds current account files, resume credentials and the
 lease, so if the agent dies the browser continues from current credentials. A write made in
 the agent between two mirrors is lost if the agent dies before the next one; the interval
 bounds that loss.

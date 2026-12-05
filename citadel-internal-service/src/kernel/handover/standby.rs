@@ -12,6 +12,7 @@ use super::side::HandoverSide;
 use super::Refusal;
 use crate::kernel::kept_sessions::SessionShelf;
 use crate::kernel::mailbox_keys::MailboxKeys;
+use crate::kernel::p2p_kex::standing::StandingBook;
 use crate::kernel::p2p_kex::PeerKeyStore;
 use crate::kernel::revfs_seed::{vault_for, Vault};
 use async_trait::async_trait;
@@ -46,7 +47,16 @@ impl Standby {
                 Arc::new(AccountsPort(accounts.get_persistence_handler().clone())),
                 Arc::new(Shelf(shelf)),
                 identity_port(crate::kernel::identity::identity_store_for(&backend)?),
-                pins_port(crate::kernel::p2p_kex::peer_key_store_for(&backend)?),
+                store_port(
+                    AccountRecordKey::PeerPins,
+                    crate::kernel::p2p_kex::peer_key_store_for(&backend)?,
+                    |_| Ok(()),
+                ),
+                store_port(
+                    AccountRecordKey::DeviceStandings,
+                    crate::kernel::p2p_kex::device_standing_store_for(&backend)?,
+                    |bytes| StandingBook::decode(bytes).map(drop),
+                ),
                 Arc::new(MailboxKeysPort(
                     MailboxKeys::load(crate::kernel::p2p_kex::mailbox_key_store_for(&backend)?)
                         .await?,
@@ -96,18 +106,26 @@ pub enum ClaimRefused {
     Store(String),
 }
 
-/// The pin book as saved: a standby runs no key exchange, so nothing holds it in memory.
-fn pins_port(store: Arc<dyn PeerKeyStore>) -> Arc<dyn RecordPort> {
+/// A book as saved (the pins, the device standings): a standby runs no key exchange, so nothing
+/// holds it in memory. `reads` refuses bytes the active agent could not load later.
+fn store_port(
+    key: AccountRecordKey,
+    store: Arc<dyn PeerKeyStore>,
+    reads: fn(&[u8]) -> Result<(), String>,
+) -> Arc<dyn RecordPort> {
     let saving = store.clone();
     Arc::new(SinglePort {
-        key: AccountRecordKey::PeerPins,
+        key,
         load: move || -> BoxFuture<'static, _> {
             let store = store.clone();
             Box::pin(async move { store.load().await.map_err(store_error) })
         },
         save: move |bytes: Vec<u8>| -> BoxFuture<'static, _> {
             let store = saving.clone();
-            Box::pin(async move { store.save(bytes).await.map_err(store_error) })
+            Box::pin(async move {
+                reads(&bytes).map_err(store_error)?;
+                store.save(bytes).await.map_err(store_error)
+            })
         },
     })
 }

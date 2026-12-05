@@ -79,7 +79,10 @@ pub(crate) fn certify(
 /// returns the standing to keep. Only the root issues, and only for the device it signed in as.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "multipath::mailbox_key calls it next")
+    expect(
+        dead_code,
+        reason = "reached through mailbox_key, which the live messenger calls (R5)"
+    )
 )]
 pub(crate) fn own_certificate_or_issue(
     standing: Option<&Standing>,

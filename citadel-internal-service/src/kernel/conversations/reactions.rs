@@ -4,8 +4,13 @@
 
 use citadel_internal_service_types::Reaction;
 
-/// The six reactions the UI offers; anything else from a peer is ignored.
-pub(crate) const REACTION_EMOJIS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
+/// The reactions the UI offers (its `REACTION_EMOJIS`, which a UI test reads from this file);
+/// anything else from a peer is ignored. Only ever appended to: a reaction stored before an
+/// emoji left the set would stop folding.
+pub(crate) const REACTION_EMOJIS: [&str; 32] = [
+    "👍", "❤️", "😂", "😮", "😢", "🎉", "🙏", "🔥", "👏", "😍", "🤔", "😅", "👀", "💯", "✅", "🚀",
+    "😊", "😎", "🙌", "💪", "🤝", "😡", "🥳", "👎", "💡", "⭐", "🤯", "😴", "👋", "🎯", "☕", "❌",
+];
 
 /// `current` with `change` applied, or `None` when it changes nothing: an
 /// unknown emoji, a non-finite time, or a change no newer than the one held
@@ -53,5 +58,12 @@ mod tests {
         );
         assert_eq!(fold(None, &reaction("💩", 1, 1.0, true)), None);
         assert_eq!(fold(None, &reaction("👍", 1, f64::NAN, true)), None);
+    }
+
+    #[test]
+    fn an_emoji_past_the_first_six_folds_like_any_other() {
+        let rocket = reaction("🚀", 2, 1.0, true);
+        assert_eq!(fold(None, &rocket), Some(vec![rocket.clone()]));
+        assert_eq!(&REACTION_EMOJIS[..6], &["👍", "❤️", "😂", "😮", "😢", "🎉"]);
     }
 }

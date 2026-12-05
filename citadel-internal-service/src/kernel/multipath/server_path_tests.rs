@@ -41,8 +41,9 @@ pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
 };
 
 /// What every server is configured with (kernel.toml, the tenant config): a published
-/// ML-KEM-768 mailbox key is at most 9851 bytes (`mailbox_key`).
-pub(super) const MAX_KEY_BYTES: u64 = 12 * 1024;
+/// ML-KEM-768 mailbox key is at most 9851 bytes (`mailbox_key`), and 16 KiB leaves room for
+/// certificates that vouch for more keys.
+pub(super) const MAX_KEY_BYTES: u64 = 16_384;
 
 pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock, AnyKey>;
 

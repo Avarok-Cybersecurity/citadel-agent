@@ -18,8 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub const MAX_TTL_MS: u64 = 1_000;
-/// What every server is configured with: a published ML-KEM-768 mailbox key is at most 9851 bytes.
-pub const MAX_KEY_BYTES: u64 = 12 * 1024;
+/// What every server is configured with: a published ML-KEM-768 mailbox key is at most 9851
+/// bytes, and 16 KiB leaves room for certificates that vouch for more keys.
+pub const MAX_KEY_BYTES: u64 = 16_384;
 
 /// Test values: small enough that each cap is reached in a few deposits.
 pub fn limits(quota: Quota) -> MailboxLimits {

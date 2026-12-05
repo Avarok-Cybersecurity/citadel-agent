@@ -51,7 +51,7 @@ pub fn service() -> Arc<Svc> {
         clock: SystemClock,
         limits: MailboxLimits {
             max_ttl_ms: 86_400_000,
-            max_key_bytes: 12 * 1024,
+            max_key_bytes: 16_384,
             max_take: 64,
             quota,
         },

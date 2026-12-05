@@ -1,6 +1,6 @@
 //! What this device publishes verifies, as the server checks it: a certified device's, and a
 //! fresh root's (which issues its own certificate). A device that is neither publishes nothing,
-//! and a published key fits the servers' 12 KiB `max_key_bytes` with nothing to spare above it.
+//! and a published key fits the servers' 16 KiB `max_key_bytes`.
 
 use super::*;
 use crate::kernel::p2p_kex::standing::CertifiedStanding;
@@ -57,7 +57,7 @@ fn a_device_that_is_not_the_root_and_has_no_certificate_publishes_nothing() {
 }
 
 /// The largest a published key gets: an ML-KEM-768 key under a certificate that also vouches for
-/// a wake key, 9851 bytes, which the servers' 12 KiB `max_key_bytes` (12288) holds.
+/// a wake key, 9851 bytes, which the servers' 16 KiB `max_key_bytes` (16384) holds.
 #[test]
 fn a_published_ml_kem_768_key_is_at_most_9851_bytes() {
     let wake = vec![5; crate::kernel::p2p_kex::wake::WAKE_KEY_LEN];

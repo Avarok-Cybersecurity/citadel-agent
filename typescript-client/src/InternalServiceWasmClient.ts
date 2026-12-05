@@ -10,6 +10,7 @@ import type { ConnectionManagementSuccess } from './types/ConnectionManagementSu
 import type { ConnectionManagementFailure } from './types/ConnectionManagementFailure';
 import { isResponseType } from './type-guards.js';
 import { loadWasmModule } from './wasm-module.js';
+import { initFailure, wrapError } from './errors.js';
 import type { AgentTransport, WasmTransportBindings } from './transport/agent-transport.js';
 
 // WASM module will be loaded dynamically
@@ -138,7 +139,7 @@ export class InternalServiceWasmClient {
             console.log(`WASM client initialized successfully. Version: ${this.getVersion()}`);
         } catch (error) {
             console.error('WASM client initialization failed:', error);
-            const err = new Error(`Failed to initialize WASM client: ${error}`);
+            const err = initFailure(error);
             this.handleError(err);
             throw err;
         }
@@ -415,13 +416,13 @@ export class InternalServiceWasmClient {
                         continue;
                     }
 
-                    this.handleError(new Error(`Message processing error: ${error}`));
+                    this.handleError(wrapError(`Message processing error: ${error}`, error));
                     // Wait a bit before retrying
                     await new Promise(resolve => setTimeout(resolve, 1000));
                 }
             }
         } catch (error) {
-            this.handleError(new Error(`Message processing loop error: ${error}`));
+            this.handleError(wrapError(`Message processing loop error: ${error}`, error));
         }
         console.log('[InternalServiceWasmClient] Message processing loop ended');
         this.initializationComplete = false;
@@ -475,7 +476,7 @@ export class InternalServiceWasmClient {
             console.error(`[InternalServiceWasmClient] Recovery attempt ${this.recoveryAttempts} failed:`, error);
 
             if (this.recoveryAttempts >= InternalServiceWasmClient.MAX_RECOVERY_ATTEMPTS) {
-                const finalError = new Error(`Message loop died: ${reason}. Recovery failed: ${error}`);
+                const finalError = wrapError(`Message loop died: ${reason}. Recovery failed: ${error}`, error);
                 this.notifyMessageLoopDied(finalError, false);
                 return false;
             }
@@ -524,7 +525,7 @@ export class InternalServiceWasmClient {
                 this.messageHandler(message);
             }
         } catch (error) {
-            this.handleError(new Error(`Error handling message: ${error}`));
+            this.handleError(wrapError(`Error handling message: ${error}`, error));
         }
     }
 

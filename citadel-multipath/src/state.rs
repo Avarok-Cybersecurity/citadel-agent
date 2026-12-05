@@ -23,6 +23,9 @@ pub struct Account {
     pub delivered: BTreeMap<(DeviceId, DeviceId), Seq>,
     /// What the user has read, per (receiving device, sender device).
     pub read: BTreeMap<(DeviceId, DeviceId), Seq>,
+    /// Acks a receiving device owes a sender device, up to this seq, until a path that reaches
+    /// the sender sends them: the wake path keeps what it took with only the mailbox.
+    pub owed_acks: BTreeMap<(DeviceId, DeviceId), Seq>,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

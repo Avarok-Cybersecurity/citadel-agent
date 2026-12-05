@@ -1,12 +1,12 @@
 //! Receiving: frames from any path, the two-phase hand-off, and acks.
 
 use super::ack::AckError;
-use super::{Clock, Entropy, Messenger};
+use super::{Clock, Entropy, Messenger, Waits};
 use crate::ids::{DeviceId, MessageId, PathId, Seq};
 use crate::inbox::{Accepted, InboxRefusal, Received};
 use crate::link::Frame;
 use crate::outbox::OutboxStore;
-use crate::path::{PeerPath, ServerPath};
+use crate::path::{Mailbox, PeerPath, ServerPath};
 use crate::state::{AccountState, CryptoError, DeviceCrypto, StateError};
 use crate::wire::{AckBody, Kind, SealedEnvelope, WireError};
 use alloc::collections::BTreeMap;
@@ -68,16 +68,33 @@ where
         }
         let mut inbound = Inbound::default();
         self.accept_envelope(&env, &mut inbound).await?;
+        self.flush_acks().await.map_err(RecvError::Ack)?;
         Ok(inbound)
     }
 
-    /// Open, authenticate and absorb one envelope. Returns the (sender, seq)
-    /// a mailbox item waits on before it may be acked, if any.
+    /// The caller has durably kept `received`: `keep`, then send the acks it owes.
+    pub async fn commit(&mut self, received: &[Received]) -> Result<(), RecvError> {
+        self.keep(received).await?;
+        self.flush_acks().await.map_err(RecvError::Ack)
+    }
+}
+
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    S: Mailbox,
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
+    /// Open, authenticate and absorb one envelope. Returns what a mailbox item holding it
+    /// waits on before the mailbox may be acked past it.
     pub(super) async fn accept_envelope(
         &mut self,
         env: &SealedEnvelope,
         inbound: &mut Inbound,
-    ) -> Result<Option<(DeviceId, Seq)>, RecvError> {
+    ) -> Result<Waits, RecvError> {
         let h = &env.header;
         if h.to_device != self.me {
             return Err(RecvError::Misaddressed(h.to_device));
@@ -96,7 +113,7 @@ where
                 inbound
                     .delivered
                     .extend(retired.iter().map(|e| (h.from_device, e.env.header.id)));
-                Ok(None)
+                Ok(Waits::Nothing)
             }
             Kind::Data | Kind::Expired => {
                 let body = (h.kind == Kind::Data).then_some(plain);
@@ -110,7 +127,7 @@ where
         env: &SealedEnvelope,
         body: Option<Vec<u8>>,
         inbound: &mut Inbound,
-    ) -> Result<Option<(DeviceId, Seq)>, RecvError> {
+    ) -> Result<Waits, RecvError> {
         let h = &env.header;
         match self
             .inbox
@@ -123,29 +140,28 @@ where
                 let before = self.inbox.committed(h.from_device);
                 let after = self.inbox.commit(h.from_device, before);
                 if after > before {
-                    self.persist_and_ack(&[(h.from_device, after)]).await?;
+                    self.persist_and_owe(&[(h.from_device, after)]).await?;
                 }
-                Ok(Some((h.from_device, h.seq)))
+                Ok(Waits::Commit(h.from_device, h.seq))
             }
-            Accepted::Held => Ok(Some((h.from_device, h.seq))),
+            Accepted::Held => Ok(Waits::Commit(h.from_device, h.seq)),
             Accepted::Duplicate => {
                 let committed = self.inbox.committed(h.from_device);
                 if committed >= h.seq {
-                    self.send_ack(h.from_device, committed)
-                        .await
-                        .map_err(RecvError::Ack)?;
-                    Ok(None)
+                    self.owe_ack(h.from_device, committed);
+                    Ok(Waits::Nothing)
                 } else {
-                    Ok(Some((h.from_device, h.seq)))
+                    Ok(Waits::Commit(h.from_device, h.seq))
                 }
             }
         }
     }
 
-    /// The caller has durably kept `received`. Advance the durable frontier,
-    /// then ack each sender and the mailbox. Until this runs nothing is
-    /// acknowledged, so a crash in between re-delivers rather than loses.
-    pub async fn commit(&mut self, received: &[Received]) -> Result<(), RecvError> {
+    /// The caller has durably kept `received`. Advance the durable frontier, owe each sender
+    /// its ack, and ack the mailbox. Until this runs nothing is acknowledged, so a crash in
+    /// between re-delivers rather than loses. Needs only the mailbox: the wake path keeps
+    /// what it took, and the owed acks go out with the next `flush_acks` (`commit` does both).
+    pub async fn keep(&mut self, received: &[Received]) -> Result<(), RecvError> {
         let mut highest: BTreeMap<DeviceId, Seq> = BTreeMap::new();
         for r in received {
             let e = highest.entry(r.from).or_default();
@@ -155,22 +171,40 @@ where
             .into_iter()
             .map(|(from, seq)| (from, self.inbox.commit(from, seq)))
             .collect();
-        self.persist_and_ack(&frontiers).await?;
+        self.persist_and_owe(&frontiers).await?;
         self.ack_mailbox().await
     }
 
-    /// Make the frontiers durable, then tell each sender.
-    async fn persist_and_ack(&mut self, frontiers: &[(DeviceId, Seq)]) -> Result<(), RecvError> {
+    /// Make the frontiers durable, and each sender's ack owed with them: one account commit.
+    /// Acks flushed since the last one are no longer owed; one flushed after this commit stays
+    /// recorded until the next, so a restart in between sends it once more, harmlessly.
+    async fn persist_and_owe(&mut self, frontiers: &[(DeviceId, Seq)]) -> Result<(), RecvError> {
         let me = self.me;
-        self.update_account(|account| {
-            for (from, seq) in frontiers {
-                account.delivered.insert((me, *from), *seq);
-            }
-        })
-        .await
-        .map_err(RecvError::State)?;
+        let flushed = core::mem::take(&mut self.flushed);
+        let committed = self
+            .update_account(|account| {
+                for (to, sent) in &flushed {
+                    if account
+                        .owed_acks
+                        .get(&(me, *to))
+                        .is_some_and(|owed| owed <= sent)
+                    {
+                        account.owed_acks.remove(&(me, *to));
+                    }
+                }
+                for (from, seq) in frontiers {
+                    account.delivered.insert((me, *from), *seq);
+                    let owed = account.owed_acks.entry((me, *from)).or_default();
+                    *owed = (*owed).max(*seq);
+                }
+            })
+            .await;
+        if let Err(e) = committed {
+            self.flushed = flushed;
+            return Err(RecvError::State(e));
+        }
         for (from, seq) in frontiers {
-            self.send_ack(*from, *seq).await.map_err(RecvError::Ack)?;
+            self.owe_ack(*from, *seq);
         }
         Ok(())
     }

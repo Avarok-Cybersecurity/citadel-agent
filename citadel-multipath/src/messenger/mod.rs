@@ -20,7 +20,7 @@ pub use tick::Event;
 use crate::ids::{Cid, Cursor, DeviceId, Instant, MessageId, Seq};
 use crate::inbox::Inbox;
 use crate::outbox::{Outbox, OutboxStore, RetryPolicy};
-use crate::path::{DeviceSet, PeerPath, ServerPath};
+use crate::path::{DeviceSet, PeerPath};
 use crate::state::{Account, AccountState, DeviceCrypto, StateError, Versioned};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -69,15 +69,29 @@ pub struct Messenger<S, P, A, C, K, O> {
     outbox: Outbox,
     inbox: Inbox,
     directory: BTreeMap<Cid, DeviceSet>,
-    /// Mailbox items taken but not yet acked to the server: cursor -> the
-    /// (sender, seq) whose commit lets it go, or `None` once nothing waits.
-    taken: BTreeMap<Cursor, Option<(DeviceId, Seq)>>,
+    /// Mailbox items taken but not yet acked to the server, and what each waits on.
+    taken: BTreeMap<Cursor, Waits>,
     mailbox_acked: Cursor,
+    /// Acks owed to senders, the highest seq each: sent by `flush_acks`, so a path that
+    /// can only reach the mailbox (the wake path) still keeps what it took. Durable in the
+    /// account (`Account::owed_acks`), so an owed ack outlives the process that owed it.
+    owed: BTreeMap<DeviceId, Seq>,
+    /// Acks sent since the account last recorded owed ones; the next record drops them.
+    flushed: BTreeMap<DeviceId, Seq>,
+}
+
+/// What a taken mailbox item waits on before the mailbox may be acked past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waits {
+    Nothing,
+    /// The caller's commit of this sender's stream up to this seq.
+    Commit(DeviceId, Seq),
+    /// The caller's keeping of this expiry receipt (`keep_expired`).
+    Receipt(DeviceId, MessageId),
 }
 
 impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
 where
-    S: ServerPath,
     P: PeerPath,
     A: AccountState,
     C: DeviceCrypto,
@@ -114,6 +128,12 @@ where
             }
         }
         let mailbox_acked = loaded.cursors.get(&me).copied().unwrap_or_default();
+        let owed = loaded
+            .owed_acks
+            .iter()
+            .filter(|((to, _), _)| *to == me)
+            .map(|((_, from), seq)| (*from, *seq))
+            .collect();
         Ok(Self {
             me,
             limits,
@@ -129,6 +149,8 @@ where
             directory: BTreeMap::new(),
             taken: BTreeMap::new(),
             mailbox_acked,
+            owed,
+            flushed: BTreeMap::new(),
         })
     }
 

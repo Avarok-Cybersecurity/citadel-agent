@@ -5,8 +5,8 @@
 //! `DeviceCrypto` returns any, so "same account, same state, minus crypto" is
 //! enforced by the types rather than by care.
 
-use crate::ids::{Cursor, DeviceId, Seq};
-use crate::path::{DeviceKey, DeviceSet, SealedNotice};
+use crate::ids::{Cid, Cursor, DeviceId, Seq};
+use crate::path::{DeviceKey, DeviceSet, Listing, SealedNotice};
 use crate::wire::{Header, SealedEnvelope};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -75,7 +75,33 @@ pub enum CryptoError {
     /// Not sealed to this device, or altered in transit.
     Rejected,
     Malformed,
+    /// The served revocation list is older than one already seen for the account: what a
+    /// server hiding a revocation serves.
+    StaleRevocations {
+        kept: u64,
+        served: u64,
+    },
+    /// The served revocation list does not parse, or is not signed by the account's identity.
+    RevocationsUnverified,
 }
+
+/// Why a listed device is not sealed to. The sender's judgement, never the server's.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Unverified {
+    /// Its account's identity is not pinned here.
+    Unpinned,
+    /// Its certificate is not the account identity's, or names another device.
+    Certificate,
+    /// Its certified device key did not sign its published mailbox key.
+    MailboxKey,
+    /// The account's revocation list revokes it.
+    Revoked,
+    /// Its published key does not parse.
+    Malformed,
+}
+
+/// Per listed device, in the listing's order: sealed to, or why not.
+pub type Admission = Result<(), Unverified>;
 
 /// Per device, never shared: ratchets and this device's long-term key.
 pub trait DeviceCrypto {
@@ -91,4 +117,8 @@ pub trait DeviceCrypto {
     fn open(&mut self, env: &SealedEnvelope) -> Result<Vec<u8>, CryptoError>;
     /// Open a notice sealed to this device; the bytes are an encoded `Notice`.
     fn open_notice(&mut self, notice: &SealedNotice) -> Result<Vec<u8>, CryptoError>;
+    /// Which of `cid`'s listed devices may be sealed to, one `Admission` per entry. The served
+    /// list is judged first: one older than the newest seen for `cid`, or one that does not
+    /// verify, refuses the whole listing; a newer one becomes the newest seen.
+    fn admit(&mut self, cid: Cid, listing: &Listing) -> Result<Vec<Admission>, CryptoError>;
 }

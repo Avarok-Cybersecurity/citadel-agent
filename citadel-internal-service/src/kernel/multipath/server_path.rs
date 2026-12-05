@@ -13,7 +13,7 @@
 
 use super::rate_limited::{RateLimitBackoff, Sleeper};
 use citadel_multipath::path::{
-    Batch, Deposit, DeviceKey, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox,
+    Batch, Deposit, DeviceKey, Directory, ForwardOutcome, Forwarder, Listing, Mailbox,
 };
 use citadel_multipath::server::{Answer, Conversation, Expired, Op, Refusal, ServerFrame};
 use citadel_multipath::wire::SealedEnvelope;
@@ -194,9 +194,12 @@ impl<L: FrameLink, Z: Sleeper> Forwarder for C2sServerPath<L, Z> {
 impl<L: FrameLink, Z: Sleeper> Directory for C2sServerPath<L, Z> {
     type Error = C2sError<L::Error>;
 
-    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, C2sError<L::Error>> {
+    async fn devices(&mut self, cid: Cid) -> Result<Listing, C2sError<L::Error>> {
         match self.call(Op::Devices { cid }).await? {
-            Answer::Devices(set) => Ok(set),
+            Answer::Devices(devices, revocations) => Ok(Listing {
+                devices,
+                revocations,
+            }),
             other => Err(unexpected(&other)),
         }
     }

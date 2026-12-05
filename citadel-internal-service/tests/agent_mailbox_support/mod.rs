@@ -3,8 +3,9 @@
 //! sends them.
 
 use crate::identity::p2p::End;
-use crate::identity::spawn_identity_agent_with;
+use crate::identity::{open, signed_in, spawn_identity_agent_with};
 use crate::mailbox_support::{service, MailboxKernel, Svc};
+use crate::pairing::sign_in;
 use crate::support::expect;
 use citadel_internal_service::kernel::p2p_kex::{KexStores, MemoryPeerKeyStore, PeerKeyStore};
 use citadel_internal_service::AGENT_MESSENGER;
@@ -203,4 +204,32 @@ pub fn devices_of(sent: &MailboxSent) -> Vec<MailboxDevice> {
         sent.deliveries.iter().map(|d| d.device.clone()).collect();
     devices.sort();
     devices
+}
+
+pub async fn end_at(agent: std::net::SocketAddr) -> Result<End, Box<dyn Error>> {
+    let (sink, stream) = open(agent).await?;
+    Ok(End {
+        sink,
+        stream,
+        cid: 0,
+    })
+}
+
+pub async fn sign_in_as(
+    end: &mut End,
+    server: &str,
+    password: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let request = sign_in(server, "alice", password);
+    let InternalServiceRequest::Connect { request_id, .. } = &request else {
+        unreachable!()
+    };
+    let request_id = *request_id;
+    common::send(&mut end.sink, request).await?;
+    end.cid = signed_in(&mut end.stream, request_id).await??.cid;
+    Ok(())
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

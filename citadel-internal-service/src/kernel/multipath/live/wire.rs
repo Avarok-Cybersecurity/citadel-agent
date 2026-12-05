@@ -4,11 +4,12 @@
 use citadel_internal_service_types::{
     InternalServiceResponse, MailboxCommitted, MailboxDelivery, MailboxDevice, MailboxFailure,
     MailboxItem, MailboxOutcome, MailboxPosition, MailboxReceipt, MailboxRefusal, MailboxSent,
-    MailboxState, MailboxTaken,
+    MailboxSkipped, MailboxState, MailboxTaken, MailboxUnverified,
 };
 use citadel_multipath::inbox::Received;
 use citadel_multipath::messenger::{Inbound, Outcome, Report, SendError};
 use citadel_multipath::outbox::OutboxRefusal;
+use citadel_multipath::state::{CryptoError, Unverified};
 use citadel_multipath::{Cid, DeviceId, MessageId, Seq};
 use uuid::Uuid;
 
@@ -77,6 +78,21 @@ fn outcome(outcome: Outcome) -> MailboxOutcome {
     }
 }
 
+fn skipped(list: Vec<(DeviceId, Unverified)>) -> Vec<MailboxSkipped> {
+    list.into_iter()
+        .map(|(device, why)| MailboxSkipped {
+            device: to_wire_device(device),
+            reason: match why {
+                Unverified::Unpinned => MailboxUnverified::Unpinned,
+                Unverified::Certificate => MailboxUnverified::Certificate,
+                Unverified::MailboxKey => MailboxUnverified::MailboxKey,
+                Unverified::Revoked => MailboxUnverified::Revoked,
+                Unverified::Malformed => MailboxUnverified::Malformed,
+            },
+        })
+        .collect()
+}
+
 fn report(cid: u64, request_id: Uuid, report: Report) -> InternalServiceResponse {
     InternalServiceResponse::MailboxSent(MailboxSent {
         cid,
@@ -89,6 +105,7 @@ fn report(cid: u64, request_id: Uuid, report: Report) -> InternalServiceResponse
                 outcome: outcome(o),
             })
             .collect(),
+        skipped: skipped(report.skipped),
         request_id: Some(request_id),
     })
 }
@@ -107,6 +124,16 @@ pub(crate) fn sent(
     let refusal = match err {
         SendError::NoDirectory(to) => MailboxRefusal::NoDirectory { cid: to.0 },
         SendError::NoDevices(to) => MailboxRefusal::NoDevices { cid: to.0 },
+        SendError::NoVerifiedDevices { cid, skipped: list } => MailboxRefusal::NoVerifiedDevices {
+            cid: cid.0,
+            skipped: skipped(list),
+        },
+        SendError::Crypto(CryptoError::StaleRevocations { kept, served }) => {
+            MailboxRefusal::StaleRevocations { kept, served }
+        }
+        SendError::Crypto(CryptoError::RevocationsUnverified) => {
+            MailboxRefusal::RevocationsUnverified
+        }
         SendError::NoRecipients => MailboxRefusal::NoRecipients,
         SendError::TooManyRecipients { devices, cap } => MailboxRefusal::TooManyRecipients {
             devices: devices as u64,
@@ -175,50 +202,5 @@ pub(crate) fn state(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_device_crosses_the_wire_and_back_and_a_bad_id_is_refused() {
-        let device = DeviceId {
-            cid: Cid(7),
-            device: [0xab; 16],
-        };
-        let wire = to_wire_device(device);
-        assert_eq!(wire.device_hex, "ab".repeat(16));
-        assert_eq!(device_of_wire(&wire), Ok(device));
-        for bad in ["AB".repeat(16), "ab".repeat(15), "zz".repeat(16)] {
-            let wire = MailboxDevice {
-                cid: 7,
-                device_hex: bad,
-            };
-            assert!(device_of_wire(&wire).is_err());
-        }
-    }
-
-    #[test]
-    fn each_refusal_is_typed() {
-        let id = Uuid::nil();
-        let cases = [
-            (SendError::NoRecipients, MailboxRefusal::NoRecipients),
-            (
-                SendError::TooManyRecipients { devices: 9, cap: 8 },
-                MailboxRefusal::TooManyRecipients { devices: 9, cap: 8 },
-            ),
-            (
-                SendError::Outbox(OutboxRefusal::BytesFull { cap: 5 }),
-                MailboxRefusal::OutboxBytesFull { cap: 5 },
-            ),
-            (
-                SendError::NoDevices(Cid(3)),
-                MailboxRefusal::NoDevices { cid: 3 },
-            ),
-        ];
-        for (err, want) in cases {
-            match sent(1, id, Err(err)) {
-                InternalServiceResponse::MailboxFailure(f) => assert_eq!(f.refusal, want),
-                other => panic!("{other:?}"),
-            }
-        }
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

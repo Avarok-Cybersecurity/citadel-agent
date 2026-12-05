@@ -4,17 +4,16 @@
 //!
 //! - Bob's one send is deposited for each of Alice's devices, and each takes it once.
 //!   Control: make `MailboxKernel` build every session's device from `[0; 16]` → both devices
-//!   publish into one box, the phone's key replaces the laptop's, and Bob's send is refused
-//!   (`Crypto`).
+//!   publish into one box, the phone's key replaces the laptop's, and Bob's send is refused: no
+//!   listed device verifies (`NoVerifiedDevices`, `Certificate`).
 //! - Bob's agent dies after the send. Restarted on the same store, it still holds both copies and
 //!   retries them, and once both are kept and acknowledged, nothing arrives a second time.
 //!   Control: open the session's outbox on an in-process `MemoryKv` (live/session.rs) → nothing
 //!   is pending after the restart.
-//! - Once the laptop revokes the phone, the phone's box is gone and Bob's next send reaches the
-//!   laptop alone.
-//!   Control: make `MailboxKernel` ignore `DevicesRevoked` → the phone is still sent a copy. The
-//!   sender trusts the server's list here: Bob's pinned revocations of Alice change only on a
-//!   key exchange with her, and none happens after the revocation.
+//! - Once the laptop revokes the phone, the phone's box is gone. A server that lists the phone
+//!   anyway gets no copy sealed to it: Bob checks the revocation list the server serves with the
+//!   listing, and the send names the phone as skipped, revoked.
+//!   Control: have `PublishedLists` serve no list → the phone is sent a copy.
 
 #[allow(dead_code)]
 #[path = "agent_mailbox_support/mod.rs"]
@@ -33,7 +32,9 @@ mod support;
 
 use agent_mailbox::*;
 use citadel_internal_service_test_common as common;
-use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};
+use citadel_internal_service_types::{
+    InternalServiceRequest, InternalServiceResponse, MailboxSkipped, MailboxUnverified,
+};
 use citadel_multipath::server::MailboxStore;
 use citadel_multipath::Cid;
 use identity::p2p::*;
@@ -42,30 +43,6 @@ use pairing::*;
 use std::error::Error;
 use std::time::Duration;
 use uuid::Uuid;
-
-async fn end_at(agent: std::net::SocketAddr) -> Result<End, Box<dyn Error>> {
-    let (sink, stream) = open(agent).await?;
-    Ok(End {
-        sink,
-        stream,
-        cid: 0,
-    })
-}
-
-async fn sign_in_as(
-    end: &mut End,
-    server: &str,
-    password: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
-    let request = sign_in(server, "alice", password);
-    let InternalServiceRequest::Connect { request_id, .. } = &request else {
-        unreachable!()
-    };
-    let request_id = *request_id;
-    common::send(&mut end.sink, request).await?;
-    end.cid = signed_in(&mut end.stream, request_id).await??.cid;
-    Ok(())
-}
 
 /// `end` takes Bob's one message, once, and keeps it.
 async fn takes_once(end: &mut End, id_hex: &str) -> Result<(), Box<dyn Error>> {
@@ -196,7 +173,18 @@ async fn every_device_takes_bobs_deposit_once_across_a_crash_and_a_revoked_one_g
     let again = take(&mut laptop).await?.map_err(|f| format!("{f:?}"))?;
     assert!(again.items.is_empty(), "delivered twice: {again:?}");
 
-    // The laptop revokes the phone: its box goes, and Bob's next send reaches the laptop alone.
+    // What the server lists for the phone, for a server that keeps listing it after the revocation.
+    let listed = svc
+        .store
+        .devices(Cid(laptop.cid))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let phone_listing = listed
+        .into_iter()
+        .find(|(d, _)| hex(&d.device) == phone_device.device_hex)
+        .ok_or("the phone is not listed")?;
+
+    // The laptop revokes the phone, and the server drops its box.
     let revoke = InternalServiceRequest::RevokeAccountDevice {
         request_id: Uuid::new_v4(),
         cid: laptop.cid,
@@ -208,23 +196,33 @@ async fn every_device_takes_bobs_deposit_once_across_a_crash_and_a_revoked_one_g
     })
     .await??;
     assert!(revoked.published, "{:?}", revoked.not_published);
+    let mut dropped = false;
     for _ in 0..40 {
-        if svc
-            .store
-            .devices(Cid(laptop.cid))
-            .await
-            .map_err(|e| format!("{e:?}"))?
-            .len()
-            == 1
-        {
+        let left = svc.store.devices(Cid(laptop.cid)).await;
+        if left.map_err(|e| format!("{e:?}"))?.len() == 1 {
+            dropped = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    assert!(dropped, "the server kept the revoked phone's box");
+
+    // A server that lists the revoked phone anyway: Bob checks the list it serves, seals no copy
+    // to the phone, and says why.
+    let (phone_id, phone_key) = phone_listing;
+    svc.store
+        .publish(phone_id, phone_key)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     let sent = send(&mut bob, vec![laptop.cid], b"two")
         .await?
         .map_err(|f| format!("{f:?}"))?;
     assert_eq!(devices_of(&sent), vec![laptop_device]);
+    let revoked_phone = MailboxSkipped {
+        device: phone_device,
+        reason: MailboxUnverified::Revoked,
+    };
+    assert_eq!(sent.skipped, vec![revoked_phone]);
     let taken = take_until(&mut laptop, |t| !t.items.is_empty()).await?;
     assert_eq!(taken.items[0].body, b"two".to_vec());
     Ok(())

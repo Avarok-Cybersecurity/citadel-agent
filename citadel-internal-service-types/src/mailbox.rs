@@ -42,6 +42,32 @@ pub struct MailboxDelivery {
     pub outcome: MailboxOutcome,
 }
 
+/// Why no copy was sealed to a device the server listed. The sender's own check, under the
+/// account's pinned identity and its newest revocation list.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub enum MailboxUnverified {
+    /// The account's identity is not pinned on this device.
+    Unpinned,
+    /// Its certificate is not the account identity's, or names another device.
+    Certificate,
+    /// Its certified device key did not sign its published mailbox key.
+    MailboxKey,
+    /// The account revoked it.
+    Revoked,
+    /// Its published key does not parse.
+    Malformed,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export))]
+pub struct MailboxSkipped {
+    pub device: MailboxDevice,
+    pub reason: MailboxUnverified,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[cfg_attr(feature = "typescript", ts(export))]
@@ -51,6 +77,8 @@ pub struct MailboxSent {
     /// The message's id, the same for every copy.
     pub id_hex: String,
     pub deliveries: Vec<MailboxDelivery>,
+    /// Listed devices that were sent nothing, and why.
+    pub skipped: Vec<MailboxSkipped>,
     pub request_id: Option<Uuid>,
 }
 
@@ -144,6 +172,22 @@ pub enum MailboxRefusal {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
     },
+    /// An account lists devices, but none verifies under its pinned identity.
+    NoVerifiedDevices {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        skipped: Vec<MailboxSkipped>,
+    },
+    /// The server served a revocation list older than one this device already saw for the
+    /// account: it may be hiding a revocation.
+    StaleRevocations {
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        kept: u64,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        served: u64,
+    },
+    /// The server served a revocation list the account's identity did not sign.
+    RevocationsUnverified,
     NoRecipients,
     TooManyRecipients {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]

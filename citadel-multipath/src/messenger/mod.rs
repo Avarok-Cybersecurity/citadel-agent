@@ -8,6 +8,7 @@
 mod ack;
 mod dispatch;
 mod notice;
+mod outcome;
 mod recv;
 mod send;
 mod tick;
@@ -20,7 +21,7 @@ pub use tick::Event;
 use crate::ids::{Cid, Cursor, DeviceId, Instant, MessageId, Seq};
 use crate::inbox::Inbox;
 use crate::outbox::{Outbox, OutboxStore, RetryPolicy};
-use crate::path::{DeviceSet, PeerPath};
+use crate::path::{Listing, PeerPath};
 use crate::state::{Account, AccountState, DeviceCrypto, StateError, Versioned};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -72,7 +73,7 @@ pub struct Messenger<S, P, A, C, K, O> {
     store: O,
     outbox: Outbox,
     inbox: Inbox,
-    directory: BTreeMap<Cid, DeviceSet>,
+    directory: BTreeMap<Cid, Listing>,
     /// Mailbox items taken but not yet acked to the server, and what each waits on.
     taken: BTreeMap<Cursor, Waits>,
     mailbox_acked: Cursor,

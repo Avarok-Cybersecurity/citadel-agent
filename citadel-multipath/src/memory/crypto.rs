@@ -7,9 +7,9 @@
 //! routing bug that delivers to the wrong device or a relay that rewrites a seq
 //! still fails. It is not cryptography and must never seal real traffic.
 
-use crate::ids::DeviceId;
-use crate::path::{DeviceKey, SealedNotice};
-use crate::state::{CryptoError, DeviceCrypto};
+use crate::ids::{Cid, DeviceId};
+use crate::path::{DeviceKey, Listing, SealedNotice};
+use crate::state::{Admission, CryptoError, DeviceCrypto, Unverified};
 use crate::wire::{Header, SealedEnvelope};
 use alloc::vec::Vec;
 
@@ -89,5 +89,19 @@ impl DeviceCrypto for MemCrypto {
             return Err(CryptoError::Rejected);
         }
         Ok(plain.to_vec())
+    }
+
+    /// The double's identity check: a device is admitted only under its own key (`key_of`), so a
+    /// key the server substituted is skipped. Served lists are not judged here.
+    fn admit(&mut self, _: Cid, listing: &Listing) -> Result<Vec<Admission>, CryptoError> {
+        Ok(listing
+            .devices
+            .0
+            .iter()
+            .map(|e| match e.key == key_of(e.device) {
+                true => Ok(()),
+                false => Err(Unverified::MailboxKey),
+            })
+            .collect())
     }
 }

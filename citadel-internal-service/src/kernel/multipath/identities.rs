@@ -43,6 +43,16 @@ impl KnownIdentities for PinnedIdentities {
         let key = self.pins.pinned(self.me, cid.0)?;
         Some((key, self.pins.revocations(self.me, cid.0)))
     }
+
+    /// A peer's list is kept with its pin, and saved with the book. This account's own is held
+    /// for the messenger's life: its standing is changed only by the account's own devices.
+    fn observe(&mut self, cid: Cid, list: &RevocationList) {
+        if cid.0 == self.me {
+            self.own.1 = Some(list.clone());
+        } else {
+            let _changed = self.pins.observe_revocations(self.me, cid.0, list);
+        }
+    }
 }
 
 /// Seal randomness from the OS. A device with no randomness cannot seal: that is a panic in

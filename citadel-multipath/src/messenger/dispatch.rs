@@ -5,9 +5,7 @@ use super::{Clock, Entropy, Messenger};
 use crate::ids::{Cid, DeviceId, Seq, Ttl};
 use crate::link::{FrameLink, LinkError, LinkHealth};
 use crate::outbox::OutboxStore;
-use crate::path::{
-    DeviceEntry, DeviceSet, Directory, ForwardOutcome, Forwarder, Mailbox, PeerPath,
-};
+use crate::path::{DeviceEntry, Directory, ForwardOutcome, Forwarder, Listing, Mailbox, PeerPath};
 use crate::plan::{plan, Plan, Presence};
 use crate::state::{AccountState, DeviceCrypto};
 use crate::wire::SealedEnvelope;
@@ -21,16 +19,12 @@ where
     K: Clock + Entropy,
     O: OutboxStore,
 {
-    /// The devices of `cid`, from the cache, asking the server only when the
-    /// cache has none. Cache-first keeps the direct path free of a server
-    /// round trip; stale presence is harmless, because an envelope forwarded
-    /// to a device that went offline is stored by the server (M5) and a
-    /// deposit for one that came online is still taken.
-    pub(super) async fn directory(&mut self, cid: Cid) -> Option<&DeviceSet> {
-        if !self.directory.contains_key(&cid) {
-            self.refresh_directory(cid).await;
-        }
-        self.directory.get(&cid)
+    /// The devices of `cid` as the server lists them now, with the revocation list it holds;
+    /// the cached listing only while the server cannot be asked. A send judges these, so a
+    /// device revoked or added since the cache filled is seen at once.
+    pub(super) async fn fresh_listing(&mut self, cid: Cid) -> Option<Listing> {
+        self.refresh_directory(cid).await;
+        self.directory.get(&cid).cloned()
     }
 
     /// Ask the server for `cid`'s devices now, if it is reachable.
@@ -59,6 +53,7 @@ where
     pub(super) fn entry_for(&self, device: DeviceId) -> Option<&DeviceEntry> {
         self.directory
             .get(&device.cid)?
+            .devices
             .0
             .iter()
             .find(|e| e.device == device)

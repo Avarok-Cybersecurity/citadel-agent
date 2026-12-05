@@ -238,3 +238,6 @@ impl PeerKeyPins {
         Ok(accepted)
     }
 }
+
+#[path = "pins_revocations.rs"]
+mod revocations;

@@ -7,9 +7,10 @@
 //! the sender account's identity, for the device the header names, not revoked, and its
 //! signature over the header and the plaintext. Pure: keys, identities and randomness come in.
 
+use super::admission;
 use citadel_kem_seal::{Scheme, SEAL_RANDOM_LEN};
-use citadel_multipath::path::{DeviceKey, SealedNotice};
-use citadel_multipath::state::{CryptoError, DeviceCrypto};
+use citadel_multipath::path::{DeviceKey, Listing, SealedNotice};
+use citadel_multipath::state::{Admission, CryptoError, DeviceCrypto, Unverified};
 use citadel_multipath::wire::{Header, SealedEnvelope};
 use citadel_multipath::{Cid, DeviceId};
 use citadel_sdk::prelude::device_cert::{
@@ -34,6 +35,9 @@ const ITEM_SIGNATURE_DOMAIN: &[u8] = b"citadel-mailbox-item-signature-v1";
 /// The identity key each account pinned here, and its newest verified revocation list.
 pub(crate) trait KnownIdentities {
     fn identity(&self, cid: Cid) -> Option<(Vec<u8>, Option<RevocationList>)>;
+    /// `list`, verified under `cid`'s identity and newer than the one held, becomes the newest:
+    /// a server can no longer hide it by serving an older one.
+    fn observe(&mut self, cid: Cid, list: &RevocationList);
 }
 
 /// 32 fresh random bytes per seal, from the OS in production.
@@ -155,6 +159,23 @@ impl<I: KnownIdentities, R: SealRandomness> DeviceCrypto for SealedDeviceCrypto<
         Ok(item.plain)
     }
 
+    /// Judged by `admission`: the newest list seen for `cid` is kept, and each entry's key is
+    /// checked under `cid`'s identity and that list. An unpinned account admits nothing.
+    fn admit(&mut self, cid: Cid, listing: &Listing) -> Result<Vec<Admission>, CryptoError> {
+        let entries = &listing.devices.0;
+        let Some((identity, kept)) = self.identities.identity(cid) else {
+            return Ok(entries.iter().map(|_| Err(Unverified::Unpinned)).collect());
+        };
+        let (list, newer) = admission::newest(&identity, kept, listing.revocations.as_ref())?;
+        if let (true, Some(list)) = (newer, &list) {
+            self.identities.observe(cid, list);
+        }
+        Ok(entries
+            .iter()
+            .map(|entry| admission::judge(cid, &identity, list.as_ref(), entry))
+            .collect())
+    }
+
     /// A notice the server sealed to this device's mailbox key (the service worker's wake
     /// notices are sealed to its wake key instead, and never reach the agent).
     fn open_notice(&mut self, notice: &SealedNotice) -> Result<Vec<u8>, CryptoError> {
@@ -167,3 +188,7 @@ impl<I: KnownIdentities, R: SealRandomness> DeviceCrypto for SealedDeviceCrypto<
 #[cfg(test)]
 #[path = "device_crypto_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "device_crypto_admit_tests.rs"]
+mod admit_tests;

@@ -127,8 +127,8 @@ async fn every_server_operation_is_answered_by_the_server() {
         bob.publish(key_of(dev(2))).await.expect("published");
         let mut alice = connect(&server, dev(1));
         let set = alice.devices(Cid(2)).await.expect("directory");
-        assert_eq!(set.0.len(), 1);
-        assert_eq!(set.0[0].key, key_of(dev(2)));
+        assert_eq!(set.devices.0.len(), 1);
+        assert_eq!(set.devices.0[0].key, key_of(dev(2)));
         drop(bob);
         tokio::task::yield_now().await;
         let env = sealed(dev(1), dev(2), 1);

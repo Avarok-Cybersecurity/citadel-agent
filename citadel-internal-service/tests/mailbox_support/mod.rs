@@ -5,7 +5,7 @@ use citadel_internal_service::kernel::multipath::{
     C2sServerPath, ChannelLink, HealthProbe, IoSleeper, RateLimitBackoff, SystemClock,
 };
 use citadel_internal_service_test_common as common;
-use citadel_multipath::memory::AnyKey;
+mod published;
 use citadel_multipath::server::{
     MailboxLimits, NoDepositNotifier, Quota, Router, Service, SharedMailbox,
 };
@@ -14,6 +14,7 @@ use citadel_sdk::prefabs::client::single_connection::SingleClientServerConnectio
 use citadel_sdk::prefabs::client::DefaultServerConnectionSettingsBuilder;
 use citadel_sdk::prelude::*;
 use futures::StreamExt;
+pub use published::PublishedLists;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
@@ -32,7 +33,7 @@ impl Router for Sessions {
     }
 }
 
-pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock, AnyKey>;
+pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock, PublishedLists>;
 
 /// Test values: a day's TTL as the product uses, caps far above this test.
 pub fn service() -> Arc<Svc> {
@@ -46,9 +47,7 @@ pub fn service() -> Arc<Svc> {
         store: SharedMailbox::new(quota),
         router: Sessions::default(),
         notifier: NoDepositNotifier,
-        // Delivery is on trial here, not whose key it is: the server's key check is
-        // citadel-multipath's server_publish and the SDK's PublishedMailboxKey tests.
-        verifier: AnyKey,
+        verifier: PublishedLists::default(),
         clock: SystemClock,
         limits: MailboxLimits {
             max_ttl_ms: 86_400_000,
@@ -65,7 +64,8 @@ pub struct MailboxKernel(pub Arc<Svc>);
 
 #[async_trait]
 impl NetKernel<StackedRatchet> for MailboxKernel {
-    fn load_remote(&mut self, _: NodeRemote<StackedRatchet>) -> Result<(), NetworkError> {
+    fn load_remote(&mut self, remote: NodeRemote<StackedRatchet>) -> Result<(), NetworkError> {
+        let _first = self.0.verifier.0.set(remote.account_manager().clone());
         Ok(())
     }
     async fn on_start(&self) -> Result<(), NetworkError> {

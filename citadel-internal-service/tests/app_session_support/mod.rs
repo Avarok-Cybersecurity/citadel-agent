@@ -84,13 +84,15 @@ fn answer(
 }
 
 /// A server on `listener`, signing as `domain` and dialled at `dial`, granting `grants` to every
-/// install that asks.
+/// install that asks. One that `holds_sessions` keeps a dropped session for its client's heal
+/// (managed links); one that does not leaves the agent to sign its app session in again.
 pub fn spawn_node(
     listener: std::net::TcpListener,
     domain: String,
     dial: String,
     seed: [u8; 32],
     grants: Vec<String>,
+    holds_sessions: bool,
 ) -> Result<Node, Box<dyn Error>> {
     let canonical = canonical_domain(&domain)?;
     let accepted = Arc::new(Mutex::new(Vec::new()));
@@ -121,6 +123,9 @@ pub fn spawn_node(
             let mut misc = common::pq::pq_server_misc();
             misc.credential_requirements.max_username_length = u8::MAX;
             builder.with_server_misc_settings(misc);
+            if !holds_sessions {
+                builder.with_link_manager(LinkManagerMode::Legacy);
+            }
         },
     );
     tokio::spawn(async move {
@@ -138,11 +143,12 @@ pub fn spawn_node(
 pub async fn spawn_direct(seed: [u8; 32], grants: Vec<String>) -> Result<Node, Box<dyn Error>> {
     let listener = std::net::TcpListener::bind(first_localhost().await?)?;
     let named = format!("localhost:{}", listener.local_addr()?.port());
-    spawn_node(listener, named.clone(), named, seed, grants)
+    spawn_node(listener, named.clone(), named, seed, grants, true)
 }
 
 /// A server named `domain`, reached only through a front at `localhost:<port>` whose `cut`
-/// resets every live link at once.
+/// resets every live link at once. It holds no dropped session, so a cut is answered by the
+/// agent's own reconnect of the app session.
 pub async fn spawn_behind_front(
     seed: [u8; 32],
     domain: &str,
@@ -151,7 +157,7 @@ pub async fn spawn_behind_front(
     let dial = format!("localhost:{}", front.local_addr()?.port());
     let listener = std::net::TcpListener::bind(first_localhost().await?)?;
     let upstream = listener.local_addr()?;
-    let node = spawn_node(listener, domain.to_string(), dial, seed, Vec::new())?;
+    let node = spawn_node(listener, domain.to_string(), dial, seed, Vec::new(), false)?;
     let (cut, _) = watch::channel(0u64);
     let cuts = cut.clone();
     tokio::spawn(async move {

@@ -27,7 +27,7 @@ use citadel_sdk::prelude::*;
 use reconnect::{connect, next_link_event, Proxy};
 use std::error::Error;
 use std::time::Duration;
-use support::{expect, open, register, spawn_agent_with, temp_store, username, Stream};
+use support::{expect, open, register, spawn_agent_healing_once, temp_store, username, Stream};
 use uuid::Uuid;
 
 /// Gives up seconds after the drop, where the agent's waits ten minutes.
@@ -42,11 +42,11 @@ const QUICK: ReconnectPolicy = ReconnectPolicy {
 #[tokio::test]
 async fn a_give_up_with_no_ui_attached_is_reported_to_the_next_one() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
-    let (agent, _node) = spawn_agent_with(&store, QUICK).await?;
+    let (agent, _node) = spawn_agent_healing_once(&store, QUICK).await?;
     let name = username();
     let cid = {
         let (mut sink, mut stream) = open(agent).await?;

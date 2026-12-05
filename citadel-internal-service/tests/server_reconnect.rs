@@ -15,13 +15,16 @@ mod reconnect;
 #[path = "server_host_support/mod.rs"]
 mod support;
 
+use citadel_internal_service::SERVER_RECONNECT;
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::InternalServiceResponse;
 use citadel_sdk::prelude::*;
 use reconnect::{connect, disconnect, link_events, list_peers, next_link_event, Proxy};
 use std::error::Error;
 use std::time::Duration;
-use support::{open, register, session, spawn_agent, temp_store, username};
+use support::{
+    open, register, session, spawn_agent, spawn_agent_healing_once, temp_store, username,
+};
 
 /// Longer than the first two waits and an attempt, so a reconnect that should not
 /// happen would have been reported inside it.
@@ -30,7 +33,7 @@ const QUIET: Duration = Duration::from_secs(5);
 #[tokio::test]
 async fn a_dropped_link_comes_back_under_the_same_cid() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
@@ -66,7 +69,7 @@ async fn a_dropped_link_comes_back_under_the_same_cid() -> Result<(), Box<dyn Er
 #[tokio::test]
 async fn a_user_disconnect_is_not_reconnected() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
@@ -103,11 +106,11 @@ async fn a_user_disconnect_is_not_reconnected() -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn a_user_disconnect_while_reconnecting_ends_it() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
-    let (agent, _node) = spawn_agent(&store).await?;
+    let (agent, _node) = spawn_agent_healing_once(&store, SERVER_RECONNECT).await?;
     let (mut sink, mut stream) = open(agent).await?;
     let name = username();
     let cid = register(&mut sink, &mut stream, &proxy.addr.to_string(), &name).await??;
@@ -149,11 +152,11 @@ async fn a_user_disconnect_while_reconnecting_ends_it() -> Result<(), Box<dyn Er
 #[tokio::test]
 async fn a_login_while_reconnecting_waits_for_the_same_session() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
-    let (agent, _node) = spawn_agent(&store).await?;
+    let (agent, _node) = spawn_agent_healing_once(&store, SERVER_RECONNECT).await?;
     let (mut sink, mut stream) = open(agent).await?;
     let name = username();
     let cid = register(&mut sink, &mut stream, &proxy.addr.to_string(), &name).await??;

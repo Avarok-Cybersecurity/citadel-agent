@@ -17,7 +17,7 @@ use citadel_internal_service_types::{
 use citadel_sdk::prelude::*;
 use reconnect::Proxy;
 use std::error::Error;
-use support::{expect, open, register, spawn_agent, temp_store, username};
+use support::{expect, open, register, spawn_agent_healing_once, temp_store, username};
 
 /// An attempt as the windows heard it: its number, the state, why, and the wait to the next.
 type Told = (
@@ -38,11 +38,11 @@ fn wait_ms(attempt: u32) -> Option<u32> {
 #[tokio::test]
 async fn each_failed_attempt_is_told_with_its_wait_then_the_return() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let store = temp_store();
-    let (agent, _node) = spawn_agent(&store).await?;
+    let (agent, _node) = spawn_agent_healing_once(&store, SERVER_RECONNECT).await?;
     let (mut sink, mut stream) = open(agent).await?;
     let cid = register(&mut sink, &mut stream, &proxy.addr.to_string(), &username()).await??;
 

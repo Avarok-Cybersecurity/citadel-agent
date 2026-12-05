@@ -4,6 +4,8 @@
 //! shared by every workspace, so `GetAccountInformation` and `GetSessions` carry the typed
 //! `host[:port]` as `server_host`, recorded at registration and kept across agent restarts.
 
+// Shared with the reconnect tests, which use helpers this file does not.
+#[allow(dead_code)]
 #[path = "server_host_support/mod.rs"]
 mod support;
 

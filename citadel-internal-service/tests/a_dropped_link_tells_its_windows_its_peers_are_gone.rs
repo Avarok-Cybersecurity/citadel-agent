@@ -26,7 +26,7 @@ use std::error::Error;
 #[tokio::test]
 async fn a_dropped_link_tells_its_windows_its_peers_are_gone() -> Result<(), Box<dyn Error>> {
     common::setup_log();
-    let (server, server_addr) = common::server_info_skip_cert_verification::<StackedRatchet>();
+    let (server, server_addr) = common::server_info_holding_no_session::<StackedRatchet>();
     tokio::spawn(server);
     let proxy = Proxy::start(server_addr).await?;
     let (_, (mut tx_a, mut rx_a, cid_a), (mut tx_b, mut rx_b, cid_b)) =

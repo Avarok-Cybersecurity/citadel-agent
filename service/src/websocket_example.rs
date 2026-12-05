@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // An example server on this machine: the SDK's limits for a localhost server.
         .with_server_limits(citadel_sdk::test_common::localhost_server_limits())
         .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)
-        .with_link_manager(LinkManagerMode::Legacy)
+        .with_link_manager(LinkManagerMode::production()?)
         .with_insecure_skip_cert_verification()
         .with_underlying_protocol(ServerMode::OrderedReliable(
             NativeOrderedReliableConfig::from_std_listener(server_listener)?,
@@ -82,7 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_node_type(NodeType::Peer)
         .with_backend(BackendType::InMemory)
         .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)
-        .with_link_manager(LinkManagerMode::Legacy)
+        .with_link_manager(LinkManagerMode::production()?)
         .with_revfs_key_source(revfs_keys)
         .with_p2p_kex_identity(kex_identity)
         .with_insecure_skip_cert_verification()

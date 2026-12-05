@@ -32,6 +32,9 @@ pub const RP_ID: &str = "localhost";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Server {
     PostQuantum,
+    /// As `PostQuantum`, holding no session whose link drops (`server_info_holding_no_session`):
+    /// a dropped session is signed in again by the agent's reconnect.
+    PostQuantumHoldingNoSession,
 }
 
 /// Spawns the server and returns where it listens.
@@ -88,7 +91,7 @@ pub fn pq_server_misc() -> ServerMiscSettings {
     }
 }
 
-fn spawn(_kind: Server, admission: Option<Arc<dyn AdmissionPolicy>>) -> SocketAddr {
+fn spawn(kind: Server, admission: Option<Arc<dyn AdmissionPolicy>>) -> SocketAddr {
     let (node, addr) = server_test_node_skip_cert_verification(
         EmptyKernel::<StackedRatchet>::default(),
         |builder| {
@@ -101,6 +104,9 @@ fn spawn(_kind: Server, admission: Option<Arc<dyn AdmissionPolicy>>) -> SocketAd
                     lanes: 0,
                     ..Default::default()
                 });
+            if kind == Server::PostQuantumHoldingNoSession {
+                let _ = builder.with_link_manager(LinkManagerMode::Legacy);
+            }
         },
     );
     drop(tokio::spawn(node));

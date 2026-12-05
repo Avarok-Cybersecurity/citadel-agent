@@ -34,8 +34,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_owner_whose_server_link_is_cut_keeps_its_group() -> Result<(), Box<dyn Error>> {
+        // A server that holds no dropped session: the agent's own reconnect brings the owner back.
         let (server, server_addr) =
-            crate::common::server_info_skip_cert_verification::<StackedRatchet>();
+            crate::common::server_info_holding_no_session::<StackedRatchet>();
         drop(tokio::spawn(server));
         // Only the owner goes through the proxy, so only its link is cut.
         let proxy = Proxy::start(server_addr).await?;

@@ -12,7 +12,10 @@ const LARGEST_PUBLISHED_KEY: usize = 9851;
 /// Control: set the service's `max_key_bytes` to 9850 → the real-sized key is refused.
 #[tokio::test]
 async fn a_real_published_key_is_taken_and_one_byte_over_the_bound_is_refused() {
-    assert_eq!(MAX_KEY_BYTES, 16_384, "the bound every server is configured with");
+    assert_eq!(
+        MAX_KEY_BYTES, 16_384,
+        "the bound every server is configured with"
+    );
     local(async {
         let server = service(100);
         let mut bob = connect(&server, dev(2));

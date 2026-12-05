@@ -21,7 +21,7 @@ differing:
 | accounts | SDK layout, unchanged | SDK layout, unchanged |
 | peer pins | `peer-identity-keys/peer-identity-keys.json` | `peer-identity-keys.json` |
 | device standings | `device-standings/device-standings.json` | `device-standings.json` |
-| RE-VFS vault key | `revfs-vault/revfs-vault.key` | `revfs-vault.key` |
+| RE-VFS vault keys | `revfs-vault/revfs-vault.key` | `revfs-vault.key` |
 | identity | `identity/identity.json` | `identity.json` |
 | kept sessions | memory only (kernel/resume) | `sessions/<cid>.session` |
 | mailbox key pairs | `mailbox-keys/mailbox-keys.bin` | `mailbox-keys.bin` |
@@ -39,6 +39,13 @@ enrols (kernel/mailbox_keys). The device standings (kernel/p2p_kex/standings) mo
 the accounts: a session that signs in with no standing signs as the identity, so the standing
 has to be there first. A standby refuses a standings book it cannot read rather than store one
 the agent would refuse to start over.
+
+The vault holds keys, not one key (kernel/revfs_seed/keyring.rs): this agent's current key, then
+any adopted from the device's other agent. It moves before the accounts, and an importer adds the
+incoming keys after its own instead of refusing a different one, so two agents that each drew a
+key converge. An account's roots open under any key held; at the account's next sign-in they are
+sealed again under the current key. Old keys stay in the vault, so a crash between the two steps
+loses nothing. `HandoverRefusal::VaultDiffers` is no longer answered.
 
 ## 2. One writer at a time: the writer lease
 

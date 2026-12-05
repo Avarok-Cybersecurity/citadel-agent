@@ -12,6 +12,8 @@ use parking_lot::Mutex;
 const ALICE: AccountRecordKey = AccountRecordKey::Account { cid: 7 };
 const ALICE_SESSION: AccountRecordKey = AccountRecordKey::KeptSession { cid: 7 };
 const VAULT: AccountRecordKey = AccountRecordKey::RevfsVault;
+/// A vault the importing side cannot take (kernel_side's port refuses one that is not whole keys).
+const UNREADABLE_VAULT: &[u8] = b"unreadable vault";
 const TTL: u64 = 15_000;
 
 #[derive(Default)]
@@ -31,14 +33,8 @@ impl RecordPort for MapPort {
         bytes: Option<Vec<u8>>,
     ) -> Result<RecordDigest, Refusal> {
         self.1.lock().push(key);
-        if key == VAULT
-            && self
-                .0
-                .lock()
-                .get(&VAULT)
-                .is_some_and(|v| Some(v) != bytes.as_ref())
-        {
-            return Err((HandoverRefusal::VaultDiffers, "differs".into()));
+        if key == VAULT && bytes.as_deref() == Some(UNREADABLE_VAULT) {
+            return Err((HandoverRefusal::Store, "not whole keys".into()));
         }
         let digest = super::super::manifest::digest(bytes.as_deref());
         match bytes {
@@ -229,18 +225,18 @@ async fn a_refused_lease_writes_nothing() {
 }
 
 #[tokio::test]
-async fn the_vault_is_written_before_any_account_and_a_differing_one_stops_the_import() {
+async fn the_vault_is_written_before_any_account_and_a_refused_one_stops_the_import() {
     let (browser, browser_store) = side(InPageAgent);
     let (agent, agent_store) = side(InstalledAgent);
     put(&browser_store, ALICE, b"sealed under the browser's vault");
-    put(&browser_store, VAULT, b"browser vault");
+    put(&browser_store, VAULT, UNREADABLE_VAULT);
     put(&agent_store, VAULT, b"agent vault");
     let handed = browser.export(None, 0).await.unwrap();
     let refused = agent
         .import(handed, LeaseIntent::TakeLease { ttl_ms: TTL }, 0)
         .await
         .unwrap_err();
-    assert_eq!(refused.0, HandoverRefusal::VaultDiffers);
+    assert_eq!(refused.0, HandoverRefusal::Store);
     assert_eq!(
         *agent_store.1.lock(),
         vec![VAULT],

@@ -13,7 +13,7 @@ use crate::kernel::revfs_seed::Vault;
 use crate::kernel::CitadelWorkspaceService;
 use async_trait::async_trait;
 use citadel_internal_service_connector::io_interface::IOInterface;
-use citadel_internal_service_types::{AccountRecordKey, HandoverRefusal, LeaseHolder};
+use citadel_internal_service_types::{AccountRecordKey, LeaseHolder};
 use citadel_sdk::prelude::{Ratchet, SessionScope};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -132,15 +132,7 @@ pub(super) fn vault_port(vault: HeldVault) -> Arc<dyn RecordPort> {
             let vault = saving.clone();
             Box::pin(async move {
                 let bytes = Zeroizing::new(bytes);
-                held(&vault)?
-                    .adopt(&bytes)
-                    .await
-                    .map_err(|why| match why.as_str() {
-                        crate::kernel::revfs_seed::VAULT_DIFFERS => {
-                            (HandoverRefusal::VaultDiffers, why)
-                        }
-                        _ => (HandoverRefusal::Store, why),
-                    })
+                held(&vault)?.adopt(&bytes).await.map_err(store_error)
             })
         },
     })

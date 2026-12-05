@@ -67,9 +67,16 @@ export async function message(from, to, text, ms) {
     for (const [a, b, t] of [[from, to, text], [to, from, `${text} (reply)`]]) {
         await act(a.page, `() => ({ Message: { request_id: crypto.randomUUID(), cid: ${a.cid}n, peer_cid: ${b.cid}n,
             message: Array.from(new TextEncoder().encode(${JSON.stringify(t)})), security_level: 'Standard' } })`);
-        const got = expect(await waitFor(b.page, ['MessageNotification'], ms), 'MessageNotification', b.name, `receives "${t}"`);
+        const got = expect(await messageFrom(b.page, a.cid, ms), 'MessageNotification', b.name, `receives "${t}"`);
         await b.page.evaluate(() => window.e2e.forget('MessageNotification'));
         const body = new TextDecoder().decode(Uint8Array.from(Object.values(got.message)));
         if (body !== t) throw new Error(`${b.name} received "${body}", not "${t}"`);
     }
+}
+
+/** The first MessageNotification from `peerCid`. A workspace server sends its own too (its answers
+ * to the workspace requests a client makes on connecting), and those are not the peer's. */
+async function messageFrom(page, peerCid, ms) {
+    return page.evaluate(([peer, t]) => window.e2e.waitFor(['MessageNotification'], t, (m) => String(m.MessageNotification.peer_cid) === peer)
+        .then((m) => JSON.stringify(m, (_, v) => (typeof v === 'bigint' ? v.toString() : v))), [String(peerCid), ms]).then(JSON.parse);
 }

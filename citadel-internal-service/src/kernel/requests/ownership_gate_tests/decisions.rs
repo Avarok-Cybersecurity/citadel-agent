@@ -155,3 +155,36 @@ fn a_pulled_file_read_needs_an_owned_session() {
         ) if id == request_id
     ));
 }
+
+/// Opening a received file on this computer is for the session's own windows only.
+#[test]
+fn a_received_file_action_needs_an_owned_session() {
+    use citadel_internal_service_types::{
+        InternalServiceResponse, ReceivedFileActionFailure, ReceivedFileActionKind,
+    };
+    let request_id = Uuid::new_v4();
+    let open = InternalServiceRequest::ReceivedFileAction {
+        request_id,
+        cid: 1,
+        peer_cid: Some(2),
+        virtual_directory: "/agent/transfers/2/a.pdf".into(),
+        action: ReceivedFileActionKind::Open,
+    };
+    for caller in [Some(false), None] {
+        assert!(matches!(
+            gate_decision(&open, caller),
+            GateDecision::Refuse { .. }
+        ));
+    }
+    assert_eq!(gate_decision(&open, Some(true)), GateDecision::Proceed);
+    let answered = refusal_response(&open, Uuid::new_v4(), REFUSED).expect("answered");
+    assert!(matches!(
+        answered.response,
+        InternalServiceResponse::ReceivedFileActionFailure(ReceivedFileActionFailure {
+            request_id: Some(id),
+            cid: 1,
+            action: ReceivedFileActionKind::Open,
+            ..
+        }) if id == request_id
+    ));
+}

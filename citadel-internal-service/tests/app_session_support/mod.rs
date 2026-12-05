@@ -190,6 +190,7 @@ pub async fn spawn_agent(
         bind,
         citadel_internal_service::SERVER_RECONNECT,
         common::test_transfers(),
+        common::test_launcher(),
         common::TEST_SERVER_CERTIFICATE,
     )
     .await?

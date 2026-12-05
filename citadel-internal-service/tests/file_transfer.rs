@@ -124,6 +124,7 @@ mod tests {
             bind_address_internal_service,
             citadel_internal_service::SERVER_RECONNECT,
             crate::common::test_transfers(),
+            crate::common::test_launcher(),
             crate::common::TEST_SERVER_CERTIFICATE,
         )
         .await?;
@@ -290,6 +291,7 @@ mod tests {
             bind_address_internal_service,
             citadel_internal_service::SERVER_RECONNECT,
             crate::common::test_transfers(),
+            crate::common::test_launcher(),
             crate::common::TEST_SERVER_CERTIFICATE,
         )
         .await?;
@@ -1133,6 +1135,7 @@ mod tests {
             bind_address_internal_service,
             citadel_internal_service::SERVER_RECONNECT,
             crate::common::test_transfers(),
+            crate::common::test_launcher(),
             crate::common::TEST_SERVER_CERTIFICATE,
         )
         .await?;
@@ -1207,6 +1210,7 @@ mod tests {
             bind_address_internal_service,
             citadel_internal_service::SERVER_RECONNECT,
             crate::common::test_transfers(),
+            crate::common::test_launcher(),
             crate::common::TEST_SERVER_CERTIFICATE,
         )
         .await?;

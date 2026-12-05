@@ -36,6 +36,7 @@ async fn agent(transfers: BrowserTransferRoot, backend: BackendType) -> SocketAd
         addr,
         citadel_internal_service::SERVER_RECONNECT,
         transfers,
+        crate::common::test_launcher(),
         citadel_sdk::prelude::CertVerification::SelfSignedAccepted,
     )
     .await

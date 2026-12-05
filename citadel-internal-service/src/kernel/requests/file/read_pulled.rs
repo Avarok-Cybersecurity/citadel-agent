@@ -8,7 +8,8 @@
 //! lie inside the SDK's file-transfer directory. The size limit is checked on the
 //! opened file before any bytes are read.
 
-use super::file_identity::{is_reparse_point, open_no_follow, FileIdentity};
+use super::confinement::{open_confined, Confined};
+use super::file_identity::FileIdentity;
 use crate::kernel::conversations::kv::HostKv;
 use crate::kernel::pulled_reads::{plan_chunk, PulledKey};
 use crate::kernel::received_reads::resolve;
@@ -171,31 +172,9 @@ pub(crate) fn read_confined(
     offset: u64,
     max_len: u32,
 ) -> Result<(u64, Vec<u8>), String> {
-    let root = root
-        .canonicalize()
-        .map_err(|e| format!("the agent's transfer directory is unavailable: {e}"))?;
-    let path = saved
-        .canonicalize()
-        .map_err(|e| format!("the pulled file is gone: {e}"))?;
-    if !path.starts_with(&root) {
-        return Err("the pulled file is outside the agent's transfer directory".into());
-    }
-    let mut file =
-        open_no_follow(&path).map_err(|e| format!("could not open the pulled file: {e}"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|e| format!("could not read the pulled file: {e}"))?;
-    if !metadata.is_file() || is_reparse_point(&metadata) {
-        return Err("the pulled file is not a regular file".into());
-    }
-    let opened =
-        FileIdentity::of(&file).map_err(|e| format!("could not identify the pulled file: {e}"))?;
-    if opened != *expected {
-        return Err(
-            "the pulled file was replaced after this session pulled it; pull it again (DownloadFile)"
-                .into(),
-        );
-    }
+    let Confined {
+        mut file, metadata, ..
+    } = open_confined(root, saved, expected).map_err(|e| e.to_string())?;
     let total = metadata.len();
     let len = plan_chunk(total, offset, max_len)?;
     file.seek(SeekFrom::Start(offset))

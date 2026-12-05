@@ -295,6 +295,10 @@ where
             file::read_pulled::handle(this, uuid, command).await
         }
 
+        InternalServiceRequest::ReceivedFileAction { .. } => {
+            file::received_action::handle(this, uuid, command).await
+        }
+
         InternalServiceRequest::ListRegisteredPeers { .. } => {
             peer::list_registered::handle(this, uuid, command).await
         }
@@ -1043,6 +1047,18 @@ fn refusal_response(
             request_id: Some(*request_id),
             message: message.to_string(),
         }),
+        InternalServiceRequest::ReceivedFileAction {
+            request_id,
+            cid,
+            action,
+            ..
+        } => InternalServiceResponse::ReceivedFileActionFailure(ReceivedFileActionFailure {
+            cid: *cid,
+            request_id: Some(*request_id),
+            action: *action,
+            refusal: ReceivedFileRefusal::NotReceived,
+            message: message.to_string(),
+        }),
         InternalServiceRequest::Message {
             request_id, cid, ..
         }
@@ -1234,6 +1250,8 @@ pub(crate) fn requires_owned_session(command: &InternalServiceRequest) -> bool {
             | InternalServiceRequest::LocalDBGetKV { .. }
             // A read of agent-local file bytes: only for the session's own windows.
             | InternalServiceRequest::ReadPulledFileChunk { .. }
+            // Opens an agent-local file on this computer: only for the session's own windows.
+            | InternalServiceRequest::ReceivedFileAction { .. }
             // A write into the account's diagnostic logs: only from its own windows.
             | InternalServiceRequest::BrowserConsole { .. }
             // Apps act only for a session the caller is attached to (kernel/apps).

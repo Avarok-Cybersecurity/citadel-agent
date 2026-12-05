@@ -1,9 +1,16 @@
 pub(crate) mod browser_payload;
+mod confinement;
 pub mod delete_virtual_file;
 pub mod download;
+mod executable;
 pub mod file_identity;
+pub mod os_launcher;
+#[cfg(test)]
+pub(crate) mod os_launcher_fake;
 pub mod pick_file;
 pub mod read_pulled;
+pub mod received_action;
+mod received_lookup;
 pub mod respond_file_transfer;
 pub mod staged_upload;
 pub mod transfer_root;

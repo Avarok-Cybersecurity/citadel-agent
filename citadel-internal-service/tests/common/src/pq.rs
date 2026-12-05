@@ -121,6 +121,7 @@ pub async fn spawn_agent() -> Result<SocketAddr, Box<dyn Error>> {
         bind,
         SERVER_RECONNECT,
         crate::test_transfers(),
+        crate::test_launcher(),
         crate::TEST_SERVER_CERTIFICATE,
     )
     .await?;

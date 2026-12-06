@@ -67,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         websocket_interface,
         citadel_internal_service::SERVER_RECONNECT,
         citadel_internal_service::BrowserTransferRoot::in_system_temp_dir(),
+        citadel_internal_service::SystemLauncher::shared(),
         // The example's own server is self-signed.
         citadel_sdk::prelude::CertVerification::SelfSignedAccepted,
     );

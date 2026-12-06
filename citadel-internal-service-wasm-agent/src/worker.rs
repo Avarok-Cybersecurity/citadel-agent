@@ -176,6 +176,8 @@ async fn serve(
         io,
         SERVER_RECONNECT,
         BrowserTransferRoot::at(PathBuf::from(NO_FILESYSTEM)),
+        // A page has no system to open a file in: this launcher refuses, and says so.
+        citadel_internal_service::SystemLauncher::shared(),
         config.server_certificate,
     )
     .with_supervisor(AGENT_SUPERVISOR);

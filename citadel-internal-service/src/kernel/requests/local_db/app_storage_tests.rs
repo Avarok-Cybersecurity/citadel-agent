@@ -17,6 +17,7 @@ fn service() -> (tempfile::TempDir, Svc) {
     let (_connector, svc): (_, Svc) = CitadelWorkspaceService::new_in_memory(
         crate::SERVER_RECONNECT,
         crate::BrowserTransferRoot::at(transfers.path().to_path_buf()),
+        crate::kernel::requests::file::os_launcher_fake::recording(),
         citadel_sdk::prelude::CertVerification::SelfSignedAccepted,
     );
     (transfers, svc)

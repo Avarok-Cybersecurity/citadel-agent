@@ -4,7 +4,9 @@ use backend_choice::{choose_backend, BackendChoice, BACKEND_ENV, DATA_DIR_ENV};
 use citadel_internal_service::direct_path::{self, DIRECT_PATH_ENV};
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::stun::{StunServers, STUN_SERVERS_ENV};
-use citadel_internal_service::{sweep_stale_browser_transfers, BrowserTransferRoot};
+use citadel_internal_service::{
+    sweep_stale_browser_transfers, BrowserTransferRoot, SystemLauncher,
+};
 use citadel_sdk::prelude::{BackendType, CertVerification, NodeBuilder, StackedRatchet};
 use std::error::Error;
 use std::net::SocketAddr;
@@ -53,6 +55,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         opts.bind,
         citadel_internal_service::SERVER_RECONNECT,
         browser_transfers,
+        SystemLauncher::shared(),
         SERVER_CERTIFICATE,
     )
     .await?

@@ -2,6 +2,7 @@ use crate::kernel::ext::IOInterfaceExt;
 use crate::kernel::media::{
     media_lane, MediaLaneTx, PeerMediaSession, UdpState, MEDIA_LANE_CAPACITY,
 };
+pub use crate::kernel::requests::file::os_launcher::{OsLauncher, SystemLauncher};
 pub use crate::kernel::requests::file::transfer_root::BrowserTransferRoot;
 use crate::kernel::requests::{handle_request, HandledRequestResult};
 use crate::kernel::session_route::Clients;
@@ -175,6 +176,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     pub(crate) key_challenges: Arc<sign_in::key_relay::KeyChallenges>,
     /// Where browser uploads are written before they are sent (requests/file/transfer_root.rs).
     pub(crate) browser_transfers: BrowserTransferRoot,
+    /// How a received file is opened or shown in the system file manager
+    /// (requests/file/os_launcher.rs). The binary states it; there is no default.
+    pub(crate) os_launcher: Arc<dyn OsLauncher>,
     /// What every connection this service makes to a workspace server demands of the server's
     /// certificate. The binary states it (each build has one value); there is no default.
     pub(crate) server_certificate: CertVerification,
@@ -240,6 +244,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             updates: self.updates.clone(),
             key_challenges: self.key_challenges.clone(),
             browser_transfers: self.browser_transfers.clone(),
+            os_launcher: self.os_launcher.clone(),
             server_certificate: self.server_certificate,
             server_frames: self.server_frames.clone(),
             telemetry: self.telemetry.clone(),
@@ -262,11 +267,13 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
 impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// `reconnect_policy` is how a session its server dropped is brought back; the
     /// agent's is `SERVER_RECONNECT`. Required, so every caller states it; so is
-    /// `browser_transfers`, where browser uploads are written.
+    /// `browser_transfers`, where browser uploads are written, and `os_launcher`, how a
+    /// received file is opened.
     pub fn new(
         io: T,
         reconnect_policy: ReconnectPolicy,
         browser_transfers: BrowserTransferRoot,
+        os_launcher: Arc<dyn OsLauncher>,
         server_certificate: CertVerification,
     ) -> Self {
         let clients: Clients = Arc::new(RwLock::new(Default::default()));
@@ -297,6 +304,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             updates: Default::default(),
             key_challenges: Default::default(),
             browser_transfers,
+            os_launcher,
             server_certificate,
             server_frames: Arc::new(multipath::ServerFrameRoutes::new(
                 multipath::SERVER_FRAMES_HELD,
@@ -428,6 +436,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
         bind_address: SocketAddr,
         reconnect_policy: ReconnectPolicy,
         browser_transfers: BrowserTransferRoot,
+        os_launcher: Arc<dyn OsLauncher>,
         server_certificate: CertVerification,
     ) -> std::io::Result<CitadelWorkspaceService<TcpIOInterface, R>> {
         let io = TcpIOInterface::new(bind_address).await?;
@@ -435,6 +444,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
             io,
             reconnect_policy,
             browser_transfers,
+            os_launcher,
             server_certificate,
         ))
     }
@@ -448,6 +458,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
         origins: OriginPolicy,
         reconnect_policy: ReconnectPolicy,
         browser_transfers: BrowserTransferRoot,
+        os_launcher: Arc<dyn OsLauncher>,
         server_certificate: CertVerification,
     ) -> std::io::Result<CitadelWorkspaceService<WebSocketInterface, R>> {
         let ws_server_io = WebSocketInterface::new(bind_address, origins).await?;
@@ -455,6 +466,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
             ws_server_io,
             reconnect_policy,
             browser_transfers,
+            os_launcher,
             server_certificate,
         ))
     }
@@ -467,6 +479,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
     /// refuses a `ws://` socket from it as mixed content, so `wss://` is the
     /// only thing it will open. Both PEM inputs are described on
     /// `WebSocketInterface::new_tls`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn new_websocket_tls(
         bind_address: SocketAddr,
         origins: OriginPolicy,
@@ -474,6 +487,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
         private_key: &[u8],
         reconnect_policy: ReconnectPolicy,
         browser_transfers: BrowserTransferRoot,
+        os_launcher: Arc<dyn OsLauncher>,
         server_certificate: CertVerification,
     ) -> std::io::Result<CitadelWorkspaceService<WebSocketInterface, R>> {
         let ws_server_io =
@@ -483,6 +497,7 @@ impl<R: Ratchet> CitadelWorkspaceService<TcpIOInterface, R> {
             ws_server_io,
             reconnect_policy,
             browser_transfers,
+            os_launcher,
             server_certificate,
         ))
     }
@@ -494,6 +509,7 @@ impl<R: Ratchet> CitadelWorkspaceService<InMemoryInterface, R> {
     pub fn new_in_memory(
         reconnect_policy: ReconnectPolicy,
         browser_transfers: BrowserTransferRoot,
+        os_launcher: Arc<dyn OsLauncher>,
         server_certificate: CertVerification,
     ) -> (
         InternalServiceConnector<InMemoryInterface>,
@@ -515,6 +531,7 @@ impl<R: Ratchet> CitadelWorkspaceService<InMemoryInterface, R> {
             io,
             reconnect_policy,
             browser_transfers,
+            os_launcher,
             server_certificate,
         );
         (connector, kernel)

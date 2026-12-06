@@ -31,7 +31,13 @@ env:
 
 jobs:
   tests:
+    # The cheap gates fail in about a minute; a red one used to be found only after this matrix
+    # had spent its 30-50 minutes too, and 44% of this repository's red rounds were one of them.
+    needs: tier0
     strategy:
+      # One OS failing used to cancel the others, so a Windows-only failure hid whether Linux and
+      # macOS passed, and the next round re-ran all three to find out.
+      fail-fast: false
       matrix:
         os: [ ubuntu-24.04, macos-latest, windows-latest ]
     # The macOS leg may run on the self-hosted Apple Silicon runners
@@ -74,20 +80,33 @@ jobs:
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: Avarok-Cybersecurity/gh-actions-deps@master
-      - uses: taiki-e/install-action@nextest
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: ./.github/actions/rust-env
+      - uses: taiki-e/install-action@nextest
+      # MSVC's link.exe links each of the ~190 test binaries (88 integration tests in
+      # citadel-internal-service alone, each carrying the agent, the SDK and vendored OpenSSL) and
+      # writes a PDB for each, one binary at a time per job slot. With every dependency restored
+      # from cache that linking was most of a 17-minute build (run 47537629386; Linux builds the
+      # same graph in 8). rust-lld ships with the toolchain and links the same objects to the same
+      # binaries. Set here, before rust-cache, because the variable is part of its cache key.
+      - name: Link with rust-lld (windows)
+        if: startsWith(matrix.os, 'windows')
+        shell: bash
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "ci-${{ matrix.os }}"
-          # A failed test run still saves what it compiled. The Windows leg
-          # spends ~22 min building the test profile from a cache that predates
-          # the lockfile change (run 44994369249); it then failed on one test and
-          # saved nothing, so the re-run paid the same 22 min again. Saving on
-          # failure makes the second run start warm.
-          cache-on-failure: true
+          # No `cache-on-failure` input: that input saved the cache from CANCELLED runs too
+          # (rust-cache's post step runs on `success() || env.CACHE_ON_FAILURE == 'true'`), and
+          # concurrency cancels a PR's run on every push. A run cancelled mid-build saved a target
+          # missing openssl-sys and the SDK under the exact key (run 47509573434), every later run
+          # restored it as a "full match", and a full match is never saved again -- so each one
+          # rebuilt vendored OpenSSL and everything above it, ~10 extra minutes per Windows run
+          # for the life of the key (runs 47512993324, 47518060721). The step after the build
+          # turns saving-on-failure back on once the target is whole, so a failing TEST still
+          # saves what it compiled, and a cancelled or failed BUILD saves nothing.
       # `websockets` is not a default feature, and the origin-policy and
       # handshake tests are behind `#[cfg(feature = "websockets")]`. Without it
       # they are not skipped -- they are not COMPILED, so the run is green with
@@ -106,15 +125,21 @@ jobs:
       # not run it, so dropping the flag here stays green until someone bumps
       # the parent's submodule pointer, and the failure lands on the bumper
       # rather than on the change that caused it.
-      - run: cargo nextest run --features=vendored,websockets
-        if: startsWith(matrix.os, 'windows')
-      - run: cargo nextest run --features=websockets
-        if: ${{ !startsWith(matrix.os, 'windows') }}
+      #
+      # Windows adds `vendored`. The build is its own step so its time reads apart from the tests'.
+      - name: Build the test binaries
+        run: cargo nextest run --no-run --features=${{ startsWith(matrix.os, 'windows') && 'vendored,websockets' || 'websockets' }}
+      - name: The target is whole, so a failing test may save it
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: Run the tests
+        run: cargo nextest run --features=${{ startsWith(matrix.os, 'windows') && 'vendored,websockets' || 'websockets' }}
         env:
           # The tests give every node a filesystem backend under temp_dir().
           # On a hosted runner that dies with the VM; on the self-hosted Mac it
           # would pile up between jobs, so point it at the per-job temp dir the
-          # runner empties.
+          # runner empties. (Windows reads TMP/TEMP, not TMPDIR, so this changes
+          # nothing there.)
           TMPDIR: ${{ runner.temp }}
       - name: Disk after the build
         if: always()
@@ -150,10 +175,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: Avarok-Cybersecurity/gh-actions-deps@master
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: ./.github/actions/rust-env
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "ci-clippy"
@@ -165,50 +190,35 @@ jobs:
       # whichever command does it.
       - run: cargo clippy --tests --features websockets -- -D warnings
 
-  fmt:
+  # Tier 0: the gates that answer in about a minute. The tests matrix waits for this job, so a red
+  # one costs a minute, not a 30-50 minute matrix round first. Each step after the checkout runs
+  # even when an earlier one failed, so one round names every cheap failure, not only the first.
+  tier0:
+    name: Tier 0 (fmt, tracking ids, bindings, persisted formats)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: Avarok-Cybersecurity/gh-actions-deps@master
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 0 # the tracking-identifier check reads every commit since the merge base
+          fetch-depth: 0 # the tracking-identifier and persisted-format checks read history back to the merge base
+      - uses: ./.github/actions/rust-env
       - run: cargo fmt --check
       - name: No internal tracking identifier enters public history
+        if: ${{ !cancelled() }}
         env:
           BASE_REF: ${{ github.base_ref || 'master' }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: node .github/scripts/check-no-tracking-ids.mjs "origin/$BASE_REF"
       - name: The tracking-identifier check's own tests
+        if: ${{ !cancelled() }}
         run: node --test .github/scripts/tracking-ids.test.mjs
-
-  # The committed wire types are regenerated from the Rust and must not differ:
-  # a changed field, a new or deleted type, or a hand edit fails here. This
-  # replaced a `test -f` on three files, which passed all of those.
-  typescript-bindings-fresh:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: Avarok-Cybersecurity/gh-actions-deps@master
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - run: bash ci/check-ts-bindings-fresh.sh
-
-  # bincode formats whose bytes outlive one build (ILM queues in LocalDB, P2P
-  # frames between agents of different versions) may only be appended to. An
-  # insertion in the wire enums is what made every 0.11 queue unreadable in 0.13.
-  persisted-formats-append-only:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
+      # bincode formats whose bytes outlive one build (ILM queues in LocalDB, P2P
+      # frames between agents of different versions) may only be appended to. An
+      # insertion in the wire enums is what made every 0.11 queue unreadable in 0.13.
       - name: Persisted enums are append-only
+        if: ${{ !cancelled() }}
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -220,11 +230,18 @@ jobs:
             base=$(git rev-parse HEAD^1)
           fi
           python3 ci/check-persisted-enums-are-append-only.py --base "$base"
+      # The committed wire types are regenerated from the Rust and must not differ:
+      # a changed field, a new or deleted type, or a hand edit fails here. This
+      # replaced a `test -f` on three files, which passed all of those.
+      # Last, because it rewrites typescript-client/src/types in the checkout.
+      - name: TypeScript bindings are what the Rust generates
+        if: ${{ !cancelled() }}
+        run: bash ci/check-ts-bindings-fresh.sh
 
   typescript-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: typescript-bindings-fresh
+    needs: tier0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,10 +267,10 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       CARGO_INCREMENTAL: 0
     steps:
-      - uses: Avarok-Cybersecurity/gh-actions-deps@master
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - uses: ./.github/actions/rust-env
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: "ci-vfs"
@@ -355,7 +372,7 @@ jobs:
   all-checks:
     name: All checks
     if: always()
-    needs: [tests, fork-safety, clippy, fmt, typescript-bindings-fresh, persisted-formats-append-only, typescript-integration, vfs, browser-e2e]
+    needs: [tier0, tests, fork-safety, clippy, typescript-integration, vfs, browser-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

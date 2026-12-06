@@ -35,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         OriginPolicy::parse(origin)?,
         SERVER_RECONNECT,
         BrowserTransferRoot::at(dir.join("transfers")),
+        citadel_internal_service::SystemLauncher::shared(),
         CertVerification::SelfSignedAccepted,
     )
     .await?

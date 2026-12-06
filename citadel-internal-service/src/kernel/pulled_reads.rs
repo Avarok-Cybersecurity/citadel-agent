@@ -76,6 +76,13 @@ pub struct ReadTicket {
     pub generation: u64,
 }
 
+/// The file a record names, as the agent saved and identified it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub saved: PathBuf,
+    pub identity: FileIdentity,
+}
+
 #[derive(Debug)]
 pub struct PulledReads {
     entries: HashMap<PulledKey, PulledRead>,
@@ -96,6 +103,13 @@ impl PulledReads {
     /// Whether `key` is recorded here.
     pub fn holds(&self, key: &PulledKey) -> bool {
         self.entries.contains_key(key)
+    }
+
+    /// The file recorded under `key`, while it may still be read.
+    pub fn recorded(&self, key: &PulledKey, now: Instant) -> Option<Recorded> {
+        let read = self.entries.get(key).filter(|read| !read.expired(now))?;
+        let (saved, identity) = (read.saved.clone(), read.identity.clone());
+        Some(Recorded { saved, identity })
     }
 
     /// Records the file a completed pull or reception saved, sweeping expired

@@ -53,6 +53,7 @@ mod failure_reason;
 mod multi_window;
 mod notices;
 mod pulled_read;
+mod received_file_action;
 mod resume;
 mod server_link;
 mod sign_in;
@@ -109,6 +110,10 @@ pub use notices::{
     NoticesHeardNotification,
 };
 pub use pulled_read::{ReadPulledFileChunkFailure, ReadPulledFileChunkSuccess};
+pub use received_file_action::{
+    ReceivedFileActionFailure, ReceivedFileActionKind, ReceivedFileActionSuccess,
+    ReceivedFileRefusal,
+};
 pub use resume::{ResumeCredentialExpired, SessionDot, SessionRowStatus};
 pub use server_link::{
     ServerConnectionLost, ServerReconnectFailed, ServerReconnected, SignedOutSession,
@@ -1226,6 +1231,8 @@ pub enum InternalServiceResponse {
     StageUploadChunkFailure(StageUploadChunkFailure),
     ReadPulledFileChunkSuccess(ReadPulledFileChunkSuccess),
     ReadPulledFileChunkFailure(ReadPulledFileChunkFailure),
+    ReceivedFileActionSuccess(ReceivedFileActionSuccess),
+    ReceivedFileActionFailure(ReceivedFileActionFailure),
     FileTransferRequestNotification(FileTransferRequestNotification),
     FileTransferStatusNotification(FileTransferStatusNotification),
     FileTransferTickNotification(FileTransferTickNotification),
@@ -1722,6 +1729,19 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         offset: u64,
         max_len: u32,
+    },
+    /// See `ReceivedFileActionSuccess`. Opens, reveals or inspects a file this session pulled
+    /// or received, named by `peer_cid` and the saved path the agent reported. The path is
+    /// only a key: what is opened is the agent's own record of it.
+    ReceivedFileAction {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint | null"))]
+        peer_cid: Option<u64>,
+        #[cfg_attr(feature = "typescript", ts(type = "string"))]
+        virtual_directory: PathBuf,
+        action: ReceivedFileActionKind,
     },
     RespondFileTransfer {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
@@ -2810,6 +2830,7 @@ impl InternalServiceRequest {
             Self::PickFile { cid, .. } => Some(*cid),
             Self::StageUploadChunk { cid, .. } => Some(*cid),
             Self::ReadPulledFileChunk { cid, .. } => Some(*cid),
+            Self::ReceivedFileAction { cid, .. } => Some(*cid),
             Self::ListAllPeers { cid, .. } => Some(*cid),
             Self::ListRegisteredPeers { cid, .. } => Some(*cid),
             Self::PeerConnect { cid, .. } => Some(*cid),
@@ -2963,6 +2984,8 @@ pub(crate) fn test_session_security_settings() -> SessionSecuritySettings {
 mod browser_console_wire_tests;
 #[cfg(test)]
 mod pulled_read_wire_tests;
+#[cfg(test)]
+mod received_file_action_wire_tests;
 #[cfg(test)]
 #[path = "sign_in_wire_tests.rs"]
 mod sign_in_wire_tests;

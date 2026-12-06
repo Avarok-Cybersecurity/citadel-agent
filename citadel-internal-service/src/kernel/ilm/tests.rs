@@ -34,6 +34,8 @@ struct FakeAgent {
     peer_device: Mutex<DeviceId>,
     accepts: AtomicBool,
     delivered: UnboundedSender<MessageNotification>,
+    /// Every (account, peer) `frames_expired` was told about.
+    expired: Mutex<Vec<(u64, u64)>>,
 }
 
 impl FakeAgent {
@@ -155,6 +157,10 @@ impl HostIo for FakeAgent {
         })
     }
 
+    fn frames_expired(&self, cid: u64, peer_cid: u64) {
+        self.expired.lock().push((cid, peer_cid));
+    }
+
     fn connected_peers(&self, _cid: u64) -> Vec<(u64, DeviceId)> {
         vec![(self.peer, *self.peer_device.lock())]
     }
@@ -183,6 +189,7 @@ fn account(cid: u64, peer: u64) -> Account {
         peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),
         delivered: delivered_tx,
+        expired: Mutex::default(),
     });
     Account {
         io,
@@ -229,3 +236,5 @@ async fn send(host: &registry::IlmHost, to: u64, body: &[u8]) {
 
 #[path = "tests_cases.rs"]
 mod cases;
+#[path = "tests_redelivery.rs"]
+mod redelivery;

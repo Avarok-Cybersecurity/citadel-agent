@@ -34,19 +34,33 @@ impl Store<'_> {
         status: MessageStatus,
         error: Option<String>,
     ) -> KvResult<Option<ConversationMessage>> {
-        self.update(peer, id, |m| {
-            if !status_advances(m.status, status) {
-                return false;
-            }
-            m.status = status;
-            m.error = if status == MessageStatus::Failed {
-                error
-            } else {
-                None
-            };
-            true
-        })
-        .await
+        let changed = self
+            .update(peer, id, |m| {
+                if !status_advances(m.status, status) {
+                    return false;
+                }
+                m.status = status;
+                m.error = if status == MessageStatus::Failed {
+                    error
+                } else {
+                    None
+                };
+                true
+            })
+            .await?;
+        self.tracked(peer, changed).await
+    }
+
+    /// `changed`, after the unconfirmed index has caught up with its status (outbox.rs).
+    async fn tracked(
+        &self,
+        peer: u64,
+        changed: Option<ConversationMessage>,
+    ) -> KvResult<Option<ConversationMessage>> {
+        if let Some(message) = &changed {
+            self.track(peer, message).await?;
+        }
+        Ok(changed)
     }
 
     /// A window's change to a message: the status on the ladder, the rest as given.
@@ -56,30 +70,32 @@ impl Store<'_> {
         id: &str,
         patch: MessagePatch,
     ) -> KvResult<Option<ConversationMessage>> {
-        self.update(peer, id, |m| {
-            let mut changed = false;
-            if let Some(status) = patch.status {
-                if status_advances(m.status, status) {
-                    m.status = status;
-                    m.error = patch.error.clone();
-                    changed = true;
-                }
-            }
-            macro_rules! set {
-                ($field:ident) => {
-                    if patch.$field.is_some() && patch.$field != m.$field {
-                        m.$field = patch.$field.clone();
+        let changed = self
+            .update(peer, id, |m| {
+                let mut changed = false;
+                if let Some(status) = patch.status {
+                    if status_advances(m.status, status) {
+                        m.status = status;
+                        m.error = patch.error.clone();
                         changed = true;
                     }
-                };
-            }
-            set!(transfer_state);
-            set!(transfer_progress);
-            set!(virtual_path);
-            set!(file_thumbnail);
-            changed
-        })
-        .await
+                }
+                macro_rules! set {
+                    ($field:ident) => {
+                        if patch.$field.is_some() && patch.$field != m.$field {
+                            m.$field = patch.$field.clone();
+                            changed = true;
+                        }
+                    };
+                }
+                set!(transfer_state);
+                set!(transfer_progress);
+                set!(virtual_path);
+                set!(file_thumbnail);
+                changed
+            })
+            .await?;
+        self.tracked(peer, changed).await
     }
 
     pub(crate) async fn react(

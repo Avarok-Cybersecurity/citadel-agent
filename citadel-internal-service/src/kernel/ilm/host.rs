@@ -44,7 +44,8 @@ impl IlmHost {
             cid,
             io: io.clone(),
         };
-        let queues = super::queues::agent_queues(cid).map_err(|err| format!("{err:?}"))?;
+        let queues =
+            super::queues::agent_queues(cid, io.clone()).map_err(|err| format!("{err:?}"))?;
         let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS, queues)
             .await
             .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;

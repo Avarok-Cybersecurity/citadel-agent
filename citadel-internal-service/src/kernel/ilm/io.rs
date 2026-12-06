@@ -42,6 +42,10 @@ where
         })
     }
 
+    fn frames_expired(&self, cid: u64, peer_cid: u64) {
+        self.redeliver_to(cid, peer_cid);
+    }
+
     fn connected_peers(&self, cid: u64) -> Vec<(u64, DeviceId)> {
         self.server_connection_map
             .read()
@@ -86,7 +90,14 @@ where
                     }
                     true
                 }
-                Err(notification) => this.conversations.delivered(&this, notification).await,
+                Err(notification) => {
+                    let peer = notification.peer_cid;
+                    let handled = this.conversations.delivered(&this, notification).await;
+                    // Anything from the peer proves it reachable: what it never receipted
+                    // goes again (kernel/conversations/redeliver.rs).
+                    this.redeliver_to(cid, peer);
+                    handled
+                }
             }
         })
     }

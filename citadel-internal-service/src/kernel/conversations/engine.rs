@@ -2,6 +2,7 @@
 
 use super::io::ConversationIo;
 use super::kv::KvResult;
+use super::redelivery::Tries;
 use super::store::Store;
 use citadel_internal_service_types::{
     AccountPreferences, ConversationEvent, ConversationEventKind, ConversationMessage,
@@ -23,6 +24,8 @@ type ConversationLocks = Mutex<HashMap<(u64, u64), Arc<tokio::sync::Mutex<()>>>>
 pub(crate) struct Engine {
     locks: ConversationLocks,
     seq: Mutex<HashMap<u64, u64>>,
+    /// Copies sent of each unreceipted message, by (account, message id): redeliver.rs.
+    pub(super) tries: Mutex<HashMap<(u64, String), Tries>>,
 }
 
 /// What one event says, before the engine numbers and addresses it.

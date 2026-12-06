@@ -79,6 +79,9 @@ impl HostIo for Buckets {
     fn send_frame(&self, _: InternalServiceRequest) -> BoxFuture<'static, Result<(), String>> {
         panic!("the grant's store sends no frame")
     }
+    fn frames_expired(&self, _: u64, _: u64) {
+        panic!("the grant's store queues no frame")
+    }
     fn connected_peers(&self, _: u64) -> Vec<(u64, citadel_user::device_cert::DeviceId)> {
         vec![]
     }

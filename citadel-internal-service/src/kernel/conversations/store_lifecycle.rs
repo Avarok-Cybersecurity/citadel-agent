@@ -3,6 +3,7 @@
 //! retention.ts and load-all-metadata.ts.
 
 use super::kv::KvResult;
+use super::outbox::outbox_key;
 use super::store::{own_prefix, scoped, Store};
 use super::stored;
 
@@ -17,6 +18,7 @@ impl Store<'_> {
             self.kv.delete(&format!("{scoped_prefix}_{number}")).await?;
         }
         self.kv.delete(&format!("{scoped_prefix}_metadata")).await?;
+        self.kv.delete(&outbox_key(self.own, peer)).await?;
         Ok(true)
     }
 

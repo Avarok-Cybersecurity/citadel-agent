@@ -80,8 +80,7 @@ impl Store<'_> {
             .await
     }
 
-    /// Append `message`, unless it is already on the newest page or the one
-    /// before it (a redelivery). `Ok(None)` is that duplicate; `Ok(Some)` is
+    /// Append `message`, unless it is already stored (a redelivery). `Ok(None)` is that duplicate; `Ok(Some)` is
     /// the metadata after the append.
     pub(crate) async fn append(
         &self,
@@ -114,7 +113,7 @@ impl Store<'_> {
         // Before the rollover: rolling over replaces the page with an empty one,
         // and a duplicate arriving as a page filled would be compared to nothing.
         if self
-            .already_stored(peer, &metadata, &page, &message.id)
+            .already_stored(peer, &metadata, &page, &message.id, message.index)
             .await?
         {
             return Ok(None);
@@ -139,15 +138,18 @@ impl Store<'_> {
         metadata: &ConversationMetadata,
         page: &ConversationPage,
         id: &str,
+        index: f64,
     ) -> KvResult<bool> {
         if page.messages.iter().any(|m| m.id == id) {
             return Ok(true);
         }
-        if metadata.latest_page == 0 {
+        // Every stored message's index is at most `last_message_index` (record_append), so one
+        // above it cannot be stored yet; one at or below it may be a copy of any age -- a message
+        // sent again days later (redelivery.rs) -- and is looked for on every page.
+        if index > metadata.last_message_index {
             return Ok(false);
         }
-        let previous = self.load_page(peer, metadata.latest_page - 1).await?;
-        Ok(previous.is_some_and(|p| p.messages.iter().any(|m| m.id == id)))
+        Ok(self.find(peer, id).await?.is_some())
     }
 
     /// The newest-first search every per-message change starts with.

@@ -30,7 +30,7 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use backlog::pending_by_peer;
+pub(crate) use backlog::{held_for, pending_by_peer};
 pub(crate) use registry::IlmRegistry;
 
 use citadel_internal_service_types::{
@@ -52,6 +52,9 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     /// The peers this account has a live P2P link to right now, each with the device of the
     /// peer's account that link reaches.
     fn connected_peers(&self, cid: u64) -> Vec<(u64, DeviceId)>;
+    /// ILM's queue limit expired frames to `peer_cid` that the peer never acknowledged. What
+    /// they carried may never have arrived, so the account looks for what to send again.
+    fn frames_expired(&self, cid: u64, peer_cid: u64);
     /// Hand a delivered message on. `false` means nobody took it, and ILM keeps
     /// it to deliver again.
     fn deliver(&self, cid: u64, notification: MessageNotification) -> BoxFuture<'static, bool>;

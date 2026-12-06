@@ -156,8 +156,9 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         {
             warn!(target: "citadel", "[PeerChannelCreated] No localhost connection owns CID {session_cid} - PeerConnectSuccess dropped");
         }
-        // Objects the account stored with this peer may wait for a re-key (kernel/revfs_seed).
-        crate::kernel::revfs_seed::resume(this, session_cid);
+        // Objects the account stored with this peer may wait for a re-key (kernel/revfs_seed), and
+        // messages it never receipted for a link (kernel/conversations/redeliver.rs).
+        this.peer_link_up(session_cid, peer_cid);
         // After the success above, on the same route: the application hears of the connection
         // before any change to its path.
         path_watch.forward(session_cid, peer_cid, route, this.supervisors.clone());

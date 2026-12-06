@@ -12,6 +12,7 @@ use citadel_internal_service_types::{
 };
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(super) const ME: u64 = 1001;
@@ -27,6 +28,10 @@ pub(super) struct FakeAgent {
     pub link_down: AtomicBool,
     pub known: AtomicBool,
     pub ids: AtomicU64,
+    /// Chat message ids the account's ILM still holds for the peer.
+    pub held: Mutex<HashSet<String>>,
+    /// How far the clock has moved on since the start.
+    pub elapsed_ms: AtomicU64,
 }
 
 /// MemoryKv that yields to the scheduler on every call, so concurrent writers
@@ -84,8 +89,16 @@ impl ConversationIo for FakeAgent {
             }
         })
     }
+    fn in_transport(
+        &self,
+        _cid: u64,
+        _peer: u64,
+    ) -> BoxFuture<'static, Result<Option<HashSet<String>>, String>> {
+        let held = (!self.link_down.load(Ordering::SeqCst)).then(|| self.held.lock().clone());
+        Box::pin(async move { Ok(held) })
+    }
     fn now_ms(&self) -> f64 {
-        1790000000000.0
+        1790000000000.0 + self.elapsed_ms.load(Ordering::SeqCst) as f64
     }
     fn new_id(&self) -> String {
         format!("id-{}", self.ids.fetch_add(1, Ordering::SeqCst))

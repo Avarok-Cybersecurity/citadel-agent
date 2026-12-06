@@ -6,11 +6,19 @@ use super::kv::ConversationKv;
 use crate::kernel::notices::decide::NoticeSource;
 use citadel_internal_service_types::InternalServiceResponse;
 use futures::future::BoxFuture;
+use std::collections::HashSet;
 
 pub(crate) trait ConversationIo: Send + Sync {
     fn kv(&self) -> &dyn ConversationKv;
     /// Hand `response` to every window attached to `cid`; how many took it.
     fn publish(&self, cid: u64, response: InternalServiceResponse) -> usize;
+    /// The ids of the chat messages the account's ILM still holds for `peer`'s live link;
+    /// `None` while no link to `peer` is up.
+    fn in_transport(
+        &self,
+        cid: u64,
+        peer: u64,
+    ) -> BoxFuture<'static, Result<Option<HashSet<String>>, String>>;
     /// Send a P2P command to `peer` through the account's ILM. `Ok` once ILM has it.
     fn send_p2p(
         &self,

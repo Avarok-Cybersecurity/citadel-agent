@@ -37,12 +37,37 @@ export function expect(m, ok, who, what) {
     return m[ok];
 }
 
+// How long page.js may take to define window.e2e. It only links modules; it starts nothing,
+// so a failure to define it inside this bound is a load error, not a slow machine.
+export const PAGE_LOAD_MS = 30_000;
+
+/**
+ * Loads the E2E page and waits for its module to define window.e2e. If page.js failed to load or
+ * threw (a missing named export is a link-time SyntaxError), this names the page's own errors
+ * instead of leaving every later evaluate to fail reading `e2e` of undefined.
+ */
+export async function openE2ePage(page, origin, name) {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(`console error: ${m.text()}`); });
+    page.on('response', (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`); });
+    page.on('requestfailed', (r) => errors.push(`request failed: ${r.url()} (${r.failure()?.errorText})`));
+    await page.goto(`${origin}/e2e/index.html`);
+    try {
+        await page.waitForFunction(() => window.e2e !== undefined, null, { timeout: PAGE_LOAD_MS });
+    } catch {
+        const seen = errors.length ? errors.join('\n    ') : '(the page reported no error)';
+        throw new Error(`${name}: window.e2e is undefined ${PAGE_LOAD_MS} ms after loading the E2E page, `
+            + `so page.js failed to load or threw:\n    ${seen}`);
+    }
+}
+
 /** Opens the E2E page and starts its agent; resolves to what `start` reports. */
 export async function openAgent(context, origin, name, agent, readyMs) {
     const page = await context.newPage();
     page.on('console', (m) => { if (/fatal|panic|error|bridge/i.test(m.text())) console.log(`  ${name} console: ${m.text().slice(0, 300)}`); });
     page.on('worker', (w) => w.on('console', (m) => { if (/ERROR|WARN|fatal|panic|\[PeerPath\]|Kept sessions|bridge/.test(m.text())) console.log(`  ${name} agent: ${m.text().slice(0, 300)}`); }));
-    await page.goto(`${origin}/e2e/index.html`);
+    await openE2ePage(page, origin, name);
     const started = await page.evaluate(([a, ms]) => window.e2e.start(a, ms), [agent, readyMs]);
     step(name, `agent: ${started}`);
     return { page, started };

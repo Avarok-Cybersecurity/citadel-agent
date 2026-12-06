@@ -2,7 +2,7 @@
 // production WorkerAgentTransport. The driver (run.mjs) calls window.e2e.* to act.
 import initClient, * as client from './client-pkg/citadel_internal_service_wasm_client.js';
 import { createAgentTransport } from './transport/agent-transport.js';
-import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/worker-agent.js';
+import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 import { StandbyAgent } from './transport/standby-agent.js';
 import { handOverToInstalledAgent, mirrorInstalledAgent, exportAccountRecords, writerLease } from './transport/handover.js';
 import { probeAgentStore, storagePersistence } from './transport/agent-store.js';

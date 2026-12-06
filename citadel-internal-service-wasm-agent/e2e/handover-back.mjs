@@ -19,7 +19,7 @@
 // `refused` makes sense.
 // `no-mirror` is a negative control: the page never mirrors, so at 3 the browser holds nothing of
 // alice's and `continues` must fail.
-import { account, DIRECT_PATH, openAgent, pair, playwrightFrom, step } from './drive.mjs';
+import { account, DIRECT_PATH, openAgent, openE2ePage, pair, playwrightFrom, step } from './drive.mjs';
 import { installedAgent, message, sessions, signedInAgain, until } from './handover-steps.mjs';
 
 const [origin, tcpServer, wsServer, engine, profile, agentBin, agentPort, agentDir, outcome, control] = process.argv.slice(2);
@@ -51,7 +51,7 @@ try {
     const page = await context.newPage();
     page.on('console', (m) => { if (/fatal|panic|error/i.test(m.text())) console.log(`  alice console: ${m.text().slice(0, 300)}`); });
     page.on('worker', (w) => w.on('console', (m) => { if (/ERROR|WARN|fatal|panic|Kept sessions/.test(m.text())) console.log(`  alice agent: ${m.text().slice(0, 300)}`); }));
-    await page.goto(`${origin}/e2e/index.html`);
+    await openE2ePage(page, origin, 'alice');
     const store = await page.evaluate((n) => window.e2e.probe(n), `e2e-handover-back-${stamp}`);
     const agent = (backend) => ({ stun_servers: ['127.0.0.1:25530', '127.0.0.1:25531', '127.0.0.1:25532'], backend,
         server_certificate: 'self_signed_accepted', store_lock_wait_ms: LOCK_WAIT_MS, role: { kind: 'active', lease_ttl_ms: LEASE_TTL_MS },

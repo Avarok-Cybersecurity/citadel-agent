@@ -16,8 +16,8 @@ pub enum Presence {
 pub enum Plan {
     /// Straight to the device over its peer path.
     Direct,
-    /// Through the server, which may still answer `Stored` (M5).
-    Relay,
+    /// Forwarded by the server, which may still answer `Stored` (M5).
+    Forward,
     /// Into the device's server mailbox; the server notifies.
     Mailbox,
     /// Nothing can carry it now. It stays in the outbox and is planned again
@@ -41,7 +41,7 @@ pub fn plan(peer: Option<LinkHealth>, server: LinkHealth, presence: Presence) ->
     }
     let server_carries = !matches!(server, LinkHealth::Down { .. });
     match (server_carries, presence, peer) {
-        (true, Presence::Online, _) => Plan::Relay,
+        (true, Presence::Online, _) => Plan::Forward,
         (true, Presence::Offline, _) => Plan::Mailbox,
         (false, _, Some(LinkHealth::Degraded)) => Plan::Direct,
         (false, _, _) => Plan::Hold,

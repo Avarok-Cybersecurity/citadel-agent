@@ -17,8 +17,9 @@ pub struct MergeFold {
     /// The kept op of each `op_id`, by stamp.
     ops: BTreeMap<Stamp, Op>,
     by_id: BTreeMap<[u8; 16], Stamp>,
-    /// R2: ops dropped for a smaller `op_hash` under their `op_id`.
-    dropped: Vec<Op>,
+    /// R2: ops dropped for a smaller `op_hash` under their `op_id`, once each: the same op
+    /// (one `op_id`, one `op_hash`) arriving again is one op, whatever came between.
+    dropped: BTreeMap<([u8; 16], [u8; 32]), Op>,
     /// Per dismissed outsider principal, the `op_hash`es its dismisser accepted.
     cuts: BTreeMap<Principal, BTreeSet<[u8; 32]>>,
     tree: Tree,
@@ -41,7 +42,7 @@ impl MergeFold {
             volume,
             ops: BTreeMap::new(),
             by_id: BTreeMap::new(),
-            dropped: Vec::new(),
+            dropped: BTreeMap::new(),
             cuts: BTreeMap::new(),
         })
     }
@@ -89,16 +90,23 @@ impl MergeFold {
                     return true;
                 }
                 if op.op_hash < held.op_hash {
-                    let old = self.ops.remove(&kept);
-                    self.dropped.extend(old);
+                    if let Some(old) = self.ops.remove(&kept) {
+                        self.drop_op(old);
+                    }
                     self.by_id.insert(op.header.op_id, stamp.clone());
                     self.ops.insert(stamp, op);
                 } else {
-                    self.dropped.push(op);
+                    self.drop_op(op);
                 }
                 false
             }
         }
+    }
+
+    fn drop_op(&mut self, op: Op) {
+        self.dropped
+            .entry((op.header.op_id, op.op_hash))
+            .or_insert(op);
     }
 
     fn fold_one(&mut self, op: &Op) {
@@ -130,9 +138,9 @@ impl MergeFold {
         self.cuts.clear();
         loop {
             self.tree = Tree::for_volume(self.volume.clone());
-            // R2's dropped ops first, so that later ops append in stamp order however they came.
-            self.dropped.sort_by_key(|o| (o.header.op_id, o.op_hash));
-            for op in &self.dropped {
+            // R2's dropped ops first, in key order, so that later ops append in stamp order
+            // however they came.
+            for op in self.dropped.values() {
                 self.tree.record_dropped(op);
             }
             let ops: Vec<Op> = self.ops.values().cloned().collect();

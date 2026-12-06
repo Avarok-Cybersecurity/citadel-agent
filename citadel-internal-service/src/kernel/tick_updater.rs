@@ -57,7 +57,7 @@ pub(crate) fn spawn_tick_updater<R: Ratchet>(
             let mut pulled = PulledOutput::default();
             while let Some(status) = handle_inner.next().await {
                 if on_pulled.is_some() {
-                    if let Some(info) = pulled.observe(&status, std::time::Instant::now()) {
+                    if let Some(info) = pulled.observe(&status, web_time::Instant::now()) {
                         if let Some(hook) = on_pulled.take() {
                             hook(info);
                         }
@@ -101,7 +101,7 @@ pub(crate) fn spawn_tick_updater<R: Ratchet>(
                 on_end();
             }
         };
-        tokio::task::spawn(sender_status_updater);
+        crate::rt::spawn(sender_status_updater);
     } else {
         info!(target: "citadel", "tick_updater: Server Connection Not Found");
         if let Some(on_end) = on_end {

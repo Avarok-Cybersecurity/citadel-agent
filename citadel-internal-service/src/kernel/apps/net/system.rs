@@ -6,7 +6,7 @@ use super::ports::{
 };
 use async_trait::async_trait;
 use std::net::IpAddr;
-use std::time::Instant;
+use web_time::Instant;
 
 struct SystemResolver;
 

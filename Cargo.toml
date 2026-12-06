@@ -19,7 +19,9 @@ members = [
     "citadel-app-abi-inspect",
     "intersession-layer-messaging", 
     "citadel-internal-service-wasm-client",
+    "citadel-internal-service-wasm-agent",
     "citadel-multipath",
+    "citadel-kem-seal",
 ]
 
 exclude = [
@@ -68,6 +70,7 @@ citadel-internal-service-macros = { path = "./citadel-internal-service-macros", 
 intersession-layer-messaging = { path = "intersession-layer-messaging", default-features = false, version = "0.2.0" }
 citadel-internal-service-wasm-client = { path = "citadel-internal-service-wasm-client", default-features = false, version = "0.1.0" }
 citadel-multipath = { path = "citadel-multipath", default-features = false, version = "0.1.0" }
+citadel-kem-seal = { path = "citadel-kem-seal", version = "0.1.0" }
 citadel-release-signature = { path = "citadel-release-signature", version = "0.1.0" }
 citadel-app-id = { path = "citadel-app-id", version = "0.1.0" }
 citadel-app-signature = { path = "citadel-app-signature", version = "0.1.0" }
@@ -76,16 +79,20 @@ citadel-app-net-policy = { path = "citadel-app-net-policy", version = "0.1.0" }
 citadel-ihttp-types = { path = "citadel-ihttp-types", version = "0.1.0" }
 
 # Avarok deps
-citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "8e94afde" }
-citadel_logging = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
-citadel_types = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
-citadel_crypt = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
-citadel_io = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
-citadel_proto = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
+# Without default features: a native member names "std" and "filesystem" itself; the in-page
+# agent (wasm32) must not have them, as the SDK's own browser build does not (argon2's
+# parallel mode, under "std", spawns threads a browser does not have).
+citadel_sdk = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
+citadel_logging = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
+citadel_types = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
+citadel_crypt = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
+citadel_io = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
+citadel_proto = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
 # Tests only: a Flat group's application ciphertext, measured against the topic cap (app_topic.rs).
-citadel_treekem = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "8e94afde" }
-# Tests only: the server-side post-quantum sign-in settings (tests/common/src/pq.rs).
-citadel_user = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "8e94afde" }
+citadel_treekem = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", rev = "5acc5984" }
+# The account's device ids (`device_cert`) the ILM peer address names; also the server-side
+# post-quantum sign-in settings in tests (tests/common/src/pq.rs).
+citadel_user = { git = "https://github.com/Avarok-Cybersecurity/Citadel-Protocol", default-features = false, rev = "5acc5984" }
 
 # Standard deps
 serde = { version = "1.0.104", features = ["derive"] }

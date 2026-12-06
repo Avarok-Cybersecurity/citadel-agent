@@ -39,7 +39,7 @@ impl Supervisors {
             return false;
         }
         let (signals, rx) = unbounded_channel();
-        let task = tokio::spawn(shell::run(Core::new(policy, cid), policy, ports, rx));
+        let task = crate::rt::spawn(shell::run(Core::new(policy, cid), policy, ports, rx));
         slots.insert(cid, Slot { signals, task });
         true
     }

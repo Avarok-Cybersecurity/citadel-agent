@@ -23,8 +23,8 @@ use citadel_internal_service_types::{
 use citadel_sdk::prelude::{BackendType, Ratchet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 use uuid::Uuid;
+use web_time::Instant;
 
 /// Where the SDK saves a received file under its filesystem backend's home:
 /// `{home}/transfers/{source_cid}/{name}` (citadel_user directory_store.rs,
@@ -119,7 +119,7 @@ async fn read<T: IOInterface + Sync, R: Ratchet>(
     };
     let generation = ticket.generation;
     let outcome = match sdk_transfer_root(this.remote().account_manager().get_backend_type()) {
-        Ok(root) => tokio::task::spawn_blocking(move || {
+        Ok(root) => crate::rt::spawn_blocking(move || {
             if source == Source::Received && !ticket.saved.exists() {
                 return Err(GONE.to_string());
             }
@@ -157,6 +157,7 @@ pub(crate) const REPLACED: &str =
 /// The directory the SDK saves received files under, for `backend`.
 pub(crate) fn sdk_transfer_root(backend: &BackendType) -> Result<PathBuf, String> {
     match backend {
+        #[cfg(not(target_arch = "wasm32"))]
         BackendType::Filesystem(home) => Ok(Path::new(home).join(SDK_FILE_TRANSFER_SUBDIR)),
         _ => Err("this agent has no filesystem backend, so it holds no pulled files".into()),
     }

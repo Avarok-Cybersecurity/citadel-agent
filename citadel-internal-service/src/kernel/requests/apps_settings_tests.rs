@@ -79,7 +79,7 @@ impl HostIo for Buckets {
     fn send_frame(&self, _: InternalServiceRequest) -> BoxFuture<'static, Result<(), String>> {
         panic!("the grant's store sends no frame")
     }
-    fn connected_peers(&self, _: u64) -> Vec<u64> {
+    fn connected_peers(&self, _: u64) -> Vec<(u64, citadel_user::device_cert::DeviceId)> {
         vec![]
     }
     fn deliver(&self, _: u64, _: MessageNotification) -> BoxFuture<'static, bool> {

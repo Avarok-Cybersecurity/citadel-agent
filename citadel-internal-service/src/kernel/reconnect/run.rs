@@ -16,8 +16,8 @@ use citadel_sdk::prelude::{CitadelClientServerConnection, ProtocolRemoteTargetEx
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 use uuid::Uuid;
+use web_time::Instant;
 
 /// The session's handoff, whose attempt lock a takeover takes to wait out an attempt in
 /// flight (see `Handoff`).
@@ -37,7 +37,7 @@ pub(super) async fn run<T: IOInterface + Sync, R: Ratchet>(
     let mut attempt: u32 = 0;
     let mut delay = this.reconnect_policy.delay_before(attempt);
     loop {
-        tokio::time::sleep(delay).await;
+        citadel_io::time::sleep(delay).await;
         let Some(gate) = attempt_gate(&this.server_connection_map, cid) else {
             info!(target: LOG_TARGET, "[Reconnect] {cid} was ended while reconnecting; stopping");
             return;

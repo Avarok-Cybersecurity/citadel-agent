@@ -18,7 +18,7 @@ async fn a_message_crosses_between_two_agent_hosted_ilms_once_and_in_order() {
     send(&b, ALICE, b"reply").await;
     assert_eq!(next(&mut alice.delivered).await.message, b"reply");
     assert!(
-        tokio::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
+        citadel_io::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
             .await
             .is_err(),
         "a message was delivered twice"
@@ -36,7 +36,7 @@ async fn a_message_nobody_can_take_yet_is_kept_not_lost() {
 
     send(&a, BOB, b"while away").await;
     assert!(
-        tokio::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
+        citadel_io::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
             .await
             .is_err(),
         "delivered although nobody could take it"
@@ -131,15 +131,15 @@ async fn agent_hosted_ilms_learn_that_each_other_carries_internal_http() {
         send(&b, ALICE, b"pong").await;
         next(&mut alice.delivered).await;
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let deadline = citadel_io::time::Instant::now() + Duration::from_secs(3);
     while !(a.peer_capabilities(BOB).carries_internal_http()
         && b.peer_capabilities(ALICE).carries_internal_http())
     {
         assert!(
-            tokio::time::Instant::now() < deadline,
+            citadel_io::time::Instant::now() < deadline,
             "the advertisement never arrived"
         );
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        citadel_io::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -170,4 +170,38 @@ async fn a_message_to_your_own_account_is_refused_and_never_queued() {
             .await
             .expect("the account's store is readable");
     assert!(pending.is_empty(), "a message to itself was queued");
+}
+
+/// Bob's link moves from his first device to his second, which numbers its messages from its
+/// own store. Each device is its own conversation, so the second device's first message is not
+/// held behind the first device's frontier, and Alice's reply goes to the device her link
+/// reaches. Control: have `IlmHost::arrived_over` name `FIRST_DEVICE` for every link → the
+/// second device's message is held as a gap and never delivered.
+#[tokio::test]
+async fn a_conversation_follows_the_peers_device() {
+    let (mut alice, bob_1) = pair();
+    let a = host(&alice).await;
+    let b1 = host(&bob_1).await;
+    send(&b1, ALICE, b"from bob's first device").await;
+    assert_eq!(
+        next(&mut alice.delivered).await.message,
+        b"from bob's first device"
+    );
+    // Bob's first device goes away: its ILM stops and its link is gone.
+    bob_1.registry.stop(BOB);
+    drop(b1);
+    *bob_1.io.peer_registry.lock() = Weak::new();
+
+    let mut bob_2 = account(BOB, ALICE);
+    *bob_2.io.peer_registry.lock() = Arc::downgrade(&alice.registry);
+    *alice.io.peer_registry.lock() = Arc::downgrade(&bob_2.registry);
+    *alice.io.peer_device.lock() = [2; 16];
+    let b2 = host(&bob_2).await;
+    send(&b2, ALICE, b"from bob's second device").await;
+    assert_eq!(
+        next(&mut alice.delivered).await.message,
+        b"from bob's second device"
+    );
+    send(&a, BOB, b"reply").await;
+    assert_eq!(next(&mut bob_2.delivered).await.message, b"reply");
 }

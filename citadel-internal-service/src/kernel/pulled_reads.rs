@@ -29,7 +29,7 @@ use crate::kernel::requests::file::file_identity::FileIdentity;
 use crate::kernel::requests::file::upload::MAX_BROWSER_TRANSFER_TOTAL_BYTES;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// The most one `ReadPulledFileChunk` may ask for; a larger `max_len` is refused.
 pub const MAX_READ_CHUNK_BYTES: u32 = 1024 * 1024;

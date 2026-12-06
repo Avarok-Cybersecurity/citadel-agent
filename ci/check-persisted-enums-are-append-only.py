@@ -370,6 +370,12 @@ def compare(old: TypeDef, new: TypeDef) -> str | None:
         return None if old.fields == new.fields else "fields changed (bincode encodes every field, in order)"
     if new.items[: len(old.items)] == old.items:
         return None
+    if old.items and old.items[-1][0].startswith("serde(other);") and new.items[-1:] == old.items[-1:]:
+        # serde requires its decode-only catch-all to stay the last variant, so a new variant goes
+        # just before it. Nothing encodes the catch-all (it only names a newer build's tag that
+        # this one cannot read), so its own index never appears in stored or sent bytes.
+        if new.items[: len(old.items) - 1] == old.items[:-1]:
+            return None
     for i, (o, n) in enumerate(zip(old.items, new.items)):
         if o != n:
             if o[0] != n[0]:
@@ -398,9 +404,10 @@ def main() -> int:
         for (name, path), new in sorted(reached.items()):
             if args.list:
                 print(f"  {root.name} reaches {name} ({path})")
-            before = [d for d in base_types.get(name, []) if d.path == path] or (
-                base_types.get(name, []) if len(base_types.get(name, [])) == 1 else []
-            )
+            # Found at another path, a type counts as moved only if its base definition is gone
+            # from there: a new type that merely shares a name with one still in place is new.
+            moved = [d for d in base_types.get(name, []) if d.path not in {n.path for n in now_types[name]}]
+            before = [d for d in base_types.get(name, []) if d.path == path] or (moved if len(moved) == 1 else [])
             if not before:
                 continue  # new in this diff: nothing deployed to stay compatible with
             why = compare(before[0], new)

@@ -1,15 +1,24 @@
-//! The in-memory server's side of `ServerPath`: relay, directory, mailbox.
+//! The in-memory server's capabilities, one trait at a time: forwarding, the
+//! directory, the mailbox.
 
 use super::link::{carries, MemError};
 use super::server::MemServerPath;
 use crate::ids::{Cid, Cursor, DeviceId, Ttl};
 use crate::messenger::Clock;
-use crate::path::{Batch, Deposit, DeviceEntry, DeviceSet, RelayOutcome, ServerPath};
+use crate::path::{
+    Batch, Deposit, DeviceEntry, DeviceSet, Directory, ForwardOutcome, Forwarder, Listing, Mailbox,
+};
 use crate::plan::Presence;
 use crate::wire::SealedEnvelope;
 
-impl ServerPath for MemServerPath {
-    async fn relay(&mut self, to: DeviceId, env: SealedEnvelope) -> Result<RelayOutcome, MemError> {
+impl Forwarder for MemServerPath {
+    type Error = MemError;
+
+    async fn forward(
+        &mut self,
+        to: DeviceId,
+        env: SealedEnvelope,
+    ) -> Result<ForwardOutcome, MemError> {
         self.up()?;
         let live = self
             .server
@@ -21,33 +30,41 @@ impl ServerPath for MemServerPath {
             .map(|d| d.inbox.clone());
         if let Some(inbox) = live {
             inbox.borrow_mut().push(env.to_frame());
-            return Ok(RelayOutcome::Forwarded);
+            return Ok(ForwardOutcome::Forwarded);
         }
         let ttl = env.header.ttl;
         self.server
             .deposit(to, env, ttl)
-            .map(RelayOutcome::Stored)
-            .ok_or(MemError::Down)
+            .map(ForwardOutcome::Stored)
+            .map_err(MemError::Refused)
     }
+}
 
-    async fn devices(&mut self, cid: Cid) -> Result<DeviceSet, MemError> {
+impl Directory for MemServerPath {
+    type Error = MemError;
+
+    /// No revocation list: the memory server keeps none.
+    async fn devices(&mut self, cid: Cid) -> Result<Listing, MemError> {
         self.up()?;
         let state = self.server.0.borrow();
-        let entries = state
-            .devices
-            .iter()
-            .filter(|(d, _)| d.cid == cid)
-            .map(|(device, d)| DeviceEntry {
-                device: *device,
-                key: d.key.clone(),
-                presence: if carries(d.health) {
-                    Presence::Online
-                } else {
-                    Presence::Offline
-                },
-            });
-        Ok(DeviceSet(entries.collect()))
+        let found = state.mailbox.0.borrow().devices(cid);
+        let entries = found.into_iter().map(|(device, key)| DeviceEntry {
+            device,
+            key,
+            presence: match state.devices.get(&device) {
+                Some(d) if carries(d.health) => Presence::Online,
+                _ => Presence::Offline,
+            },
+        });
+        Ok(Listing {
+            devices: DeviceSet(entries.collect()),
+            revocations: None,
+        })
     }
+}
+
+impl Mailbox for MemServerPath {
+    type Error = MemError;
 
     async fn deposit(
         &mut self,
@@ -56,35 +73,22 @@ impl ServerPath for MemServerPath {
         ttl: Option<Ttl>,
     ) -> Result<Deposit, MemError> {
         self.up()?;
-        self.server.deposit(to, env, ttl).ok_or(MemError::Down)
+        self.server.deposit(to, env, ttl).map_err(MemError::Refused)
     }
 
     async fn take(&mut self, after: Cursor, max: u32) -> Result<Batch, MemError> {
         self.up()?;
         let state = self.server.0.borrow();
         let now = state.clock.now();
-        let Some(dev) = state.devices.get(&self.device) else {
-            return Ok(Batch::default());
-        };
-        let items = dev
+        Ok(state
             .mailbox
-            .range(Cursor(after.0 + 1)..)
-            .filter(|(_, (_, at))| *at > now);
-        Ok(Batch(
-            items
-                .take(max as usize)
-                .map(|(c, (env, _))| (*c, env.clone()))
-                .collect(),
-        ))
+            .take_at(now, state.limits.max_ttl_ms, self.device, after, max))
     }
 
     async fn ack(&mut self, up_to: Cursor) -> Result<(), MemError> {
         self.up()?;
-        let mut state = self.server.0.borrow_mut();
-        if let Some(dev) = state.devices.get_mut(&self.device) {
-            dev.mailbox.retain(|c, _| *c > up_to);
-            dev.by_id.retain(|_, c| *c > up_to);
-        }
+        let state = self.server.0.borrow();
+        state.mailbox.0.borrow_mut().ack(self.device, up_to);
         Ok(())
     }
 }

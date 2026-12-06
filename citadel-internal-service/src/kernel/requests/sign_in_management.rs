@@ -77,6 +77,7 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
             recovery_phrase: None,
             admission: None,
             resume_lifetime_s: None,
+            device: None,
         },
     );
     // The resume credential this session holds goes with the change, so the server hands it
@@ -161,6 +162,7 @@ async fn keep_what_now_signs_in<T: IOInterface + Sync, R: Ratchet>(
         conn.reconnect.reauth = reauth_change::kept_after(current, change, reissued);
         (conn.username.clone(), fingerprint)
     };
+    this.keep_session(cid);
     let fingerprint = match fingerprint {
         Fingerprint::Unchanged => return,
         Fingerprint::None => None,

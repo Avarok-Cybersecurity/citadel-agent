@@ -12,14 +12,13 @@ use async_trait::async_trait;
 use citadel_io::tokio::sync::{RwLock, mpsc};
 use futures::{Sink, Stream};
 // use send_wrapper::SendWrapper;  // Not needed with channel-based approach
-use ws_stream_wasm::{WsMessage, WsMeta};
 // use futures_util::{SinkExt as FuturesSinkExt, StreamExt as FuturesStreamExt};
 use once_cell::sync::{Lazy, OnceCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod app_signature;
 mod connection_lifecycle;
-use connection_lifecycle::{refuse_init, should_report_death, teardown_before_connect};
+use connection_lifecycle::{refuse_init, teardown_before_connect};
 use std::sync::RwLock as StdRwLock;
 use wasm_bindgen::prelude::*;
 
@@ -51,6 +50,9 @@ macro_rules! debug_log {
 macro_rules! console_log {
     ($($t:tt)*) => (log(&format_args!($($t)*).to_string()))
 }
+
+mod carrier;
+use carrier::{AgentFramePort, Carrier};
 
 // Native BigInt serialization using serde-wasm-bindgen
 // u64 values are converted to JavaScript BigInt to avoid overflow
@@ -269,16 +271,29 @@ pub fn main() {
 
 #[wasm_bindgen]
 pub async fn init(ws_url: String) -> Result<(), JsValue> {
-    init_inner(ws_url, false).await
+    init_inner(Carrier::WebSocket(ws_url), false).await
 }
 
 // Should only be called when manually triggered by the UI "Retry Now" button
 #[wasm_bindgen]
 pub async fn restart(ws_url: String) -> Result<(), JsValue> {
-    init_inner(ws_url, true).await
+    init_inner(Carrier::WebSocket(ws_url), true).await
 }
 
-async fn init_inner(ws_url: String, restart: bool) -> Result<(), JsValue> {
+/// As `init`, over a port the page hands in rather than a socket this client opens: how the
+/// in-page agent's Worker is reached (typescript-client `WorkerAgentTransport`).
+#[wasm_bindgen]
+pub async fn init_with_port(port: AgentFramePort) -> Result<(), JsValue> {
+    init_inner(Carrier::Port(port), false).await
+}
+
+/// As `restart`, over a port.
+#[wasm_bindgen]
+pub async fn restart_with_port(port: AgentFramePort) -> Result<(), JsValue> {
+    init_inner(Carrier::Port(port), true).await
+}
+
+async fn init_inner(carrier: Carrier, restart: bool) -> Result<(), JsValue> {
     let initialized = is_initialized();
 
     if refuse_init(restart, initialized) {
@@ -288,7 +303,7 @@ async fn init_inner(ws_url: String, restart: bool) -> Result<(), JsValue> {
     }
 
     if teardown_before_connect(restart, initialized) {
-        console_log!("Restarting WASM client with URL: {}", ws_url);
+        console_log!("Restarting WASM client with {}", carrier.describe());
         close_connection().await?;
     } else if restart {
         // A restart with nothing to tear down. This used to be rejected with
@@ -301,7 +316,7 @@ async fn init_inner(ws_url: String, restart: bool) -> Result<(), JsValue> {
         // Initialize the Rust log crate to route to browser console
         // This makes log::info!, log::warn!, etc. visible in DevTools
         console_log::init_with_level(log::Level::Info).ok();
-        console_log!("Initializing WASM client with URL: {}", ws_url);
+        console_log!("Initializing WASM client with {}", carrier.describe());
     }
 
     // Captured AFTER any teardown, so this task is stamped with the generation
@@ -309,8 +324,8 @@ async fn init_inner(ws_url: String, restart: bool) -> Result<(), JsValue> {
     let connection_generation = CONNECTION_GENERATION.load(Ordering::SeqCst);
 
     // Create channels for WebSocket communication
-    let (sink_tx, mut sink_rx) = mpsc::unbounded_channel::<InternalServicePayload>();
-    let (shutdown_tx, mut shutdown_rx) = citadel_io::tokio::sync::oneshot::channel::<()>();
+    let (sink_tx, sink_rx) = mpsc::unbounded_channel::<InternalServicePayload>();
+    let (shutdown_tx, shutdown_rx) = citadel_io::tokio::sync::oneshot::channel::<()>();
     let (stream_tx, stream_rx) =
         mpsc::unbounded_channel::<std::io::Result<InternalServicePayload>>();
 
@@ -321,111 +336,16 @@ async fn init_inner(ws_url: String, restart: bool) -> Result<(), JsValue> {
         Err(_) => return Err(JsValue::from_str("Sink channel lock poisoned")),
     }
 
-    // Connect to WebSocket and spawn communication task
-    let (_ws_meta, ws_stream) = WsMeta::connect(&ws_url, None)
-        .await
-        .map_err(|e| JsValue::from_str(&format!("WebSocket connection failed: {:?}", e)))?;
-
-    console_log!("WebSocket connected successfully");
-
-    // Spawn task to handle WebSocket communication
-    wasm_bindgen_futures::spawn_local(async move {
-        use futures::{SinkExt, StreamExt};
-
-        let (mut ws_sink, mut ws_stream) = ws_stream.split();
-
-        loop {
-            citadel_io::tokio::select! {
-                _terminated = &mut shutdown_rx => {
-                    console_log!("Shutdown signal received");
-                    break;
-                }
-                // Handle outgoing messages from sink_rx
-                Some(payload) = sink_rx.recv() => {
-                    match serde_json::to_string(&payload) {
-                        Ok(json) => {
-                            //debug_log!("Sending JSON to server: {}", json);
-                            let message = WsMessage::Text(json);
-                            if let Err(e) = ws_sink.send(message).await {
-                                console_log!("Error sending WebSocket message: {:?}", e);
-                                break;
-                            }
-                            // Success case: No log needed - reduces console noise significantly
-                            // (removed verbose "JSON message sent successfully" log)
-                        }
-                        Err(e) => {
-                            console_log!("Error serializing payload: {:?}", e);
-                            break;
-                        }
-                    }
-                }
-
-                // Handle incoming messages from WebSocket
-                Some(message) = ws_stream.next() => {
-                    match message {
-                        WsMessage::Text(text) => {
-                            // DEBUG: Log raw JSON for ListRegisteredPeersResponse to trace HashMap data
-                            //
-                            // Sliced by byte, this panicked when byte 500 fell
-                            // mid-codepoint -- a registered peer with an emoji
-                            // or CJK username near that offset was enough. The
-                            // panic lands in the WebSocket read loop, so a debug
-                            // log line killed the user's connection to their own
-                            // agent.
-                            if text.contains("ListRegisteredPeersResponse") {
-                                console_log!(
-                                    "[WASM-DEBUG] Raw JSON (ListRegisteredPeersResponse): {}",
-                                    truncate_on_char_boundary(&text, 500)
-                                );
-                            }
-
-                            match serde_json::from_str::<InternalServicePayload>(&text) {
-                                Ok(payload) => {
-                                    if stream_tx.send(Ok(payload)).is_err() {
-                                        console_log!("Stream receiver closed");
-                                        break;
-                                    }
-                                }
-                                Err(e) => {
-                                    console_log!("Error deserializing payload: {:?}", e);
-                                    let err = std::io::Error::new(std::io::ErrorKind::InvalidData, e);
-                                    if stream_tx.send(Err(err)).is_err() {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        WsMessage::Binary(_) => {
-                            console_log!("Received binary message (not supported)");
-                        }
-                    }
-                }
-
-                else => {
-                    console_log!("WebSocket streams closed");
-                    break;
-                }
-            }
-        }
-
-        console_log!("WebSocket communication task ended");
-
-        // Only if this is still the LIVE connection. `close_connection` drops
-        // the state, which ends this task -- so every deliberate teardown used
-        // to look exactly like a failure: the retry modal reappeared during a
-        // restart the user had just asked for, and background services were
-        // stopped on a clean sign-out.
-        if should_report_death(
-            connection_generation,
-            CONNECTION_GENERATION.load(Ordering::SeqCst),
-        ) {
-            // Notify JavaScript that the WebSocket connection has died
-            // This allows the UI to show a retry modal
-            on_websocket_disconnected("WebSocket communication task ended");
-        } else {
-            console_log!("Connection was closed deliberately; not reporting a failure");
-        }
-    });
+    carrier::open(
+        carrier,
+        carrier::Pump {
+            sink_rx,
+            stream_tx,
+            shutdown_rx,
+            generation: connection_generation,
+        },
+    )
+    .await?;
 
     // Create IO implementation with channels
     let io_implementation = WasmWebSocketIO::new(sink_tx, stream_rx);

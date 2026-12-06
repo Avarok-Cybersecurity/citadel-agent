@@ -2,12 +2,15 @@
 //! is the agent's, not an account's, so it cannot live in an account's byte map: it exists
 //! before the first account and outlives every deregistration.
 //!
-//! The binary chooses the adapter, as it chooses the SDK backend: a directory under the data dir
-//! for the filesystem backend, memory otherwise. There is no default.
+//! The binary chooses the adapter, as it chooses the SDK backend (`identity_store_for`): a
+//! directory under the data dir for the filesystem backend, a record beside the accounts for a
+//! browser store (kernel/browser_records.rs), memory for an in-memory backend. There is no default.
 
 use async_trait::async_trait;
+use citadel_sdk::prelude::BackendType;
 use parking_lot::Mutex;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[async_trait]
 pub trait IdentityStore: Send + Sync + 'static {
@@ -61,9 +64,61 @@ impl IdentityStore for FsIdentityStore {
     }
 }
 
+/// Where the identity record is kept: `<data dir>/identity` beside a filesystem backend's
+/// accounts, `agent/identity.json` beside a browser store's, memory with an in-memory backend. It
+/// persists exactly when the accounts do.
+pub fn identity_store_for(backend: &BackendType) -> Result<Arc<dyn IdentityStore>, String> {
+    match backend {
+        BackendType::InMemory => Ok(Arc::new(MemoryIdentityStore::default())),
+        #[cfg(not(target_family = "wasm"))]
+        BackendType::Filesystem(dir) => Ok(Arc::new(FsIdentityStore::new(
+            std::path::Path::new(dir).join("identity"),
+        ))),
+        #[cfg(target_arch = "wasm32")]
+        BackendType::Opfs(_) | BackendType::IndexedDb(_) => Ok(Arc::new(
+            crate::kernel::browser_records::BrowserRecords::beside(backend)?.record(FILE_NAME),
+        )),
+        #[allow(unreachable_patterns)]
+        _ => Err(
+            "an identity is kept only beside an in-memory, filesystem or browser backend".into(),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn each_backend_names_its_own_store_and_memory_forgets_with_the_process() {
+        let dir = std::env::temp_dir().join(format!("identity-for-{}", uuid::Uuid::new_v4()));
+        let backend = BackendType::Filesystem(dir.to_string_lossy().into_owned());
+        identity_store_for(&backend)
+            .unwrap()
+            .save(b"kept".to_vec())
+            .await
+            .unwrap();
+        let again = identity_store_for(&backend).unwrap().load().await.unwrap();
+        assert_eq!(
+            again,
+            Some(b"kept".to_vec()),
+            "a filesystem backend's identity is on disk"
+        );
+        assert!(dir.join("identity").join(FILE_NAME).exists());
+
+        identity_store_for(&BackendType::InMemory)
+            .unwrap()
+            .save(b"x".to_vec())
+            .await
+            .unwrap();
+        let fresh = identity_store_for(&BackendType::InMemory)
+            .unwrap()
+            .load()
+            .await
+            .unwrap();
+        assert_eq!(fresh, None, "each in-memory store is its own");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn the_file_store_round_trips_and_replaces_whole() {

@@ -2,9 +2,9 @@
 
 use crate::kernel::supervisor::ports::Clock;
 use crate::kernel::supervisor::types::Millis;
+use citadel_io::time::{sleep_until, Duration, Instant};
 use futures::future::BoxFuture;
 use futures::FutureExt;
-use tokio::time::{sleep_until, Duration, Instant};
 
 pub(super) struct TokioClock {
     start: Instant,

@@ -5,6 +5,38 @@
 // Export the WASM-based client for browser environments
 export { InternalServiceWasmClient } from './InternalServiceWasmClient.js';
 export { loadWasmModule } from './wasm-module.js';
+export { createAgentTransport } from './transport/agent-transport.js';
+export { createLoopbackTransport } from './transport/loopback-websocket.js';
+export { createWorkerTransport } from './transport/worker-agent.js';
+export { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
+export { StandbyAgent } from './transport/standby-agent.js';
+export { createInPageAgent, NoDurableAgentStoreError, IN_PAGE_STORE_LOCK_WAIT_MS } from './transport/in-page-agent.js';
+export type { InPageAgent, InPageAgentSettings } from './transport/in-page-agent.js';
+export {
+    exportAccountRecords,
+    importAccountRecords,
+    writerLease,
+    leaseLapsesInMs,
+    handOverToInstalledAgent,
+    mirrorInstalledAgent,
+    HandoverRefusedError,
+} from './transport/handover.js';
+export type { HandoverPort, HandOverSteps, HandedOver } from './transport/handover.js';
+export { startMirroring } from './transport/mirror-schedule.js';
+export type { MirrorResult, MirrorSchedule, MirrorTimer, Mirroring } from './transport/mirror-schedule.js';
+export { probeAgentStore, requestPersistentStorage, storagePersistence } from './transport/agent-store.js';
+export type { StoragePersistence, StorageProbeSurface, PersistenceSurface, IndexedDbSurface } from './transport/agent-store.js';
+export type {
+    AgentTransport,
+    AgentTransportConfig,
+    AgentTransportKind,
+    AgentFramePort,
+    AgentStoreChoice,
+    InPageAgentConfig,
+    WasmTransportBindings,
+    WorkerLike,
+    WorkerTransportConfig,
+} from './transport/agent-transport.js';
 export type {
     WasmClientConfig,
     WasmModule,

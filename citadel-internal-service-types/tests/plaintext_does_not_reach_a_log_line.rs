@@ -161,3 +161,44 @@ fn secbuffer_still_redacts_itself() {
         "SecBuffer printed its bytes:\n{rendered}"
     );
 }
+
+/// The secret as lowercase hex, the other way a byte field gets printed.
+fn secret_as_hex() -> String {
+    secret_body().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Neither the decimal nor the hex form of the secret is in `rendered`.
+fn no_secret_in(rendered: &str, what: &str) {
+    assert!(
+        !rendered.contains(&secret_as_debug_bytes()),
+        "{what}: the body appeared as decimal bytes:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains(&secret_as_hex()[..16]),
+        "{what}: the body appeared as hex:\n{rendered}"
+    );
+}
+
+/// A mailbox body is the user's message, both on the way out (`MailboxSend`) and as taken
+/// (`MailboxItem`, inside `MailboxTaken`).
+#[test]
+fn a_mailbox_body_is_not_printed_by_debug() {
+    let send = citadel_internal_service_types::InternalServiceRequest::MailboxSend {
+        request_id: Uuid::nil(),
+        cid: 1,
+        to: vec![2],
+        body: secret_body(),
+        ttl_ms: None,
+    };
+    no_secret_in(&format!("{send:?}"), "MailboxSend");
+    let item = citadel_internal_service_types::MailboxItem {
+        from: citadel_internal_service_types::MailboxDevice {
+            cid: 2,
+            device_hex: "00".repeat(16),
+        },
+        id_hex: "11".repeat(16),
+        seq: 1,
+        body: secret_body(),
+    };
+    no_secret_in(&format!("{item:?}"), "MailboxItem");
+}

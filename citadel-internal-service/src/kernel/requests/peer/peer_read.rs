@@ -17,7 +17,7 @@ pub(super) fn spawn_read_stream<R: Ratchet>(
     peer_cid: u64,
     request_id: Option<Uuid>,
 ) {
-    tokio::spawn(async move {
+    crate::rt::spawn(async move {
         info!(target:"citadel","[P2P-RECV-CONNECT] *** Starting P2P read stream for LOCAL_CID={cid} from PEER={peer_cid} ***");
         info!(target:"citadel","[P2P-RECV-CONNECT] This stream will receive messages SENT BY peer {peer_cid}");
         while let Some(message) = stream.next().await {

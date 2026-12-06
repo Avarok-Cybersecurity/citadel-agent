@@ -23,6 +23,8 @@ pub enum Event {
     Expired { device: DeviceId, id: MessageId },
     /// The durable store refused a change the outbox made.
     StoreFailed { why: String },
+    /// Owed acks could not be sealed; they stay owed.
+    AckFailed(super::ack::AckError),
 }
 
 impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
@@ -34,11 +36,14 @@ where
     K: Clock + Entropy,
     O: OutboxStore,
 {
-    /// Expire what has outlived its TTL, then try again whatever is due,
+    /// Send owed acks, expire what has outlived its TTL, then try again whatever is due,
     /// including everything on hold: a path may have come up since.
     pub async fn tick(&mut self) -> Vec<Event> {
         let now = self.env.now();
         let mut events = Vec::new();
+        if let Err(e) = self.flush_acks().await {
+            events.push(Event::AckFailed(e));
+        }
         for (id, entry) in self.outbox.expire(now) {
             if let Err(why) = self.store.put(&entry).await {
                 events.push(Event::StoreFailed { why });

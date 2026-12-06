@@ -33,7 +33,7 @@ impl Clock for SystemClock {
     }
 
     fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()> {
-        Box::pin(tokio::time::sleep(duration))
+        Box::pin(citadel_io::time::sleep(duration))
     }
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn spawn<T: IOInterface + Sync, R: Ratchet>(
     watched: ResumeCredential,
 ) {
     let this = this.clone();
-    drop(tokio::task::spawn(async move {
+    drop(crate::rt::spawn(async move {
         let still_held = || {
             let lock = this.server_connection_map.read();
             lock.get(&cid)

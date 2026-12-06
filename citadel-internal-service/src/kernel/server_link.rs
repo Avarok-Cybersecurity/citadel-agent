@@ -42,7 +42,7 @@ impl<R: Ratchet> SessionLink for ServerLinks<R> {
             .map(|conn| conn.sink_to_server.clone());
         Box::pin(async move {
             let sink = sink.ok_or_else(|| format!("session {cid} has no C2S link"))?;
-            let sent = tokio::time::timeout(SEND_TIMEOUT, async {
+            let sent = citadel_io::time::timeout(SEND_TIMEOUT, async {
                 let mut sink = sink.lock().await;
                 sink.set_security_level(AGENT_FRAME_SECURITY_LEVEL);
                 sink.send(frame).await
@@ -54,5 +54,14 @@ impl<R: Ratchet> SessionLink for ServerLinks<R> {
                 Err(_) => Err(format!("send timed out after {SEND_TIMEOUT:?}")),
             }
         })
+    }
+}
+
+impl<R: Ratchet> crate::kernel::multipath::SessionLinkStatus for ServerLinks<R> {
+    fn is_up(&self, cid: u64) -> bool {
+        self.map
+            .read()
+            .get(&cid)
+            .is_some_and(|conn| conn.link == crate::kernel::reconnect::LinkState::Up)
     }
 }

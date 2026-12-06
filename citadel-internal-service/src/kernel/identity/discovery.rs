@@ -3,6 +3,7 @@
 
 use async_trait::async_trait;
 use citadel_identity::CanonicalDomain;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 /// The contract's cap on the document.
@@ -23,10 +24,12 @@ pub(crate) fn well_known_url(domain: &CanonicalDomain) -> String {
 /// document is only ever trusted from the name it was asked for), the 64 KiB cap enforced while
 /// reading, and the protocol's `citadel_identity::WELL_KNOWN_FETCH_TIMEOUT_S` for the whole
 /// exchange.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct HttpsWellKnownFetch {
     client: reqwest::Client,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HttpsWellKnownFetch {
     pub fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
@@ -40,6 +43,7 @@ impl HttpsWellKnownFetch {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[async_trait]
 impl WellKnownFetch for HttpsWellKnownFetch {
     async fn fetch(&self, domain: &CanonicalDomain) -> Result<Vec<u8>, String> {

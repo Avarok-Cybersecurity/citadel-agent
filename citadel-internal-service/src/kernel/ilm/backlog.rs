@@ -19,7 +19,7 @@ pub(crate) async fn pending_by_peer(
         .map_err(|err| format!("{err:?}"))?;
     let mut by_peer: HashMap<u64, u32> = HashMap::new();
     for message in pending {
-        let count = by_peer.entry(message.destination_id()).or_default();
+        let count = by_peer.entry(message.destination_id().cid).or_default();
         *count = count.saturating_add(1);
     }
     Ok(by_peer)

@@ -2,11 +2,11 @@
 //! points at, hand it up, and ack the mailbox only once it is committed.
 
 use super::recv::{Inbound, RecvError};
-use super::{Clock, Entropy, Messenger};
-use crate::ids::{Cursor, Instant, MessageId};
+use super::{Clock, Entropy, Messenger, Waits};
+use crate::ids::{Cursor, DeviceId, Instant, MessageId};
 use crate::link::LinkError;
 use crate::outbox::OutboxStore;
-use crate::path::{PeerPath, SealedNotice, ServerPath};
+use crate::path::{Held, Mailbox, PeerPath, SealedNotice};
 use crate::state::{AccountState, DeviceCrypto};
 use crate::wire::decode_versioned;
 use alloc::vec::Vec;
@@ -51,7 +51,7 @@ impl Notice {
 
 impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
 where
-    S: ServerPath,
+    S: Mailbox,
     P: PeerPath,
     A: AccountState,
     C: DeviceCrypto,
@@ -59,7 +59,8 @@ where
     O: OutboxStore,
 {
     /// Open a notice and act on it. `Ring` and `Revoke` are the caller's to
-    /// act on and come back as they are; `Fetch` takes from the mailbox.
+    /// act on and come back as they are; `Fetch` takes from the mailbox. Needs only the
+    /// mailbox: acks owed to senders wait for `flush_acks`.
     pub async fn on_notice(
         &mut self,
         notice: &SealedNotice,
@@ -92,36 +93,67 @@ where
             if batch.0.is_empty() {
                 break;
             }
-            for (cursor, env) in batch.0 {
+            for (cursor, held) in batch.0 {
                 after = after.max(cursor);
-                let waits_on = self.accept_envelope(&env, &mut inbound).await?;
+                let waits_on = match held {
+                    Held::Envelope(env) => self.accept_envelope(&env, &mut inbound).await?,
+                    Held::Expired(receipt) => {
+                        if receipt.from_device != self.me {
+                            return Err(RecvError::Misaddressed(receipt.from_device));
+                        }
+                        inbound.expired.push((receipt.to_device, receipt.id));
+                        Waits::Receipt(receipt.to_device, receipt.id)
+                    }
+                };
                 self.taken.insert(cursor, waits_on);
             }
         }
         self.ack_mailbox().await?;
         Ok(inbound)
     }
+}
+
+impl<S, P, A, C, K, O> Messenger<S, P, A, C, K, O>
+where
+    S: Mailbox,
+    P: PeerPath,
+    A: AccountState,
+    C: DeviceCrypto,
+    K: Clock + Entropy,
+    O: OutboxStore,
+{
+    /// The caller has durably kept these expiry receipts (`Inbound::expired`): the mailbox
+    /// may now be acked past them.
+    pub async fn keep_expired(&mut self, kept: &[(DeviceId, MessageId)]) -> Result<(), RecvError> {
+        for waits in self.taken.values_mut() {
+            if let Waits::Receipt(device, id) = *waits {
+                if kept.contains(&(device, id)) {
+                    *waits = Waits::Nothing;
+                }
+            }
+        }
+        self.ack_mailbox().await
+    }
 
     /// Ack the mailbox up to the highest cursor below which nothing is still
-    /// waiting for a commit. Take never deletes, so until then a crash means
+    /// waiting for the caller. Take never deletes, so until then a crash means
     /// the same items are taken again and absorbed as duplicates.
     pub(super) async fn ack_mailbox(&mut self) -> Result<(), RecvError> {
         let mut up_to = None;
-        for (cursor, waits_on) in &self.taken {
-            match waits_on {
-                Some((from, seq)) if self.inbox.committed(*from) < *seq => break,
-                _ => up_to = Some(*cursor),
+        for (cursor, waits) in &self.taken {
+            match *waits {
+                Waits::Commit(from, seq) if self.inbox.committed(from) < seq => break,
+                Waits::Receipt(..) => break,
+                Waits::Commit(..) | Waits::Nothing => up_to = Some(*cursor),
             }
         }
         let Some(up_to) = up_to else { return Ok(()) };
-        if matches!(self.server.health(), crate::link::LinkHealth::Down { .. }) {
+        match self.server.ack(up_to).await {
+            Ok(()) => {}
             // Acked on the next fetch or commit; until then a retake is absorbed.
-            return Ok(());
+            Err(e) if e.is_down() => return Ok(()),
+            Err(_) => return Err(RecvError::Server { down: false }),
         }
-        self.server
-            .ack(up_to)
-            .await
-            .map_err(|e| RecvError::Server { down: e.is_down() })?;
         self.taken = self.taken.split_off(&Cursor(up_to.0 + 1));
         self.mailbox_acked = up_to;
         let me = self.me;

@@ -12,6 +12,8 @@ memory = []
 # The behaviour every `FrameLink` must have, as functions any implementation's
 # tests can call.
 conformance = []
+# A thread-safe in-memory mailbox store, for a native server.
+std = []
 
 [dependencies]
 minicbor = { version = "2", default-features = false, features = ["alloc", "derive"] }

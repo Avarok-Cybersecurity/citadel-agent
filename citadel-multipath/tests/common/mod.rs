@@ -10,6 +10,7 @@ use citadel_multipath::memory::{
 };
 use citadel_multipath::messenger::{Inbound, Limits, Messenger};
 use citadel_multipath::outbox::RetryPolicy;
+use citadel_multipath::server::{MailboxLimits, Quota};
 use citadel_multipath::{Cid, DeviceId, LinkHealth, MessageId, PathId};
 use crypto::{key_of, TestCrypto};
 use futures::executor::block_on;
@@ -26,16 +27,32 @@ pub const LIMITS: Limits = Limits {
         max_ms: 400,
     },
     outbox_cap: 10_000,
+    max_recipients: 1024,
+    outbox_bytes_cap: 1 << 30,
     inbox_cap: 10_000,
     take_batch: 16,
     commit_attempts: 8,
 };
 pub const MAX_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+/// Test values: far above what any test here deposits, so only the quota
+/// tests ever meet a cap.
+pub const MAILBOX: MailboxLimits = MailboxLimits {
+    max_ttl_ms: MAX_TTL_MS,
+    max_key_bytes: 8192,
+    max_take: 1024,
+    quota: Quota {
+        device_items: 100_000,
+        device_bytes: 1 << 30,
+        total_items: 1_000_000,
+        total_bytes: 1 << 32,
+    },
+};
 
-pub fn dev(cid: u64, slot: u32) -> DeviceId {
+/// Device `n` of account `cid`; device 0 is the account's first device (all zeros).
+pub fn dev(cid: u64, n: u8) -> DeviceId {
     DeviceId {
         cid: Cid(cid),
-        slot,
+        device: [n; 16],
     }
 }
 
@@ -54,12 +71,14 @@ pub struct World {
     pub auto_commit: bool,
     /// Bumped per (re)start, so a restarted device never reuses a message id.
     incarnation: u32,
+    /// What each device added from now on opens with (`LIMITS` unless a test narrows it).
+    pub limits: Limits,
 }
 
 impl World {
     pub fn new() -> Self {
         let clock = MemClock::default();
-        let server = MemServer::new(MAX_TTL_MS, clock.clone());
+        let server = MemServer::new(MAILBOX, clock.clone());
         Self {
             clock,
             server,
@@ -71,6 +90,7 @@ impl World {
             delivered: BTreeMap::new(),
             auto_commit: true,
             incarnation: 0,
+            limits: LIMITS,
         }
     }
 
@@ -81,7 +101,7 @@ impl World {
         self.incarnation += 1;
         let env = MemEnv::new(self.clock.clone(), self.incarnation);
         let node = block_on(Messenger::open(
-            LIMITS,
+            self.limits,
             path,
             account,
             TestCrypto(device),

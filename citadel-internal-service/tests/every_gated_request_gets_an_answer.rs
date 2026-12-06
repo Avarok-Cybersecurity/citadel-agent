@@ -111,6 +111,13 @@ fn every_gated_request_is_named_in_refusal_response() {
         )
         .expect("requests/conversation.rs");
     }
+    // So are the device mailbox's.
+    if body.contains("multipath::live::refusal(") {
+        body += &read_to_string(
+            repo_root().join("citadel-internal-service/src/kernel/multipath/live/mod.rs"),
+        )
+        .expect("multipath/live/mod.rs");
+    }
 
     let missing: Vec<&String> = gated
         .iter()

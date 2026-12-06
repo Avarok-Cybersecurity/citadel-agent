@@ -1,7 +1,7 @@
 use crate::kernel::apps::kv::APP_STORAGE_PREFIX;
 use crate::kernel::apps::settings::AGENT_KEY_PREFIX;
 use crate::kernel::requests::HandledRequestResult;
-use crate::kernel::updates::AUTO_INSTALL_KEY;
+use crate::kernel::store_keys::AUTO_INSTALL_KEY;
 use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};
 use citadel_sdk::prelude::{
     NetworkError, NodeRemote, ProtocolRemoteExt, Ratchet, SymmetricIdentifierHandleRef,

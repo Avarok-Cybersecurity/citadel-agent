@@ -197,7 +197,7 @@ impl ReconnectPolicy {
 /// the account ("Authentication failed"): the password this session kept is no longer the
 /// account's, or the account now asks for a factor a reconnect cannot give. It was retried
 /// for the whole ten minutes, 24 attempts, each refused the same way.
-const REFUSALS: [ErrorCode; 12] = [
+const REFUSALS: [ErrorCode; 13] = [
     ErrorCode::AccountClientNonExists,
     ErrorCode::AccountServerNonExists,
     ErrorCode::AccountInvalidUsername,
@@ -213,6 +213,8 @@ const REFUSALS: [ErrorCode; 12] = [
     ErrorCode::ResumeCredentialRevoked,
     // One side must be updated; no number of attempts changes that.
     ErrorCode::ProtocolVersionUnsupported,
+    // A browser cannot dial an account made over TCP whose server names no WebSocket URL.
+    ErrorCode::NoWebEndpoint,
 ];
 
 /// Whether a failed connect is worth repeating.

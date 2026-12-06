@@ -15,7 +15,7 @@ use citadel_sdk::logging::warn;
 use citadel_sdk::prelude::Ratchet;
 use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::time::Instant;
+use web_time::Instant;
 
 /// The sessions' pulled and received tables, as `find` reads them.
 pub(crate) trait RecordedFiles: ReceivedTables {

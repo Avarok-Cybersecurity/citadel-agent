@@ -30,7 +30,7 @@ use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// The session's cache of received files: a working set for in-order reads, not the record
 /// (that is the account's store), so evicting from it loses nothing.
@@ -88,7 +88,7 @@ pub(crate) fn on_received<R: Ratchet>(
         let Some(identity) = identify(&saved) else {
             return;
         };
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             let on_disk = |p: &Path| p.is_file();
             if let Err(e) = received_files::record(
                 store.as_ref(),

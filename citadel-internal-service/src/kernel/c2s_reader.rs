@@ -5,7 +5,9 @@
 
 use crate::kernel::apps::net::grants::GrantCache;
 use crate::kernel::identity::challenge::ChallengeWaiters;
+use crate::kernel::multipath::ServerFrameRoutes;
 use crate::kernel::session_route::SessionRoute;
+use crate::kernel::CitadelWorkspaceService;
 use crate::telemetry::TelemetryUplink;
 use citadel_internal_service_types::{InternalServiceResponse, MessageNotification};
 use citadel_sdk::prelude::{PeerChannelRecvHalf, Ratchet};
@@ -13,41 +15,66 @@ use futures::StreamExt;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// What reads each frame before the session's windows, in order; each may keep a frame.
+/// `telemetry` keeps the answers to the agent's own uploads (telemetry/uplink); `grants` the
+/// answers to host egress's questions about installs, and is told the link is up
+/// (kernel/apps/net/grants.rs); `challenges` the server's identity answers the agent waits on;
+/// `server_frames` every server-operation frame, for the session's multipath server path
+/// (kernel/multipath/c2s_demux.rs).
+pub(crate) struct Readers {
+    telemetry: Option<Arc<TelemetryUplink>>,
+    grants: Option<Arc<GrantCache>>,
+    challenges: Option<Arc<ChallengeWaiters>>,
+    server_frames: Arc<ServerFrameRoutes>,
+}
+
+impl Readers {
+    /// Whether `frame` goes on to the session's windows.
+    fn pass_on(&self, cid: u64, frame: &[u8]) -> bool {
+        self.telemetry
+            .as_ref()
+            .is_none_or(|t| t.on_server_frame(cid, frame))
+            && self
+                .grants
+                .as_ref()
+                .is_none_or(|g| g.on_server_frame(cid, frame))
+            && self
+                .challenges
+                .as_ref()
+                .is_none_or(|c| c.on_server_frame(cid, frame))
+            && self.server_frames.on_server_frame(cid, frame)
+    }
+}
+
+impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
+    pub(crate) fn c2s_readers(&self) -> Readers {
+        Readers {
+            telemetry: self.telemetry.clone(),
+            grants: self.apps.net.as_ref().map(|net| net.grants.clone()),
+            challenges: self.identity.as_ref().map(|id| id.waiters.clone()),
+            server_frames: self.server_frames.clone(),
+        }
+    }
+}
+
 /// `request_id` tags every notification with the Connect that opened the session.
 /// `route` resolves the attached connections per message, so windows that attach or
-/// drop while the session lives are followed (kernel/session_route.rs). `telemetry` reads
-/// each frame first and keeps the answers to the agent's own uploads (telemetry/uplink);
-/// `grants` keeps the answers to host egress's questions about installs, and is told the
-/// link is up (kernel/apps/net/grants.rs).
+/// drop while the session lives are followed (kernel/session_route.rs).
 pub(crate) fn spawn<R: Ratchet>(
     route: SessionRoute,
     cid: u64,
     mut stream: PeerChannelRecvHalf<R>,
     request_id: Uuid,
-    telemetry: Option<Arc<TelemetryUplink>>,
-    grants: Option<Arc<GrantCache>>,
-    challenges: Option<Arc<ChallengeWaiters>>,
+    readers: Readers,
 ) {
-    if let Some(grants) = &grants {
+    if let Some(grants) = &readers.grants {
         grants.link_up(cid);
     }
     let connection_read_stream = async move {
         while let Some(message) = stream.next().await {
             let message = message.into_buffer();
-            if let Some(uplink) = &telemetry {
-                if !uplink.on_server_frame(cid, message.as_ref()) {
-                    continue;
-                }
-            }
-            if let Some(grants) = &grants {
-                if !grants.on_server_frame(cid, message.as_ref()) {
-                    continue;
-                }
-            }
-            if let Some(challenges) = &challenges {
-                if !challenges.on_server_frame(cid, message.as_ref()) {
-                    continue;
-                }
+            if !readers.pass_on(cid, message.as_ref()) {
+                continue;
             }
             let message = InternalServiceResponse::MessageNotification(MessageNotification {
                 message: message.into(),
@@ -65,4 +92,26 @@ pub(crate) fn spawn<R: Ratchet>(
         crate::telemetry::span::session_span(cid),
         connection_read_stream,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citadel_multipath::server::SERVER_FRAME_TAG;
+
+    #[test]
+    fn the_reader_keeps_server_frames_from_the_windows() {
+        let server_frames = Arc::new(ServerFrameRoutes::new(4));
+        let mut path = server_frames.attach(9);
+        let readers = Readers {
+            telemetry: None,
+            grants: None,
+            challenges: None,
+            server_frames,
+        };
+        let frame = [SERVER_FRAME_TAG, 1, 2];
+        assert!(!readers.pass_on(9, &frame));
+        assert_eq!(path.try_recv().expect("the path has it"), frame);
+        assert!(readers.pass_on(9, b"{\"workspace\":1}"));
+    }
 }

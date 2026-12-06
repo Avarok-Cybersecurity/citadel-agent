@@ -175,10 +175,12 @@ pub async fn handle_open<T: IOInterface, R: Ratchet>(
             // long it takes when it does. Logging the elapsed time on success
             // is what turns the next green run into the measurement the
             // constant can be set from, instead of another guess.
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             let outcome = {
                 let pending: Vec<&mut OneshotReceiver<UdpChannel<R>>> = rxs.iter_mut().collect();
-                match tokio::time::timeout(UDP_WAIT, futures::future::select_all(pending)).await {
+                match citadel_io::time::timeout(UDP_WAIT, futures::future::select_all(pending))
+                    .await
+                {
                     Ok((result, _index, _rest)) => Ok(result),
                     Err(elapsed) => Err(elapsed),
                 }

@@ -181,7 +181,7 @@ where
         media_lane: MediaLaneTx,
     ) -> Self {
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
-        let pump = tokio::task::spawn(pump::pump_inbound(
+        let pump = crate::rt::spawn(pump::pump_inbound(
             udp_rx,
             shutdown_rx,
             cid,
@@ -211,7 +211,7 @@ where
         self.shutdown = None;
         self.outbound.lock().replace_sink(sink);
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
-        self.pump = Some(tokio::task::spawn(pump::pump_inbound(
+        self.pump = Some(crate::rt::spawn(pump::pump_inbound(
             udp_rx,
             shutdown_rx,
             cid,

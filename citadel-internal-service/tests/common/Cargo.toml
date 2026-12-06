@@ -8,7 +8,7 @@ default = ["citadel_sdk/multi-threaded"]
 vendored = ["citadel_sdk/vendored"]
 
 [dependencies]
-citadel_sdk = { workspace = true }
+citadel_sdk = { workspace = true, features = ["std", "filesystem"] }
 # A server with post-quantum sign-in (src/pq.rs): its settings are not in the SDK prelude.
 citadel_user = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "macros"] }
@@ -29,4 +29,4 @@ uuid = { workspace = true, features = [
 ]}
 
 [dev-dependencies]
-citadel_sdk = { workspace = true, features=["multi-threaded", "localhost-testing"] }
+citadel_sdk = { workspace = true, features=["std", "filesystem", "multi-threaded", "localhost-testing"] }

@@ -53,6 +53,7 @@ async fn spawn_agent_linked(
     let mut builder = NodeBuilder::<StackedRatchet>::default();
     let node = common::test_stun_servers()
         .apply(&mut builder)
+        .with_direct_path(DirectPathPolicy::CONSERVATIVE)
         .with_backend(backend.clone())
         .with_node_type(NodeType::Peer)
         .as_restartable_test_agent(&kernel, &backend);

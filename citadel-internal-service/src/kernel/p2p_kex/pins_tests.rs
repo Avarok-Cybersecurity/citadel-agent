@@ -1,7 +1,7 @@
 //! A first-sight pin is kept before anything reads it, and a pin that could not be kept is not
 //! used. The store is in memory; what it is handed is what a file would hold.
 //!
-//! Control: in `pin_first`, put the pin in the book before `store.save` → the first test reads it
+//! Control: in `save`, put the pin in the book before `store.save` → the first test reads it
 //! while the save is held open and fails.
 
 use super::*;
@@ -10,6 +10,14 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 const ALICE: u64 = 10;
 const BOB: u64 = 20;
 const KEY: &[u8] = b"bob's identity key";
+
+fn first(key: &[u8]) -> PinUpdate {
+    PinUpdate {
+        identity_key: key.to_vec(),
+        replaces: None,
+        revocations: None,
+    }
+}
 
 /// Holds the first save open until `release` fires; records what each save was handed.
 struct HeldStore {
@@ -54,9 +62,9 @@ async fn a_first_pin_is_saved_before_it_is_read_as_pinned() {
         saved: Mutex::default(),
     });
     let pins = PeerKeyPins::load(store.clone()).await.unwrap();
-    let pinning = tokio::spawn({
+    let pinning = crate::rt::spawn({
         let pins = pins.clone();
-        async move { pins.pin_first(BOB, ALICE, KEY).await }
+        async move { pins.save(BOB, ALICE, &first(KEY)).await }
     });
     while store.release.lock().await.is_some() {
         tokio::task::yield_now().await;
@@ -79,7 +87,7 @@ async fn a_first_pin_is_saved_before_it_is_read_as_pinned() {
 #[tokio::test]
 async fn a_pin_that_cannot_be_saved_is_not_pinned() {
     let pins = PeerKeyPins::load(Arc::new(FullDisk)).await.unwrap();
-    let refused = pins.pin_first(BOB, ALICE, KEY).await;
+    let refused = pins.save(BOB, ALICE, &first(KEY)).await;
     assert_eq!(refused, Err("the disk is full".to_string()));
     assert_eq!(pins.pinned(BOB, ALICE), None);
 }

@@ -62,7 +62,7 @@ async fn feed_two_frames(datagram_tx: &futures_mpsc::UnboundedSender<SecBuffer>)
     }
     // Real-time sleep: the jitter buffer holds the first frame back for
     // jitter_depth_micros (60 ms) measured against a wall-clock origin.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    citadel_io::time::sleep(Duration::from_millis(100)).await;
     for datagram in frame_datagrams(&mut packetizer, 1, vec![9u8; 100]) {
         datagram_tx.unbounded_send(datagram).expect("send datagram");
     }
@@ -75,7 +75,7 @@ async fn pump_returns_receive_half_on_shutdown() {
     let (client_tx, _client_rx) = client_channel();
     let (lane_tx, _lane_rx) = media_lane(8);
 
-    let pump = tokio::spawn(pump_inbound(
+    let pump = crate::rt::spawn(pump_inbound(
         datagram_rx,
         shutdown_rx,
         1,
@@ -95,7 +95,7 @@ async fn pump_reports_dead_path_when_stream_ends() {
     let (client_tx, _client_rx) = client_channel();
     let (lane_tx, _lane_rx) = media_lane(8);
 
-    let pump = tokio::spawn(pump_inbound(
+    let pump = crate::rt::spawn(pump_inbound(
         datagram_rx,
         shutdown_rx,
         1,
@@ -118,7 +118,7 @@ async fn pump_delivers_reassembled_frames_in_order() {
     // as long as nothing was actually separated.
     let (lane_tx, mut lane_rx) = media_lane(8);
 
-    let pump = tokio::spawn(pump_inbound(
+    let pump = crate::rt::spawn(pump_inbound(
         datagram_rx,
         shutdown_rx,
         11,
@@ -128,7 +128,7 @@ async fn pump_delivers_reassembled_frames_in_order() {
     ));
     feed_two_frames(&datagram_tx).await;
 
-    let notification = tokio::time::timeout(Duration::from_secs(5), lane_rx.recv())
+    let notification = citadel_io::time::timeout(Duration::from_secs(5), lane_rx.recv())
         .await
         .expect("frame within deadline")
         .expect("media lane open");
@@ -157,7 +157,7 @@ async fn pump_survives_client_loss_and_returns_receive_half() {
     let (lane_tx, _lane_rx) = media_lane(8);
     lane_tx.close();
 
-    let pump = tokio::spawn(pump_inbound(
+    let pump = crate::rt::spawn(pump_inbound(
         datagram_rx,
         shutdown_rx,
         1,
@@ -168,7 +168,7 @@ async fn pump_survives_client_loss_and_returns_receive_half() {
     // Delivery of the first frame fails against the dead client, which must end
     // the pump WITHOUT consuming the receive half.
     feed_two_frames(&datagram_tx).await;
-    let recovered = tokio::time::timeout(Duration::from_secs(5), pump)
+    let recovered = citadel_io::time::timeout(Duration::from_secs(5), pump)
         .await
         .expect("pump ends after client loss")
         .expect("pump join");
@@ -295,7 +295,7 @@ async fn a_call_moves_to_a_restored_transport() {
     assert!(old_out.try_recv().is_err(), "and the old one nothing more");
 
     feed_two_frames(&new_datagrams).await;
-    let delivered = tokio::time::timeout(Duration::from_secs(5), lane_rx.recv())
+    let delivered = citadel_io::time::timeout(Duration::from_secs(5), lane_rx.recv())
         .await
         .expect("the new stream's frame reaches the client");
     assert!(matches!(

@@ -9,14 +9,16 @@ use core::cell::RefCell;
 use core::future::poll_fn;
 use core::task::{Poll, Waker};
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemError {
     Down,
+    /// The server refused the operation; the link itself is fine.
+    Refused(crate::server::StoreError),
 }
 
 impl LinkError for MemError {
     fn is_down(&self) -> bool {
-        true
+        matches!(self, MemError::Down)
     }
 }
 

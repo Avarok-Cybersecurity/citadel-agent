@@ -158,7 +158,8 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                 crate::telemetry::span::spawn_in_current_span(async move {
                     use futures::StreamExt;
                     let first =
-                        tokio::time::timeout(super::FIRST_EVENT_TIMEOUT, subscription.next()).await;
+                        citadel_io::time::timeout(super::FIRST_EVENT_TIMEOUT, subscription.next())
+                            .await;
                     let Ok(first) = first else {
                         warn!(target: "citadel", "download: no event from the transfer within {:?}; no longer waiting for it", super::FIRST_EVENT_TIMEOUT);
                         return;

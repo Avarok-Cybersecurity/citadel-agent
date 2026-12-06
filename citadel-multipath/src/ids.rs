@@ -7,13 +7,15 @@ use minicbor::{Decode, Encode};
 #[cbor(transparent)]
 pub struct Cid(#[n(0)] pub u64);
 
-/// One device of an account. Each has its own crypto session (M1).
+/// One device of an account. Each has its own crypto session (M1). `device` is the device's
+/// own id, the one its C2S session signed in as (Citadel-Protocol `device_cert::DeviceId`); the
+/// account's first device is all zeros (`FIRST_DEVICE`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 pub struct DeviceId {
     #[n(0)]
     pub cid: Cid,
     #[n(1)]
-    pub slot: u32,
+    pub device: [u8; 16],
 }
 
 /// The end-to-end identity of one message: 16 random bytes, chosen by the sender.

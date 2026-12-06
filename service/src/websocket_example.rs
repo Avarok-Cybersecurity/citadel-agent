@@ -24,6 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let server_node = stun_servers
         .apply(&mut NodeBuilder::<RatchetType>::default())
+        .with_direct_path(citadel_sdk::prelude::PRODUCTION_DIRECT_PATH_POLICY)
         .with_node_type(NodeType::Server(server_addr))
         .with_path_policy(citadel_internal_service::path_policy::every_path_policy()?)
         // An example server on this machine: the SDK's limits for a localhost server.
@@ -72,14 +73,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let revfs_keys = service.revfs_key_source(std::sync::Arc::new(MemoryRevfsVault::default()))?;
     let kex_identity = service
-        .p2p_kex_identity(std::sync::Arc::new(
-            citadel_internal_service::kernel::p2p_kex::MemoryPeerKeyStore::default(),
-        ))
+        .p2p_kex_identity(
+            citadel_internal_service::kernel::p2p_kex::KexStores::for_backend(
+                &BackendType::InMemory,
+            )?,
+        )
         .await?;
 
     // Build and run the internal service node
     let internal_service_node = stun_servers
         .apply(&mut NodeBuilder::default())
+        .with_direct_path(citadel_sdk::prelude::PRODUCTION_DIRECT_PATH_POLICY)
         .with_node_type(NodeType::Peer)
         .with_backend(BackendType::InMemory)
         .with_max_security_level(MaxSecurityLevel::new(SecurityLevel::Custom(10))?)

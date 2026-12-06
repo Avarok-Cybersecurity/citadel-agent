@@ -25,7 +25,7 @@ fn row_1_an_up_peer_path_is_always_direct() {
 #[test]
 fn row_2_no_usable_peer_path_and_an_online_device_relays() {
     for peer in [None, Some(DOWN), Some(DEGRADED)] {
-        assert_eq!(plan(peer, UP, Presence::Online), Plan::Relay, "{peer:?}");
+        assert_eq!(plan(peer, UP, Presence::Online), Plan::Forward, "{peer:?}");
     }
 }
 
@@ -65,7 +65,7 @@ fn row_5_a_degraded_peer_path_with_no_server_is_still_tried_directly() {
 #[test]
 fn a_degraded_server_is_used_like_an_up_one() {
     for peer in [None, Some(DOWN), Some(DEGRADED)] {
-        assert_eq!(plan(peer, DEGRADED, Presence::Online), Plan::Relay);
+        assert_eq!(plan(peer, DEGRADED, Presence::Online), Plan::Forward);
         assert_eq!(plan(peer, DEGRADED, Presence::Offline), Plan::Mailbox);
     }
 }

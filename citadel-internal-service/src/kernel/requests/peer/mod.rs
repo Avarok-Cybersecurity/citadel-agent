@@ -116,7 +116,7 @@ pub(crate) async fn query_server_peer_list<R: Ratchet>(
         Ok(None)
     };
 
-    match tokio::time::timeout(PEER_LIST_TIMEOUT, drive).await {
+    match citadel_io::time::timeout(PEER_LIST_TIMEOUT, drive).await {
         Ok(Ok(Some(peers))) => Ok(peers),
         Ok(Ok(None)) => Err(NetworkError::msg(
             "peer-list subscription closed before a terminal reply (connection dropped?)",

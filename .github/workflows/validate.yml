@@ -12,8 +12,11 @@ on:
   # failure landed on the bumper rather than on the change that caused it. This
   # file already documents that misattribution for the websockets feature flag;
   # it applied to the trigger itself.
+  #
+  # `ci-proof/**` runs the same jobs on a pushed branch with no pull request: the way to show a
+  # gate goes red on a deliberately broken change without opening anything that could be merged.
   push:
-    branches: [master]
+    branches: [master, 'ci-proof/**']
 
 concurrency:
   group: ${{ github.head_ref || github.run_id }}
@@ -288,13 +291,88 @@ jobs:
       - name: The time budget at the caps
         run: cargo test -p citadel-vfs --release --test t_perf -- --ignored --nocapture --test-threads=1
 
+  # The in-page agent in real browsers: persistence, handover both ways (and the typed refusal by a
+  # server that advertises no browser URL) and the P2P path, against the release wasm, the E2E
+  # server (TCP and WebSocket) and a native installed agent (citadel-internal-service-wasm-agent/
+  # e2e/ci.sh). These are the only proof of the handover; until this job they ran on one machine.
+  # Nearly the whole repository is the agent, so it runs unless a change touches documentation only.
+  browser-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      # The version the parent's lockfile pins; the browsers are installed for exactly this one.
+      PLAYWRIGHT_VERSION: 1.59.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Does this change reach the agent?
+        id: scope
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then base=$(git merge-base HEAD "origin/$BASE_REF"); else base=$(git rev-parse HEAD^1); fi
+          if git diff --name-only "$base" HEAD | grep -qvE '(^docs/|\.md$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "documentation only: nothing here reaches a browser"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Free disk
+        if: steps.scope.outputs.run == 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: Avarok-Cybersecurity/gh-actions-deps@master
+        if: steps.scope.outputs.run == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: 20
+      - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.run == 'true'
+        with:
+          shared-key: "ci-browser-e2e"
+      - uses: taiki-e/install-action@v2
+        if: steps.scope.outputs.run == 'true'
+        with:
+          tool: wasm-pack
+      - name: Build the release wasm, the E2E server and the installed agent
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --release -p citadel-internal-service-wasm-agent --example e2e_server --example e2e_agent
+          wasm-pack build citadel-internal-service-wasm-agent --target web --release --out-dir "$RUNNER_TEMP/agent-pkg"
+          wasm-pack build citadel-internal-service-wasm-client --target web --release --out-dir "$RUNNER_TEMP/client-pkg"
+          (cd typescript-client && npm ci && npm run build)
+          citadel-internal-service-wasm-agent/e2e/assemble.sh "$RUNNER_TEMP/root" "$RUNNER_TEMP/agent-pkg" "$RUNNER_TEMP/client-pkg"
+      - name: Playwright with Chromium and WebKit
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium webkit
+      - name: Every E2E, in both engines
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          citadel-internal-service-wasm-agent/e2e/ci.sh "$RUNNER_TEMP/root" target/release/examples \
+            "$RUNNER_TEMP/pw/package.json" "$RUNNER_TEMP/e2e-logs" chromium webkit
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-e2e-logs
+          path: ${{ runner.temp }}/e2e-logs
+          retention-days: 7
+
   # per-job names drifted once ("tests (ubuntu-latest)" after the matrix moved to ubuntu-24.04) and
   # blocked a merge with every check green; a job skipped by an earlier failure also reads as
   # passing to a per-job rule. This aggregate does neither. The parent's required-checks.json names it.
   all-checks:
     name: All checks
     if: always()
-    needs: [tier0, tests, fork-safety, clippy, typescript-integration, vfs]
+    needs: [tier0, tests, fork-safety, clippy, typescript-integration, vfs, browser-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

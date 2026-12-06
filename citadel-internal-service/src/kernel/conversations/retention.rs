@@ -58,7 +58,7 @@ where
     T: citadel_internal_service_connector::io_interface::IOInterface + Sync,
     R: citadel_sdk::prelude::Ratchet,
 {
-    let mut every = tokio::time::interval(SWEEP_EVERY);
+    let mut every = citadel_io::time::interval(SWEEP_EVERY);
     loop {
         every.tick().await;
         for cid in this.ilm_hosts.hosted() {

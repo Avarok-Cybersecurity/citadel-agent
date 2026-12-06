@@ -22,6 +22,7 @@ use citadel_multipath::memory::{
 };
 use citadel_multipath::messenger::{Limits, Messenger, SendOpts};
 use citadel_multipath::outbox::RetryPolicy;
+use citadel_multipath::server::{MailboxLimits, Quota};
 use citadel_multipath::{Cid, DeviceId, Frame, FrameLink, PathId};
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use crypto::{key_of, TestCrypto};
@@ -38,11 +39,11 @@ type Node = Messenger<MemServerPath, MemLink, MemAccountState, TestCrypto, MemEn
 const PAYLOAD: &[u8] = &[0x42; 256];
 const A: DeviceId = DeviceId {
     cid: Cid(1),
-    slot: 0,
+    device: [0; 16],
 };
 const B: DeviceId = DeviceId {
     cid: Cid(2),
-    slot: 0,
+    device: [0; 16],
 };
 /// Bench values: the outbox never fills and no retry fires during a run.
 const LIMITS: Limits = Limits {
@@ -51,14 +52,29 @@ const LIMITS: Limits = Limits {
         max_ms: 60_000,
     },
     outbox_cap: 1 << 20,
+    max_recipients: 1024,
+    outbox_bytes_cap: 1 << 40,
     inbox_cap: 1 << 20,
     take_batch: 16,
     commit_attempts: 8,
 };
 
+/// Bench values: the mailbox is never used on the direct path.
+const MAILBOX: MailboxLimits = MailboxLimits {
+    max_ttl_ms: 60_000,
+    max_key_bytes: 8192,
+    max_take: 16,
+    quota: Quota {
+        device_items: 1 << 20,
+        device_bytes: 1 << 30,
+        total_items: 1 << 20,
+        total_bytes: 1 << 30,
+    },
+};
+
 fn two_nodes() -> (Node, Node) {
     let clock = MemClock::default();
-    let server = MemServer::new(60_000, clock.clone());
+    let server = MemServer::new(MAILBOX, clock.clone());
     let open = |d: DeviceId, stream| {
         let path = server.register(d, key_of(d));
         let env = MemEnv::new(clock.clone(), stream);

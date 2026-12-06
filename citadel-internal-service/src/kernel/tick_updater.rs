@@ -51,6 +51,9 @@ pub(crate) fn spawn_tick_updater<R: Ratchet>(
         // remaining tick has to reach whoever is attached. See
         // kernel/session_route.rs.
         let route = SessionRoute::new(connection.subscribers.clone(), tcp_connection_map);
+        // Held while the task runs, so a page can ask what is still moving
+        // (kernel/held_transfers.rs); a stream nobody requested is no page's.
+        let mut moving = request_id.map(|id| connection.held_transfers.begin(id));
         let sender_status_updater = async move {
             let mut on_pulled = on_pulled;
             let mut on_complete = on_complete;
@@ -90,6 +93,9 @@ pub(crate) fn spawn_tick_updater<R: Ratchet>(
                         | ObjectTransferStatus::ReceptionComplete
                 ) {
                     info!(target: "citadel", "File Transfer Completed - Ending Tick Updater");
+                    if let Some(moving) = moving.as_mut() {
+                        moving.completed();
+                    }
                     if let Some(on_complete) = on_complete.take() {
                         on_complete();
                     }
@@ -97,6 +103,7 @@ pub(crate) fn spawn_tick_updater<R: Ratchet>(
                 }
             }
             info!(target:"citadel", "Spawned Tick Updater has ended for {implicated_cid:?}");
+            drop(moving);
             if let Some(on_end) = on_end {
                 on_end();
             }

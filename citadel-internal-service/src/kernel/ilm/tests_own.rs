@@ -204,3 +204,6 @@ async fn a_device_this_one_revoked_leaves_the_roster_at_once() {
         "the revoked tablet is still listed"
     );
 }
+
+#[path = "tests_notice.rs"]
+mod notice;

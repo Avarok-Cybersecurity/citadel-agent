@@ -4,8 +4,9 @@
 //! Two sources, both verified under the account's pinned identity:
 //! - the account's admitted listing: the devices the workspace server lists for it whose
 //!   published mailbox key verifies (certificate, device signature, revocation list), refreshed
-//!   on a timer, when a device the listing lacks links, and when the revocation list changes
-//!   (kernel/multipath/admission.rs);
+//!   on a timer, when a device the listing lacks links, when the revocation list changes
+//!   (kernel/multipath/admission.rs), when the server says the listing changed, and over each
+//!   new session (listing_notice.rs);
 //! - devices that presented a certificate on a link (kernel/p2p_kex). A compatibility source: a
 //!   peer whose agent predates publishing at sign-in has no listing at all, and its devices are
 //!   known only by linking.

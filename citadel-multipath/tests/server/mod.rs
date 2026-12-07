@@ -7,8 +7,8 @@
 use citadel_multipath::memory::{MemClock, MemMailbox};
 use citadel_multipath::path::{DeviceKey, SignedRevocations};
 use citadel_multipath::server::{
-    Conversation, DepositNotifier, KeyVerifier, MailboxLimits, MailboxStore, Op, Quota, Router,
-    ServerFrame, Service,
+    Conversation, DepositNotifier, KeyVerifier, ListingChanged, MailboxLimits, MailboxStore, Op,
+    Quota, Router, ServerFrame, Service,
 };
 use citadel_multipath::wire::{Header, Kind, SealedEnvelope};
 use citadel_multipath::{Cid, Cursor, DeviceId, Instant, MessageId, Seq, Ttl};
@@ -43,6 +43,9 @@ pub const ROOMY: Quota = Quota {
 pub struct Sessions {
     pub online: Rc<RefCell<BTreeSet<DeviceId>>>,
     pub forwarded: Rc<RefCell<BTreeMap<DeviceId, Vec<ServerFrame>>>>,
+    /// Who fetched whose listing, kept until that session ends (`Server::online`).
+    pub watching: Rc<RefCell<BTreeMap<Cid, BTreeSet<DeviceId>>>>,
+    pub noticed: Rc<RefCell<BTreeMap<DeviceId, Vec<ListingChanged>>>>,
 }
 
 impl Router for Sessions {
@@ -54,6 +57,15 @@ impl Router for Sessions {
         if !self.online(device) {
             return false;
         }
+        if let Some(notice) = ListingChanged::decode(&frame) {
+            let notice = notice.expect("a listing notice");
+            self.noticed
+                .borrow_mut()
+                .entry(device)
+                .or_default()
+                .push(notice);
+            return true;
+        }
         let frame = ServerFrame::decode(&frame).expect("a server frame");
         self.forwarded
             .borrow_mut()
@@ -61,6 +73,19 @@ impl Router for Sessions {
             .or_default()
             .push(frame);
         true
+    }
+
+    fn watch(&self, session: DeviceId, cid: Cid) {
+        self.watching
+            .borrow_mut()
+            .entry(cid)
+            .or_default()
+            .insert(session);
+    }
+
+    fn watchers(&self, cid: Cid) -> Vec<DeviceId> {
+        let watching = self.watching.borrow();
+        watching.get(&cid).into_iter().flatten().copied().collect()
     }
 }
 
@@ -152,6 +177,10 @@ impl Server {
             online.insert(device);
         } else {
             online.remove(&device);
+            let mut watching = self.service.router.watching.borrow_mut();
+            for watchers in watching.values_mut() {
+                watchers.remove(&device);
+            }
         }
     }
 

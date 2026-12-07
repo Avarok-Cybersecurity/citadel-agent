@@ -19,6 +19,11 @@ pub trait Router {
     /// Hand `frame` to `device`'s live session. False if it has none, or it
     /// would not take the frame.
     fn forward(&self, device: DeviceId, frame: Vec<u8>) -> bool;
+    /// `session` fetched `cid`'s listing: it is told when the listing changes, for as long as
+    /// that session lives (`notice::tell_watchers`).
+    fn watch(&self, session: DeviceId, cid: Cid);
+    /// The live sessions that fetched `cid`'s listing.
+    fn watchers(&self, cid: Cid) -> Vec<DeviceId>;
 }
 
 /// What wakes a device that has no live session (part 3.4). The server's
@@ -103,6 +108,7 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock, V: KeyVerifier>
                 deposit.map(Answer::Deposited)
             }
             Op::Devices { cid } => {
+                self.router.watch(session, cid);
                 let found = self.store.devices(cid).await.map_err(Refusal::Store)?;
                 let entries = found.into_iter().map(|(device, key)| DeviceEntry {
                     device,
@@ -139,6 +145,7 @@ impl<S: MailboxStore, R: Router, N: DepositNotifier, K: Clock, V: KeyVerifier>
                     .publish(session, key)
                     .await
                     .map_err(Refusal::Store)?;
+                super::notice::tell_watchers(&self.router, session.cid);
                 Ok(Answer::Published)
             }
         }

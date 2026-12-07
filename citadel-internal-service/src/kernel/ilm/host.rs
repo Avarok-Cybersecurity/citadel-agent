@@ -134,6 +134,11 @@ impl IlmHost {
         self.rosters.changed(self.cid);
     }
 
+    /// The rosters, for the server's listing notices (ilm/listing_notice.rs).
+    pub(super) fn rosters(&self) -> &Rosters {
+        &self.rosters
+    }
+
     /// This device approved a new one for the account (device_pairing/approve.rs), which lists
     /// itself once it signs in. The roster timer stays the backstop.
     pub(crate) fn own_device_approved(&self) {

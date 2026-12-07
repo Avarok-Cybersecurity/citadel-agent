@@ -43,12 +43,13 @@ impl Rosters {
             }
             None => HashMap::new(),
         };
+        let stored = known.clone();
         let known = Arc::new(RwLock::new(known));
         let (fetch, wanted) = unbounded_channel();
         drop(crate::rt::spawn(keep(
             cid,
             io.clone(),
-            known.clone(),
+            (known.clone(), stored),
             wanted,
         )));
         Ok(Arc::new(Self {
@@ -95,8 +96,17 @@ impl DeviceDirectory<WrappedMessage> for Rosters {
 }
 
 /// Fetches the accounts asked for, each at most once between refreshes, and every known one on
-/// the refresh interval; stores the rosters after each round. Ends with the account's ILM.
-async fn keep(cid: u64, io: Arc<dyn HostIo>, known: Known, mut wanted: UnboundedReceiver<u64>) {
+/// the refresh interval; stores the rosters after a round that changed them, and only then: ILM
+/// asks for a listing on every outbound cycle while it has none, and a server that serves none
+/// (or an agent with no messenger) would otherwise have every cycle write the store. Ends with
+/// the account's ILM.
+/// `stored` is what the store holds as the task starts.
+async fn keep(
+    cid: u64,
+    io: Arc<dyn HostIo>,
+    (known, mut stored): (Known, HashMap<u64, Roster>),
+    mut wanted: UnboundedReceiver<u64>,
+) {
     let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
     let mut fetched: HashSet<u64> = HashSet::new();
     let mut refresh = citadel_io::time::interval(ROSTER_REFRESH);
@@ -129,15 +139,22 @@ async fn keep(cid: u64, io: Arc<dyn HostIo>, known: Known, mut wanted: Unbounded
                 }
             }
         }
-        let bytes = match bincode2::serialize(&*known.read()) {
+        let now = known.read().clone();
+        if now == stored {
+            continue;
+        }
+        let bytes = match bincode2::serialize(&now) {
             Ok(bytes) => bytes,
             Err(e) => {
                 warn!(target: "citadel", "[ILM-ROSTER] {cid}: the rosters could not be encoded: {e}");
                 continue;
             }
         };
-        if let Err(e) = backend.store_value(ROSTERS_KEY, &bytes).await {
-            warn!(target: "citadel", "[ILM-ROSTER] {cid}: the rosters could not be stored: {e:?}");
+        match backend.store_value(ROSTERS_KEY, &bytes).await {
+            Ok(()) => stored = now,
+            Err(e) => {
+                warn!(target: "citadel", "[ILM-ROSTER] {cid}: the rosters could not be stored: {e:?}")
+            }
         }
     }
 }

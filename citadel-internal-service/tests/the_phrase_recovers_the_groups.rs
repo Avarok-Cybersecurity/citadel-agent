@@ -13,7 +13,6 @@
 //! every account (no state is kept sealed for the account, and the recovered device rejoins
 //! afresh and never reads what was held for it).
 
-use citadel_internal_service_test_common::bridge_to_test;
 use citadel_internal_service_test_common::group::{
     create_and_join, group_message_arrives, peered, recv_until, send_group_message,
 };
@@ -37,7 +36,7 @@ async fn signed_in(server: SocketAddr, user: &str) -> Result<(PeerHandle, String
     let mut window = Window::open(spawn_agent().await?).await?;
     let registered = window.register(server, user, PASSWORD).await??;
     let cid = window.sign_in(server, user, &password_offer()).await??;
-    let (tx, rx) = bridge_to_test(window.sink, window.stream);
+    let (tx, rx) = window.bridge();
     Ok(((tx, rx, cid), registered.typed_phrase()))
 }
 
@@ -81,7 +80,7 @@ async fn a_device_recovered_with_the_phrase_reads_what_its_group_held_for_it(
     let full = second.sign_in(server, &alice_name, &offer).await??;
     assert_eq!(full, alice.2, "a CID is permanent per account");
 
-    let (_tx, mut rx) = bridge_to_test(second.sink, second.stream);
+    let (_tx, mut rx) = second.bridge();
     let read = group_message_arrives(&mut rx, &held)
         .await
         .ok_or("the recovered device never read what its group held for it")?;

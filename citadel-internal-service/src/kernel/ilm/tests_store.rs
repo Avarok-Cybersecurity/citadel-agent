@@ -37,6 +37,7 @@ impl FakeAgent {
                 key,
                 value,
             } => {
+                self.writes.lock().push(key.clone());
                 self.store.lock().insert(key.clone(), value);
                 InternalServiceResponse::LocalDBSetKVSuccess(LocalDBSetKVSuccess {
                     cid,

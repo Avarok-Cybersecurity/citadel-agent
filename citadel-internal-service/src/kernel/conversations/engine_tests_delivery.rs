@@ -172,3 +172,39 @@ async fn a_copy_behind_many_newer_messages_is_still_stored_once() {
         "the old message was stored twice"
     );
 }
+
+/// What another of my devices sent to the peer: stored once, as mine, as sent. Control: record
+/// it with the peer as sender (`sender_cid: to` in own_copy.rs) → it shows as the peer's.
+#[tokio::test]
+async fn a_copy_of_what_another_device_sent_is_stored_once_as_sent() {
+    let agent = FakeAgent::with_window();
+    let engine = Engine::default();
+    let envelope = Envelope {
+        sender_cid: ME,
+        recipient_cid: PEER,
+        message_id: "from-my-phone".into(),
+        index: 1.0,
+        reply_to: None,
+        mentions: None,
+        attachments: None,
+        message_type: MessageType::Text,
+        document_id: None,
+        document_title: None,
+    };
+    let copy = MessageNotification {
+        message: command::messaging_layer(command::message_layer("Sup?", 1.0), &envelope),
+        cid: ME,
+        peer_cid: PEER,
+        request_id: None,
+    };
+    assert!(engine.own_copy(&agent, ME, copy.clone()).await);
+    assert!(engine.own_copy(&agent, ME, copy).await);
+    let page = store(&agent, ME).load_page(PEER, 0).await.unwrap().unwrap();
+    let kept: Vec<_> = page
+        .messages
+        .iter()
+        .map(|m| (m.id.as_str(), m.sender_cid, m.status))
+        .collect();
+    assert_eq!(kept, vec![("from-my-phone", ME, MessageStatus::Sent)]);
+    assert!(agent.sent.lock().is_empty(), "a receipt went to the peer");
+}

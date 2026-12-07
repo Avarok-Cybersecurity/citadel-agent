@@ -88,6 +88,19 @@ impl<T: IOInterface + Sync, R: Ratchet> ConversationIo for CitadelWorkspaceServi
         })
     }
 
+    fn to_own_devices(
+        &self,
+        cid: u64,
+        peer: u64,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let host = self.ilm_hosts.get(cid);
+        Box::pin(async move {
+            let host = host.ok_or_else(|| format!("session {cid} has no agent-hosted ILM"))?;
+            host.to_own_devices(peer, bytes).await
+        })
+    }
+
     fn now_ms(&self) -> f64 {
         web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)

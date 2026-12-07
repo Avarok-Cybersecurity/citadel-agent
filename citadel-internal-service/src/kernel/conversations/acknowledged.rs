@@ -6,6 +6,7 @@ use super::command::{self, Inbound};
 use super::engine::{store, Change, Engine};
 use super::io::ConversationIo;
 use super::kv::KvResult;
+use super::own_copy::status_for_own_devices;
 use citadel_internal_service_types::{ConversationEventKind, MessageStatus};
 
 /// The conversation message id a P2P command carries, if it is a chat message.
@@ -40,6 +41,12 @@ impl Engine {
             }
         }
         for m in changed {
+            // ILM reports a delivery while it holds its fan-out record (ilm/acks.rs), and telling
+            // the other devices queues into that same record: awaited here, the two wait on each
+            // other for good. So the telling runs once this report has returned.
+            if let Some(told) = status_for_own_devices(io, cid, peer, &m) {
+                drop(crate::rt::spawn(told));
+            }
             let change = Change::message(ConversationEventKind::Updated, m);
             self.announce(io, cid, peer, change).await;
         }

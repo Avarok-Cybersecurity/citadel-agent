@@ -1,9 +1,7 @@
-//! Two agent-hosted ILMs wired to each other through a double of the agent.
-//!
-//! No SDK and no sockets: each account's store is a map, and a frame one
-//! account's transport sends is fed to the other's registry exactly as the
-//! agent's P2P read stream would feed it. What is real is everything this
-//! module assembles: ILM, the shared backend, the shared wire encoding.
+//! Two agent-hosted ILMs wired to each other through a double of the agent. No SDK and no
+//! sockets: each account's store is a map, and a frame one account's transport sends is fed to
+//! the other's registry exactly as the agent's P2P read stream would feed it. What is real is
+//! everything this module assembles: ILM, the shared backend, the shared wire encoding.
 
 use super::*;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
@@ -26,7 +24,6 @@ struct FakeAgent {
     cid: u64,
     peer: u64,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    /// Every key written to `store`, in order.
     writes: Mutex<Vec<String>>,
     peer_registry: Mutex<Weak<IlmRegistry>>,
     /// The device of the peer's account the link reaches.
@@ -34,6 +31,10 @@ struct FakeAgent {
     accepts: AtomicBool,
     delivered: UnboundedSender<MessageNotification>,
     acked: UnboundedSender<(u64, Vec<String>)>,
+    /// The device of its account this agent is, and the account's mailbox.
+    device: DeviceId,
+    mailbox: Arc<mailbox::FakeMailbox>,
+    own_copies: UnboundedSender<MessageNotification>,
 }
 
 impl HostIo for FakeAgent {
@@ -102,14 +103,47 @@ impl HostIo for FakeAgent {
         Box::pin(async move { taken.then_some(()).ok_or_else(|| "nobody listening".into()) })
     }
 
-    /// No account here publishes a listing: like a peer whose agent predates publishing at
-    /// sign-in, its devices are known by linking (roster.rs).
+    /// Own devices are the mailbox's; a peer lists none, like one predating publish-at-sign-in.
     fn admitted_devices(
         &self,
-        _: u64,
-        _: u64,
+        cid: u64,
+        of: u64,
     ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
-        Box::pin(async { Err("no listing".to_string()) })
+        let listed = (of == cid).then(|| self.mailbox.others(self.device));
+        Box::pin(async move { listed.ok_or_else(|| "no listing".to_string()) })
+    }
+
+    fn own_device(&self, _: u64) -> DeviceId {
+        self.device
+    }
+
+    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+        self.mailbox.deposit(cid, self.device, body);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mailbox_take(&self, _: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {
+        let taken = self.mailbox.take(self.device);
+        Box::pin(async move { Ok(taken) })
+    }
+
+    fn mailbox_commit(
+        &self,
+        _: u64,
+        through: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        self.mailbox.commit(self.device, &through);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deliver_own_copy(
+        &self,
+        cid: u64,
+        notification: MessageNotification,
+    ) -> BoxFuture<'static, bool> {
+        assert_eq!(cid, self.cid);
+        let taken = self.own_copies.send(notification).is_ok();
+        Box::pin(async move { taken })
     }
 
     fn revoked_devices(&self, _: u64, _: u64) -> Vec<DeviceId> {
@@ -122,11 +156,25 @@ struct Account {
     registry: Arc<IlmRegistry>,
     delivered: UnboundedReceiver<MessageNotification>,
     acked: UnboundedReceiver<(u64, Vec<String>)>,
+    own_copies: UnboundedReceiver<MessageNotification>,
 }
 
+/// Pacing a test can wait out (registry.rs `Pacing`).
+const QUICK: registry::Pacing = registry::Pacing {
+    roster_refresh: Duration::from_millis(200),
+    own_sync: Duration::from_millis(50),
+};
+
 fn account(cid: u64, peer: u64) -> Account {
+    device(cid, peer, FIRST_DEVICE, Arc::default())
+}
+
+/// Device `id` of account `cid`, sharing `mailbox` with the account's other devices.
+fn device(cid: u64, peer: u64, id: DeviceId, mailbox: Arc<mailbox::FakeMailbox>) -> Account {
     let (delivered_tx, delivered) = unbounded_channel();
     let (acked_tx, acked) = unbounded_channel();
+    let (own_tx, own_copies) = unbounded_channel();
+    mailbox.enrol(id);
     let io = Arc::new(FakeAgent {
         cid,
         peer,
@@ -137,12 +185,16 @@ fn account(cid: u64, peer: u64) -> Account {
         accepts: AtomicBool::new(true),
         delivered: delivered_tx,
         acked: acked_tx,
+        device: id,
+        mailbox,
+        own_copies: own_tx,
     });
     Account {
         io,
-        registry: Arc::new(IlmRegistry::default()),
+        registry: Arc::new(IlmRegistry::new(QUICK)),
         delivered,
         acked,
+        own_copies,
     }
 }
 
@@ -182,14 +234,17 @@ async fn send(host: &registry::IlmHost, to: u64, body: &[u8]) {
     .expect("ILM accepts the message");
 }
 
+#[path = "tests_mailbox.rs"]
+mod mailbox;
+
 #[path = "tests_store.rs"]
 mod store;
+
+#[path = "tests_own.rs"]
+mod own_cases;
 
 #[path = "tests_cases.rs"]
 mod cases;
 
 #[path = "tests_acks.rs"]
 mod acks_cases;
-
-#[path = "tests_roster_store.rs"]
-mod roster_store;

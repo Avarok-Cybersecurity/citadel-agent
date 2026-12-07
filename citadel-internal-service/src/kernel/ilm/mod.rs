@@ -18,19 +18,23 @@
 //! The agent's own effects are reached through [`HostIo`], so everything here is
 //! tested against a double with no SDK and no sockets.
 
+mod acks;
 mod backlog;
 mod channel;
 mod delivery;
 mod host;
 mod io;
 mod queues;
+mod refusal;
 mod registry;
+mod roster;
+mod roster_io;
 mod transport;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use backlog::pending_by_peer;
+pub(crate) use backlog::{held_chat_ids, pending_by_peer};
 pub(crate) use registry::IlmRegistry;
 
 use citadel_internal_service_types::{
@@ -55,4 +59,21 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     /// Hand a delivered message on. `false` means nobody took it, and ILM keeps
     /// it to deliver again.
     fn deliver(&self, cid: u64, notification: MessageNotification) -> BoxFuture<'static, bool>;
+    /// The peer's ILM acknowledged these chat messages of `cid`'s: record them delivered.
+    /// `Err` means it was not recorded, and ILM reports them again.
+    fn acknowledged(
+        &self,
+        cid: u64,
+        peer_cid: u64,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>>;
+    /// The devices of account `of` that `cid`'s messenger admits now: listed by the server and
+    /// verified under `of`'s pinned identity (kernel/multipath/admission.rs); this device not.
+    fn admitted_devices(
+        &self,
+        cid: u64,
+        of: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>>;
+    /// The devices on the newest revocation list `cid` verified for account `of`.
+    fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId>;
 }

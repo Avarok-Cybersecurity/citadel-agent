@@ -32,6 +32,24 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
     pub(crate) fn host_io(&self) -> Arc<dyn HostIo> {
         Arc::new(self.clone())
     }
+
+    /// Once per account (kernel/conversations/requeue.rs), in a task of its own: it reads the
+    /// whole conversation store, and the caller is answering a window.
+    pub(crate) fn requeue_after_upgrade(&self, cid: u64) {
+        let this = self.clone();
+        drop(crate::rt::spawn(async move {
+            let held = match crate::kernel::ilm::held_chat_ids(cid, this.host_io()).await {
+                Ok(held) => held,
+                Err(e) => {
+                    citadel_sdk::logging::warn!(target: "citadel", "[CONVERSATIONS] {cid}: ILM's queue could not be read; nothing handed back yet: {e}");
+                    return;
+                }
+            };
+            if let Err(e) = this.conversations.requeue_once(&this, cid, &held).await {
+                citadel_sdk::logging::warn!(target: "citadel", "[CONVERSATIONS] {cid}: handing undelivered messages back to ILM stopped: {e}");
+            }
+        }));
+    }
 }
 
 impl<T: IOInterface + Sync, R: Ratchet> ConversationIo for CitadelWorkspaceService<T, R> {

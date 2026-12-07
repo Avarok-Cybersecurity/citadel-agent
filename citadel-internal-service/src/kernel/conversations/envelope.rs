@@ -1,6 +1,6 @@
 //! Messages and envelopes built from one another.
 
-use super::command::Envelope;
+use super::command::{self, Envelope};
 use super::engine::store;
 use super::io::ConversationIo;
 use citadel_internal_service_types::{ConversationMessage, MessageStatus, MessageType};
@@ -61,4 +61,29 @@ pub(crate) async fn raw_envelope(io: &dyn ConversationIo, cid: u64, peer: u64) -
         document_id: None,
         document_title: None,
     }
+}
+
+/// The envelope `message` went out in: the inverse of [`received`], so a message sent again
+/// carries its own id, index and time.
+pub(crate) fn envelope_of(message: &ConversationMessage) -> Envelope {
+    Envelope {
+        sender_cid: message.sender_cid,
+        recipient_cid: message.recipient_cid,
+        message_id: message.id.clone(),
+        index: message.index,
+        reply_to: message.reply_to.clone(),
+        mentions: message.mentions.clone(),
+        attachments: message.attachments.clone(),
+        message_type: message.message_type,
+        document_id: message.document_id.clone(),
+        document_title: message.document_title.clone(),
+    }
+}
+
+/// The bytes `message` goes to the peer as, the first time and every time after.
+pub(crate) fn wire_bytes(message: &ConversationMessage) -> Vec<u8> {
+    command::messaging_layer(
+        command::message_layer(&message.content, message.timestamp),
+        &envelope_of(message),
+    )
 }

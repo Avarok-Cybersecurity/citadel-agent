@@ -7,6 +7,7 @@
 //! as long as that session's sign-in (`Connection::instance`); a session signed in again gets a
 //! new one, which resumes the durable outbox.
 
+mod accounts;
 mod policy;
 mod serve;
 mod session;
@@ -133,7 +134,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         };
         let commands = self.messenger_for(&messengers, cid, instance);
         let (reply, answer) = oneshot::channel();
-        let command = Command {
+        let command = Command::Request {
             request_id,
             op,
             reply,
@@ -190,13 +191,18 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
 async fn refuse_all(cid: u64, mut received: mpsc::UnboundedReceiver<Command>, message: String) {
     received.close();
     while let Ok(command) = received.try_recv() {
-        let refused = wire::failure(
-            cid,
-            command.request_id,
-            MailboxRefusal::NotReady,
-            message.clone(),
-        );
-        let _gone = command.reply.send(refused);
+        match command {
+            Command::Request {
+                request_id, reply, ..
+            } => {
+                let refused =
+                    wire::failure(cid, request_id, MailboxRefusal::NotReady, message.clone());
+                let _gone = reply.send(refused);
+            }
+            Command::Devices { reply, .. } => {
+                let _gone = reply.send(Err(message.clone()));
+            }
+        }
     }
 }
 

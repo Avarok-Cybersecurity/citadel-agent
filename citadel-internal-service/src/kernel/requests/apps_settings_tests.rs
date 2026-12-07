@@ -85,6 +85,24 @@ impl HostIo for Buckets {
     fn deliver(&self, _: u64, _: MessageNotification) -> BoxFuture<'static, bool> {
         panic!("the grant's store delivers nothing")
     }
+    fn acknowledged(
+        &self,
+        _: u64,
+        _: u64,
+        _: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        panic!("the grant's store sends nothing to be acknowledged")
+    }
+    fn admitted_devices(
+        &self,
+        _: u64,
+        _: u64,
+    ) -> BoxFuture<'static, Result<Vec<citadel_user::device_cert::DeviceId>, String>> {
+        panic!("the grant's store fetches no listing")
+    }
+    fn revoked_devices(&self, _: u64, _: u64) -> Vec<citadel_user::device_cert::DeviceId> {
+        panic!("the grant's store reads no revocations")
+    }
 }
 
 fn set(cid: u64, on: bool) -> InternalServiceRequest {

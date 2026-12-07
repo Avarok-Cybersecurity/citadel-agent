@@ -78,3 +78,30 @@ async fn another_devices_copy_takes_the_status_the_sender_learned() {
     }
     assert!(agent.own_sent.lock().is_empty(), "passed on again");
 }
+
+/// ILM reports a delivery while it holds its fan-out record, and telling the other devices
+/// queues into that record. The report returns, and the telling waits for the record.
+/// Control: await `status_for_own_devices` inline in `Engine::acknowledged` → the report never
+/// returns.
+#[tokio::test]
+async fn a_delivery_report_returns_while_ilm_holds_its_record() {
+    let agent = FakeAgent::with_window();
+    let engine = Engine::default();
+    let id = engine
+        .send(&agent, ME, PEER, outgoing("Sup?"))
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let held = agent.ilm_record.clone().lock_owned().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        engine.acknowledged(&agent, ME, PEER, std::slice::from_ref(&id)),
+    )
+    .await
+    .expect("the report waited on the record ILM holds while it reports")
+    .unwrap();
+    assert_eq!(own_acks(&agent), vec![(PEER, AckKind::Delivered, id)]);
+    drop(held);
+}

@@ -18,12 +18,11 @@ mod support;
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{
-    InternalServiceRequest, InternalServiceResponse, MessageStatus, MessageType, RetryTarget,
-    SecurityLevel, SupervisorState,
+    InternalServiceRequest, InternalServiceResponse, RetryTarget, SupervisorState,
 };
 use std::error::Error;
 use std::time::{Duration, Instant};
-use supervised::{interest, pair, peer_connect};
+use supervised::{connect_peers, delivered_to, interest, pair};
 use support::expect;
 use uuid::Uuid;
 
@@ -123,51 +122,6 @@ impl Phases {
 /// A reconnect and the redial that follows, once the dead path is noticed.
 const RECOVERY_BUDGET: Duration = Duration::from_secs(30);
 
-async fn connect_peers(pair: &mut supervised::Pair) -> Result<(), Box<dyn Error>> {
-    let (a, b) = (pair.a.cid, pair.b.cid);
-    common::send(&mut pair.a.sink, peer_connect(a, b)).await?;
-    expect(&mut pair.a.stream, |r| {
-        matches!(r, InternalServiceResponse::PeerConnectSuccess(s) if s.peer_cid == b).then_some(())
-    })
-    .await
-}
-
-/// `from` sends `peer_cid` a chat message and waits for the peer's agent to acknowledge it.
-async fn delivered_to(
-    from: &mut supervised::Window,
-    peer_cid: u64,
-    content: &str,
-) -> Result<(), Box<dyn Error>> {
-    common::send(
-        &mut from.sink,
-        InternalServiceRequest::ConversationSend {
-            request_id: Uuid::new_v4(),
-            cid: from.cid,
-            peer_cid,
-            content: content.into(),
-            message_type: MessageType::Text,
-            reply_to: None,
-            mentions: None,
-            attachments: None,
-            document_id: None,
-            document_title: None,
-            security_level: SecurityLevel::Standard,
-        },
-    )
-    .await?;
-    expect(&mut from.stream, |r| match r {
-        InternalServiceResponse::ConversationEvent(e)
-            if e.message.as_ref().is_some_and(|m| {
-                matches!(m.status, MessageStatus::Delivered | MessageStatus::Read)
-            }) =>
-        {
-            Some(())
-        }
-        _ => None,
-    })
-    .await
-}
-
 /// How long the agent has to find the peer again and the queue to drain: a reconnect and a
 /// dial, not a keep-alive.
 const REDIAL_BUDGET: Duration = Duration::from_secs(30);
@@ -187,6 +141,41 @@ async fn a_severed_link_with_no_window_open_is_redialled_and_the_backlog_arrives
     )
     .await
     .map_err(|_| format!("nothing reached `a` within {REDIAL_BUDGET:?}: nobody redialled"))??;
+    Ok(())
+}
+
+/// A connection that ends mid-conversation is redialled, and what is sent while it is down
+/// arrives. Parent CI on PR #358: the end of a crossed dial's channel was reported before the
+/// agent stored it, the dead channel stayed in the session's peers, and the supervisor never
+/// heard it was lost ("upgrade refused: no live connection"); ILM held every message for
+/// "0 connected peers" for the rest of the run. The end of the read stream is now an end of
+/// the connection in its own right (requests/peer/peer_read.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_connection_that_ends_is_redialled_and_delivers_what_was_held(
+) -> Result<(), Box<dyn Error>> {
+    let mut pair = pair(Some(AGENT_SUPERVISOR), None).await?;
+    connect_peers(&mut pair).await?;
+    let (a, b) = (pair.a.cid, pair.b.cid);
+    common::send(
+        &mut pair.b.sink,
+        InternalServiceRequest::PeerDisconnect {
+            request_id: Uuid::new_v4(),
+            cid: b,
+            peer_cid: a,
+        },
+    )
+    .await?;
+    expect(&mut pair.a.stream, |r| {
+        matches!(r, InternalServiceResponse::DisconnectNotification(n) if n.peer_cid == Some(b))
+            .then_some(())
+    })
+    .await?;
+    tokio::time::timeout(
+        REDIAL_BUDGET,
+        delivered_to(&mut pair.a, b, "sent while the connection was down"),
+    )
+    .await
+    .map_err(|_| format!("nothing reached `b` within {REDIAL_BUDGET:?}: nobody redialled"))??;
     Ok(())
 }
 

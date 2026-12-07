@@ -23,6 +23,11 @@ pub(super) struct FakeAgent {
     pub published: Mutex<Vec<InternalServiceResponse>>,
     pub notices: Mutex<Vec<NoticeSource>>,
     pub sent: Mutex<Vec<Vec<u8>>>,
+    /// Commands for this account's other devices, with the conversation each is about.
+    pub own_sent: Mutex<Vec<(u64, Vec<u8>)>>,
+    /// ILM's fan-out record, which a send to the other devices queues into and ILM holds while
+    /// it reports a delivery (ilm/acks.rs).
+    pub ilm_record: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub windows: AtomicBool,
     pub link_down: AtomicBool,
     pub known: AtomicBool,
@@ -82,6 +87,19 @@ impl ConversationIo for FakeAgent {
             } else {
                 Ok(())
             }
+        })
+    }
+    fn to_own_devices(
+        &self,
+        _cid: u64,
+        peer: u64,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        self.own_sent.lock().push((peer, bytes));
+        let record = self.ilm_record.clone();
+        Box::pin(async move {
+            drop(record.lock().await);
+            Ok(())
         })
     }
     fn now_ms(&self) -> f64 {

@@ -26,7 +26,13 @@ impl LocalDelivery<WrappedMessage> for AgentDelivery {
         else {
             return Err(DeliveryError::BadInput);
         };
-        if self.io.deliver(self.cid, notification).await {
+        // From another of this account's devices: a message the account sent, not one to it.
+        let delivered = if message.source_id().cid == self.cid {
+            self.io.deliver_own_copy(self.cid, notification).await
+        } else {
+            self.io.deliver(self.cid, notification).await
+        };
+        if delivered {
             Ok(())
         } else {
             Err(DeliveryError::NoReceiver)

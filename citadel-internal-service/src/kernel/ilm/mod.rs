@@ -24,6 +24,8 @@ mod channel;
 mod delivery;
 mod host;
 mod io;
+pub(crate) mod own_mailbox;
+mod own_sync;
 mod queues;
 mod refusal;
 mod registry;
@@ -35,7 +37,8 @@ mod transport;
 mod tests;
 
 pub(crate) use backlog::{held_chat_ids, pending_by_peer};
-pub(crate) use registry::IlmRegistry;
+pub(crate) use own_mailbox::{is_frame as is_ilm_frame, MailboxCopy};
+pub(crate) use registry::{IlmRegistry, AGENT_PACING};
 
 use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, MessageNotification,
@@ -76,4 +79,23 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>>;
     /// The devices on the newest revocation list `cid` verified for account `of`.
     fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId>;
+    /// The device this agent is of account `cid`: its certificate's, or the first device.
+    fn own_device(&self, cid: u64) -> DeviceId;
+    /// Deposit `body` for every other device of account `cid` (its device mailbox).
+    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>>;
+    /// What the mailbox holds for this device of `cid`, not yet committed.
+    fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>>;
+    /// Keep each sender's items through the seq given: the mailbox lets them go.
+    fn mailbox_commit(
+        &self,
+        cid: u64,
+        through: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>>;
+    /// A message another device of `cid` sent, to the account in `notification.peer_cid`.
+    /// `false` means it was not recorded, and ILM delivers it again.
+    fn deliver_own_copy(
+        &self,
+        cid: u64,
+        notification: MessageNotification,
+    ) -> BoxFuture<'static, bool>;
 }

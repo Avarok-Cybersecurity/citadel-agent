@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The account options, and internal HTTP: the agent validates every `citadel-ihttp/1`
 /// envelope before a window sees one (kernel/apps/ihttp), so its ILM may say it reads them.
@@ -46,13 +47,36 @@ enum Slot {
 /// At most one ILM per CID, ever: the slot is reserved before the async load,
 /// so two starts for one account cannot both succeed -- two ILMs over one
 /// account's keys is exactly the corruption this module exists to prevent.
-#[derive(Default)]
+/// How often an account's ILM looks again: at the device listings of the accounts it sends to,
+/// and in its own mailbox for what its other devices sent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pacing {
+    /// A device added or revoked elsewhere reaches the senders within this, at the latest.
+    pub roster_refresh: Duration,
+    /// What another device of the account sent shows here within this.
+    pub own_sync: Duration,
+}
+
+pub(crate) const AGENT_PACING: Pacing = Pacing {
+    roster_refresh: Duration::from_secs(10 * 60),
+    own_sync: Duration::from_secs(3),
+};
+
 pub(crate) struct IlmRegistry {
     hosts: Mutex<HashMap<u64, Slot>>,
     tickets: AtomicU64,
+    pacing: Pacing,
 }
 
 impl IlmRegistry {
+    pub(crate) fn new(pacing: Pacing) -> Self {
+        Self {
+            hosts: Mutex::default(),
+            tickets: AtomicU64::default(),
+            pacing,
+        }
+    }
+
     /// The account's running ILM, starting it if there is none. A start
     /// already in progress for the CID is not duplicated: the caller is told
     /// to come back, as `None`.
@@ -73,7 +97,7 @@ impl IlmRegistry {
             }
         }
 
-        let started = IlmHost::start(cid, io).await;
+        let started = IlmHost::start(cid, io, self.pacing).await;
 
         let mut hosts = self.hosts.lock();
         let still_reserved = matches!(hosts.get(&cid), Some(Slot::Starting(t)) if *t == ticket);

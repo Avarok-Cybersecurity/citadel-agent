@@ -46,5 +46,8 @@ mod engine_tests_delivery;
 #[path = "engine_tests_notices.rs"]
 mod engine_tests_notices;
 #[cfg(test)]
+#[path = "engine_tests_own.rs"]
+mod engine_tests_own;
+#[cfg(test)]
 #[path = "engine_tests_scratchpad.rs"]
 mod engine_tests_scratchpad;

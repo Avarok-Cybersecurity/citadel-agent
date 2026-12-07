@@ -123,6 +123,26 @@ impl IlmHost {
         self.ilm.peer_capabilities(self.address_of(peer_cid))
     }
 
+    /// Queue `message`, about the conversation with `peer_cid`, for this account's other devices
+    /// only: what they keep of that conversation follows what this device learned.
+    pub(crate) async fn to_own_devices(
+        &self,
+        peer_cid: u64,
+        message: Vec<u8>,
+    ) -> Result<(), String> {
+        let payload = InternalServicePayload::Request(InternalServiceRequest::Message {
+            request_id: Uuid::new_v4(),
+            message,
+            cid: self.cid,
+            peer_cid: Some(peer_cid),
+            security_level: SecurityLevel::Standard,
+        });
+        self.ilm
+            .send_to_account(self.cid, payload, Some(CompressionHint::CborCommand))
+            .await
+            .map_err(|err| super::refusal::refusal(&err))
+    }
+
     /// Queue `message` for every device of `peer_cid`'s account. `Ok` means ILM has it and will
     /// keep sending it until the account's devices acknowledge -- not that it arrived.
     pub(crate) async fn send(

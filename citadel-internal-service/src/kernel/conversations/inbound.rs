@@ -159,6 +159,7 @@ impl Engine {
         command: Inbound,
     ) -> bool {
         let now = io.now_ms();
+        let is_ack = matches!(command, Inbound::Ack { .. });
         let result = {
             let _held = self.lock(cid, peer).await;
             let s = store(io, cid);
@@ -215,6 +216,9 @@ impl Engine {
         };
         match result {
             Ok(Some(change)) => {
+                if let Some(message) = change.message.as_ref().filter(|_| is_ack) {
+                    self.status_to_own_devices(io, cid, peer, message).await;
+                }
                 self.announce(io, cid, peer, change).await;
                 true
             }
@@ -234,7 +238,7 @@ fn applied(result: Revised, kind: ConversationEventKind) -> Option<Change> {
     }
 }
 
-fn status_of(kind: AckKind) -> MessageStatus {
+pub(super) fn status_of(kind: AckKind) -> MessageStatus {
     match kind {
         AckKind::Delivered => MessageStatus::Delivered,
         AckKind::Read => MessageStatus::Read,

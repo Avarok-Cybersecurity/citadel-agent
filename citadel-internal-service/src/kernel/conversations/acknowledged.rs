@@ -40,6 +40,7 @@ impl Engine {
             }
         }
         for m in changed {
+            self.status_to_own_devices(io, cid, peer, &m).await;
             let change = Change::message(ConversationEventKind::Updated, m);
             self.announce(io, cid, peer, change).await;
         }

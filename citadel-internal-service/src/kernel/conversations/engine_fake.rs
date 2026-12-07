@@ -23,6 +23,8 @@ pub(super) struct FakeAgent {
     pub published: Mutex<Vec<InternalServiceResponse>>,
     pub notices: Mutex<Vec<NoticeSource>>,
     pub sent: Mutex<Vec<Vec<u8>>>,
+    /// Commands for this account's other devices, with the conversation each is about.
+    pub own_sent: Mutex<Vec<(u64, Vec<u8>)>>,
     pub windows: AtomicBool,
     pub link_down: AtomicBool,
     pub known: AtomicBool,
@@ -83,6 +85,15 @@ impl ConversationIo for FakeAgent {
                 Ok(())
             }
         })
+    }
+    fn to_own_devices(
+        &self,
+        _cid: u64,
+        peer: u64,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        self.own_sent.lock().push((peer, bytes));
+        Box::pin(async { Ok(()) })
     }
     fn now_ms(&self) -> f64 {
         1790000000000.0

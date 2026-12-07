@@ -96,3 +96,28 @@ async fn a_device_added_later_gets_what_is_still_waiting() {
     let copy = next(&mut phone.own_copies).await;
     assert_eq!(copy.message, b"while bob is away");
 }
+
+/// What the laptop learned about its conversation with Bob reaches the phone, about Bob, and
+/// never Bob. Control: have `IlmHost::to_own_devices` send to Bob's account → Bob receives it.
+#[tokio::test]
+async fn a_status_for_the_other_devices_reaches_them_and_not_the_peer() {
+    let mailbox = Arc::new(FakeMailbox::default());
+    let (laptop, mut bob) = laptop_and_bob(&mailbox);
+    let mut phone = phone(&mailbox);
+    let (l, _b, _p) = (host(&laptop).await, host(&bob).await, host(&phone).await);
+
+    l.to_own_devices(BOB, b"delivered".to_vec())
+        .await
+        .expect("ILM takes it");
+    let copy = next(&mut phone.own_copies).await;
+    assert_eq!(
+        (copy.message.as_slice(), copy.peer_cid),
+        (b"delivered".as_slice(), BOB)
+    );
+    assert!(
+        citadel_io::time::timeout(Duration::from_millis(1500), bob.delivered.recv())
+            .await
+            .is_err(),
+        "the peer was sent what was for the account's own devices"
+    );
+}

@@ -214,6 +214,9 @@ jobs:
       - name: The tracking-identifier check's own tests
         if: ${{ !cancelled() }}
         run: node --test .github/scripts/tracking-ids.test.mjs
+      - name: Each producer's dispatch reaches only its own bump workflow
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/types-sync-routing.test.mjs
       # bincode formats whose bytes outlive one build (ILM queues in LocalDB, P2P
       # frames between agents of different versions) may only be appended to. An
       # insertion in the wire enums is what made every 0.11 queue unreadable in 0.13.

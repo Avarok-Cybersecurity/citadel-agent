@@ -89,6 +89,12 @@ impl MessageMetadata for WrappedMessage {
     type PeerId = PeerAddress;
     type MessageId = u64;
     type Contents = InternalServicePayload;
+    type AccountId = u64;
+
+    /// The account is the cid; the device is which of its agents a link reaches.
+    fn account_of(device: &Self::PeerId) -> u64 {
+        device.cid
+    }
 
     fn source_id(&self) -> Self::PeerId {
         self.source_id

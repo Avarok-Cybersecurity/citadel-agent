@@ -6,6 +6,7 @@
 //! Two windows can no longer read-modify-write the same page and lose a write,
 //! and a message that arrives with no window open is stored all the same.
 
+pub(crate) mod acknowledged;
 pub(crate) mod cbor;
 pub(crate) mod command;
 pub(crate) mod engine;
@@ -14,11 +15,13 @@ mod inbound;
 mod inbound_notice;
 pub(crate) mod io;
 pub(crate) mod kv;
+mod missed_call;
 mod outbound;
 mod outbound_more;
 pub(crate) mod reactions;
 mod requests;
 mod requests_read;
+pub(crate) mod requeue;
 pub(crate) mod retention;
 pub(crate) mod store;
 mod store_lifecycle;
@@ -35,6 +38,9 @@ mod engine_fake;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod engine_tests;
+#[cfg(test)]
+#[path = "engine_tests_delivery.rs"]
+mod engine_tests_delivery;
 #[cfg(test)]
 #[path = "engine_tests_notices.rs"]
 mod engine_tests_notices;

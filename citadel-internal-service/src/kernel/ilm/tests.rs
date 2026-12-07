@@ -7,10 +7,7 @@
 
 use super::*;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
-use citadel_internal_service_types::{
-    BatchedResponseData, LocalDBDeleteKVSuccess, LocalDBGetAllKVSuccess, LocalDBGetKVFailure,
-    LocalDBGetKVSuccess, LocalDBSetKVSuccess, SecurityLevel, KEY_NOT_FOUND,
-};
+use citadel_internal_service_types::SecurityLevel;
 use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
 use intersession_layer_messaging::Backend;
 use parking_lot::Mutex;
@@ -34,81 +31,7 @@ struct FakeAgent {
     peer_device: Mutex<DeviceId>,
     accepts: AtomicBool,
     delivered: UnboundedSender<MessageNotification>,
-}
-
-impl FakeAgent {
-    fn answer(&self, request: InternalServiceRequest) -> InternalServiceResponse {
-        match request {
-            InternalServiceRequest::LocalDBGetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-            } => match self.store.lock().get(&key).cloned() {
-                Some(value) => InternalServiceResponse::LocalDBGetKVSuccess(LocalDBGetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    value,
-                    request_id: Some(request_id),
-                }),
-                None => InternalServiceResponse::LocalDBGetKVFailure(LocalDBGetKVFailure {
-                    cid,
-                    peer_cid,
-                    message: KEY_NOT_FOUND.to_string(),
-                    request_id: Some(request_id),
-                }),
-            },
-            InternalServiceRequest::LocalDBSetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-                value,
-            } => {
-                self.store.lock().insert(key.clone(), value);
-                InternalServiceResponse::LocalDBSetKVSuccess(LocalDBSetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    request_id: Some(request_id),
-                })
-            }
-            InternalServiceRequest::LocalDBDeleteKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-            } => {
-                self.store.lock().remove(&key);
-                InternalServiceResponse::LocalDBDeleteKVSuccess(LocalDBDeleteKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    request_id: Some(request_id),
-                })
-            }
-            InternalServiceRequest::LocalDBGetAllKV {
-                request_id,
-                cid,
-                peer_cid,
-            } => InternalServiceResponse::LocalDBGetAllKVSuccess(LocalDBGetAllKVSuccess {
-                cid,
-                peer_cid,
-                map: self.store.lock().clone(),
-                request_id: Some(request_id),
-            }),
-            InternalServiceRequest::Batched {
-                request_id,
-                commands,
-            } => InternalServiceResponse::BatchedResponse(BatchedResponseData {
-                cid: 0,
-                request_id: Some(request_id),
-                results: commands.into_iter().map(|c| self.answer(c)).collect(),
-            }),
-            other => panic!("the ILM made a request the agent does not answer for it: {other:?}"),
-        }
-    }
+    acked: UnboundedSender<(u64, Vec<String>)>,
 }
 
 impl HostIo for FakeAgent {
@@ -165,16 +88,43 @@ impl HostIo for FakeAgent {
             self.accepts.load(Ordering::SeqCst) && self.delivered.send(notification).is_ok();
         Box::pin(async move { taken })
     }
+
+    fn acknowledged(
+        &self,
+        cid: u64,
+        peer_cid: u64,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        assert_eq!(cid, self.cid);
+        let taken = self.acked.send((peer_cid, message_ids)).is_ok();
+        Box::pin(async move { taken.then_some(()).ok_or_else(|| "nobody listening".into()) })
+    }
+
+    /// No account here publishes a listing: like a peer whose agent predates publishing at
+    /// sign-in, its devices are known by linking (roster.rs).
+    fn admitted_devices(
+        &self,
+        _: u64,
+        _: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
+        Box::pin(async { Err("no listing".to_string()) })
+    }
+
+    fn revoked_devices(&self, _: u64, _: u64) -> Vec<DeviceId> {
+        Vec::new()
+    }
 }
 
 struct Account {
     io: Arc<FakeAgent>,
     registry: Arc<IlmRegistry>,
     delivered: UnboundedReceiver<MessageNotification>,
+    acked: UnboundedReceiver<(u64, Vec<String>)>,
 }
 
 fn account(cid: u64, peer: u64) -> Account {
     let (delivered_tx, delivered) = unbounded_channel();
+    let (acked_tx, acked) = unbounded_channel();
     let io = Arc::new(FakeAgent {
         cid,
         peer,
@@ -183,11 +133,13 @@ fn account(cid: u64, peer: u64) -> Account {
         peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),
         delivered: delivered_tx,
+        acked: acked_tx,
     });
     Account {
         io,
         registry: Arc::new(IlmRegistry::default()),
         delivered,
+        acked,
     }
 }
 
@@ -227,5 +179,11 @@ async fn send(host: &registry::IlmHost, to: u64, body: &[u8]) {
     .expect("ILM accepts the message");
 }
 
+#[path = "tests_store.rs"]
+mod store;
+
 #[path = "tests_cases.rs"]
 mod cases;
+
+#[path = "tests_acks.rs"]
+mod acks_cases;

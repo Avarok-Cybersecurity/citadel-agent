@@ -16,6 +16,7 @@ use citadel_internal_service_types::{
     ConversationEventKind, ConversationMessage, MessageNotification, MessageStatus,
 };
 use citadel_sdk::logging::warn;
+use futures::future::BoxFuture;
 
 impl Engine {
     /// `n.peer_cid` is the account the message was sent to. `false`: not recorded yet.
@@ -105,17 +106,34 @@ impl Engine {
         peer: u64,
         message: &ConversationMessage,
     ) {
-        let kind = match message.status {
-            MessageStatus::Delivered => AckKind::Delivered,
-            MessageStatus::Read => AckKind::Read,
-            _ => return,
-        };
-        if message.sender_cid != cid {
-            return;
-        }
-        let bytes = command::ack(kind, &message.id, io.now_ms());
-        if let Err(e) = io.to_own_devices(cid, peer, bytes).await {
-            warn!(target: "citadel", "[CONVERSATIONS] {cid}: {}'s status not passed to the other devices: {e}", message.id);
+        if let Some(told) = status_for_own_devices(io, cid, peer, message) {
+            told.await;
         }
     }
+}
+
+/// Telling the account's other devices `message`'s new status, if it has one they show. The
+/// future is the agent's own (`ConversationIo::to_own_devices`), so a caller that must not wait
+/// on ILM can hand it to the runtime (acknowledged.rs).
+pub(super) fn status_for_own_devices(
+    io: &dyn ConversationIo,
+    cid: u64,
+    peer: u64,
+    message: &ConversationMessage,
+) -> Option<BoxFuture<'static, ()>> {
+    let kind = match message.status {
+        MessageStatus::Delivered => AckKind::Delivered,
+        MessageStatus::Read => AckKind::Read,
+        _ => return None,
+    };
+    if message.sender_cid != cid {
+        return None;
+    }
+    let sent = io.to_own_devices(cid, peer, command::ack(kind, &message.id, io.now_ms()));
+    let id = message.id.clone();
+    Some(Box::pin(async move {
+        if let Err(e) = sent.await {
+            warn!(target: "citadel", "[CONVERSATIONS] {cid}: {id}'s status not passed to the other devices: {e}");
+        }
+    }))
 }

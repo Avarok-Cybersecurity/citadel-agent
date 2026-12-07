@@ -293,7 +293,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             connecting_usernames: Arc::new(Mutex::new(HashSet::new())),
             reconnect_policy,
             signed_out: Default::default(),
-            ilm_hosts: Default::default(),
+            ilm_hosts: Arc::new(ilm::IlmRegistry::new(ilm::AGENT_PACING)),
             supervisor: None,
             supervisors: Default::default(),
             peer_paths: Default::default(),

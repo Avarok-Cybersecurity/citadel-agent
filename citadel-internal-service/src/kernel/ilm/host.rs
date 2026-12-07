@@ -4,6 +4,7 @@
 use super::channel::AgentChannel;
 use super::delivery::AgentDelivery;
 use super::registry::AGENT_ILM_OPTIONS;
+use super::roster_io::Rosters;
 use super::transport::AgentTransport;
 use super::HostIo;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
@@ -13,7 +14,9 @@ use citadel_internal_service_types::{
     InternalServicePayload, InternalServiceRequest, SecurityLevel,
 };
 use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
-use intersession_layer_messaging::{BackendError, InboundFrame, PeerCapabilities, Queues, ILM};
+use intersession_layer_messaging::{
+    BackendError, InboundFrame, PeerCapabilities, Queues, UnderlyingSessionTransport, ILM,
+};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,6 +29,8 @@ pub(crate) type AgentIlm =
 /// One account's ILM and the way frames are fed to it.
 pub(crate) struct IlmHost {
     pub(super) cid: u64,
+    /// This ILM's own address: the account, on the device this agent is.
+    local: PeerAddress,
     ilm: AgentIlm,
     pub(super) inbound: UnboundedSender<InboundFrame<WrappedMessage>>,
     io: Arc<dyn HostIo>,
@@ -37,20 +42,27 @@ pub(crate) struct IlmHost {
 impl IlmHost {
     /// The error is reduced to its text: ILM's own error type carries a whole
     /// message inline, and nothing here acts on more than what it says.
-    pub(super) async fn start(cid: u64, io: Arc<dyn HostIo>) -> Result<Self, String> {
-        let rosters = super::roster_io::Rosters::start(cid, io.clone()).await?;
-        let queues = super::queues::agent_queues(cid, io.clone(), rosters)
+    pub(super) async fn start(
+        cid: u64,
+        io: Arc<dyn HostIo>,
+        pacing: super::registry::Pacing,
+    ) -> Result<Self, String> {
+        let rosters = Rosters::start(cid, io.clone(), pacing.roster_refresh).await?;
+        let queues = super::queues::agent_queues(cid, io.clone(), rosters.clone())
             .map_err(|err| format!("{err:?}"))?;
-        Self::start_with(cid, io, queues).await
+        Self::start_with(cid, io, rosters, queues, pacing.own_sync).await
     }
 
     pub(super) async fn start_with(
         cid: u64,
         io: Arc<dyn HostIo>,
+        rosters: Arc<Rosters>,
         queues: Queues<WrappedMessage>,
+        own_sync: std::time::Duration,
     ) -> Result<Self, String> {
         let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
-        let (transport, inbound) = AgentTransport::new(cid, io.clone());
+        let (transport, inbound) = AgentTransport::new(cid, io.clone(), rosters.clone());
+        let local = transport.local_id();
         let delivery = AgentDelivery {
             cid,
             io: io.clone(),
@@ -58,8 +70,16 @@ impl IlmHost {
         let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS, queues)
             .await
             .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;
+        drop(crate::rt::spawn(super::own_sync::run(
+            local,
+            own_sync,
+            io.clone(),
+            rosters,
+            inbound.clone(),
+        )));
         Ok(Self {
             cid,
+            local,
             ilm,
             inbound,
             io,
@@ -94,7 +114,7 @@ impl IlmHost {
     pub(super) fn arrived_over(&self, peer_cid: u64) -> Option<ArrivedOver> {
         Some(ArrivedOver {
             sender_device: self.link_device(peer_cid)?,
-            local: PeerAddress::first_device(self.cid),
+            local: self.local,
         })
     }
 

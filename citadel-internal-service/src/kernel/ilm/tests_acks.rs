@@ -41,6 +41,9 @@ async fn the_peers_acknowledgement_of_a_chat_message_reaches_the_account() {
 async fn a_send_past_the_cap_is_refused_with_a_reason_a_person_can_read() {
     // Bob is not hosted, so nothing is ever acknowledged and the queue only grows.
     let (alice, _bob) = pair();
+    let rosters = roster_io::Rosters::start(ALICE, alice.io.clone(), QUICK.roster_refresh)
+        .await
+        .expect("rosters");
     let queues = Queues {
         limits: QueueLimits::new(1, 8, Duration::from_secs(3600)).expect("limits"),
         on_acknowledged: Arc::new(acks::ReportAcks {
@@ -48,14 +51,12 @@ async fn a_send_past_the_cap_is_refused_with_a_reason_a_person_can_read() {
             io: alice.io.clone(),
         }),
         delivery: Delivery {
-            directory: roster_io::Rosters::start(ALICE, alice.io.clone())
-                .await
-                .expect("rosters"),
+            directory: rosters.clone(),
             policy: Arc::new(FirstDevice),
             join: JoinPolicy::PendingOnly,
         },
     };
-    let a = host::IlmHost::start_with(ALICE, alice.io.clone(), queues)
+    let a = host::IlmHost::start_with(ALICE, alice.io.clone(), rosters, queues, QUICK.own_sync)
         .await
         .expect("the ILM starts");
     send(&a, BOB, &chat("first")).await;

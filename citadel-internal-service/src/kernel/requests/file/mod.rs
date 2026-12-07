@@ -4,6 +4,7 @@ pub mod delete_virtual_file;
 pub mod download;
 mod executable;
 pub mod file_identity;
+pub mod held_transfers;
 pub mod os_launcher;
 #[cfg(test)]
 pub(crate) mod os_launcher_fake;

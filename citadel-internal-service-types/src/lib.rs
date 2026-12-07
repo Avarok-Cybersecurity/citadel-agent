@@ -50,6 +50,7 @@ mod apps_net;
 mod apps_settings;
 mod browser_console;
 mod failure_reason;
+mod held_transfers;
 mod multi_window;
 mod notices;
 mod pulled_read;
@@ -100,6 +101,9 @@ pub use handover::{
     AccountRecord, AccountRecordKey, AccountRecords, AccountRecordsExported,
     AccountRecordsImported, HandoverFailure, HandoverRefusal, LeaseHolder, LeaseIntent,
     RecordGeneration, WriterLease, WriterLeaseState,
+};
+pub use held_transfers::{
+    FinishedFileTransfer, HeldFileTransfersFailure, HeldFileTransfersSuccess,
 };
 pub use multi_window::{
     AgentCapabilities, AttachProof, ClientCapabilities, SendReliableAccepted, SessionAttached,
@@ -1395,6 +1399,8 @@ pub enum InternalServiceResponse {
     AccountRecordsImported(AccountRecordsImported),
     WriterLeaseState(WriterLeaseState),
     HandoverFailure(HandoverFailure),
+    HeldFileTransfersSuccess(HeldFileTransfersSuccess),
+    HeldFileTransfersFailure(HeldFileTransfersFailure),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, RequestId)]
@@ -2580,6 +2586,13 @@ pub enum InternalServiceRequest {
     GetWriterLease {
         request_id: Uuid,
     },
+    /// The file transfers the agent holds for this session; see
+    /// `HeldFileTransfersSuccess`.
+    HeldFileTransfers {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        cid: u64,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2830,6 +2843,7 @@ impl InternalServiceRequest {
             Self::PickFile { cid, .. } => Some(*cid),
             Self::StageUploadChunk { cid, .. } => Some(*cid),
             Self::ReadPulledFileChunk { cid, .. } => Some(*cid),
+            Self::HeldFileTransfers { cid, .. } => Some(*cid),
             Self::ReceivedFileAction { cid, .. } => Some(*cid),
             Self::ListAllPeers { cid, .. } => Some(*cid),
             Self::ListRegisteredPeers { cid, .. } => Some(*cid),

@@ -26,6 +26,8 @@ struct FakeAgent {
     cid: u64,
     peer: u64,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// Every key written to `store`, in order.
+    writes: Mutex<Vec<String>>,
     peer_registry: Mutex<Weak<IlmRegistry>>,
     /// The device of the peer's account the link reaches.
     peer_device: Mutex<DeviceId>,
@@ -129,6 +131,7 @@ fn account(cid: u64, peer: u64) -> Account {
         cid,
         peer,
         store: Default::default(),
+        writes: Mutex::default(),
         peer_registry: Mutex::new(Weak::new()),
         peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),
@@ -187,3 +190,6 @@ mod cases;
 
 #[path = "tests_acks.rs"]
 mod acks_cases;
+
+#[path = "tests_roster_store.rs"]
+mod roster_store;

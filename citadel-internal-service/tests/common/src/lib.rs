@@ -1298,8 +1298,18 @@ pub async fn sessions_on_one_service_reaching(
     tag: &str,
     server_addrs: &[SocketAddr],
 ) -> Result<(SocketAddr, Vec<PeerHandle>), Box<dyn Error>> {
+    sessions_on_one_supervised_service(tag, server_addrs, None).await
+}
+
+/// `sessions_on_one_service_reaching`, the service supervising its accounts' links by `policy`
+/// when given one (as the shipped agent does).
+pub async fn sessions_on_one_supervised_service(
+    tag: &str,
+    server_addrs: &[SocketAddr],
+    policy: Option<citadel_internal_service::SupervisorPolicy>,
+) -> Result<(SocketAddr, Vec<PeerHandle>), Box<dyn Error>> {
     let service_addr: SocketAddr = format!("127.0.0.1:{}", get_free_port()).parse().unwrap();
-    let service = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
+    let mut service = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
         service_addr,
         citadel_internal_service::SERVER_RECONNECT,
         crate::test_transfers(),
@@ -1307,6 +1317,9 @@ pub async fn sessions_on_one_service_reaching(
         crate::TEST_SERVER_CERTIFICATE,
     )
     .await?;
+    if let Some(policy) = policy {
+        service = service.with_supervisor(policy);
+    }
     let internal_service = test_stun_servers()
         .apply(&mut NodeBuilder::default())
         .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)

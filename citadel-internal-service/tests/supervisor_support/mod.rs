@@ -12,7 +12,7 @@ use citadel_internal_service_test_common::agent_ilm::declaration;
 use citadel_internal_service_test_common::node_settings::TestNode;
 use citadel_internal_service_types::{
     AgentCapabilities, ConfigCommand, InternalServiceRequest, InternalServiceResponse,
-    PeerRegisterSuccess,
+    MessageStatus, MessageType, PeerRegisterSuccess,
 };
 use citadel_sdk::prelude::*;
 use std::error::Error;
@@ -183,4 +183,50 @@ pub fn interest(session_cid: u64, peer_cid: u64, request_id: Uuid) -> InternalSe
             until: unix_ms() + 60_000,
         },
     }
+}
+
+/// `a` dials `b` and has its channel.
+pub async fn connect_peers(pair: &mut Pair) -> Result<(), Box<dyn Error>> {
+    let (a, b) = (pair.a.cid, pair.b.cid);
+    common::send(&mut pair.a.sink, peer_connect(a, b)).await?;
+    expect(&mut pair.a.stream, |r| {
+        matches!(r, InternalServiceResponse::PeerConnectSuccess(s) if s.peer_cid == b).then_some(())
+    })
+    .await
+}
+
+/// `from` sends `peer_cid` a chat message and waits for the peer's agent to acknowledge it.
+pub async fn delivered_to(
+    from: &mut Window,
+    peer_cid: u64,
+    content: &str,
+) -> Result<(), Box<dyn Error>> {
+    common::send(
+        &mut from.sink,
+        InternalServiceRequest::ConversationSend {
+            request_id: Uuid::new_v4(),
+            cid: from.cid,
+            peer_cid,
+            content: content.into(),
+            message_type: MessageType::Text,
+            reply_to: None,
+            mentions: None,
+            attachments: None,
+            document_id: None,
+            document_title: None,
+            security_level: SecurityLevel::Standard,
+        },
+    )
+    .await?;
+    expect(&mut from.stream, |r| match r {
+        InternalServiceResponse::ConversationEvent(e)
+            if e.message.as_ref().is_some_and(|m| {
+                matches!(m.status, MessageStatus::Delivered | MessageStatus::Read)
+            }) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await
 }

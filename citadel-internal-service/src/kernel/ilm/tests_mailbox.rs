@@ -18,6 +18,11 @@ impl FakeMailbox {
         self.boxes.lock().entry(device).or_default();
     }
 
+    /// `device` is no longer listed: revoked, its box gone.
+    pub(super) fn remove(&self, device: DeviceId) {
+        self.boxes.lock().remove(&device);
+    }
+
     /// The account's listed devices other than `me`.
     pub(super) fn others(&self, me: DeviceId) -> Vec<DeviceId> {
         self.boxes

@@ -56,7 +56,7 @@ async fn a_send_past_the_cap_is_refused_with_a_reason_a_person_can_read() {
             join: JoinPolicy::PendingOnly,
         },
     };
-    let a = host::IlmHost::start_with(ALICE, alice.io.clone(), rosters, queues, QUICK.own_sync)
+    let a = host::IlmHost::start_with(ALICE, alice.io.clone(), rosters, queues, QUICK)
         .await
         .expect("the ILM starts");
     send(&a, BOB, &chat("first")).await;

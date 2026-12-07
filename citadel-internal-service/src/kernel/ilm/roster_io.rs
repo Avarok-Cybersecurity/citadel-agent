@@ -23,7 +23,8 @@ pub(crate) struct Rosters {
     cid: u64,
     io: Arc<dyn HostIo>,
     known: Known,
-    fetch: UnboundedSender<u64>,
+    /// An account to fetch, and whether again even if fetched since the last refresh.
+    fetch: UnboundedSender<(u64, bool)>,
 }
 
 impl Rosters {
@@ -64,6 +65,29 @@ impl Rosters {
 }
 
 impl Rosters {
+    /// `account`'s devices changed, as far as this agent can tell: fetch its listing now rather
+    /// than at the next refresh.
+    pub(crate) fn changed(&self, account: u64) {
+        let _ = self.fetch.send((account, true));
+    }
+
+    /// This device approved another for the account, which lists itself once it signs in: the
+    /// own listing is fetched each `every` until it grows, for at most `for_up_to`.
+    pub(crate) fn expect_own_device(self: &Arc<Self>, every: Duration, for_up_to: Duration) {
+        let this = self.clone();
+        let tries = for_up_to.as_millis() / every.as_millis().max(1);
+        drop(crate::rt::spawn(async move {
+            let before = this.own_devices().len();
+            for _ in 0..tries {
+                citadel_io::time::sleep(every).await;
+                if this.own_devices().len() > before {
+                    return;
+                }
+                this.changed(this.cid);
+            }
+        }));
+    }
+
     /// This account's other devices, as far as known: what its mailbox reaches.
     pub(crate) fn own_devices(&self) -> Vec<PeerAddress> {
         self.devices_of(&self.cid)
@@ -91,7 +115,7 @@ impl DeviceDirectory<WrappedMessage> for Rosters {
         let devices = roster.devices();
         drop(known);
         if fetch {
-            let _ = self.fetch.send(*account);
+            let _ = self.fetch.send((*account, false));
         }
         devices.map(|set| {
             set.into_iter()
@@ -107,7 +131,7 @@ async fn keep(
     cid: u64,
     io: Arc<dyn HostIo>,
     known: Known,
-    mut wanted: UnboundedReceiver<u64>,
+    mut wanted: UnboundedReceiver<(u64, bool)>,
     refresh: Duration,
 ) {
     let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
@@ -116,7 +140,12 @@ async fn keep(
     loop {
         let accounts: Vec<u64> = tokio::select! {
             asked = wanted.recv() => match asked {
-                Some(account) => vec![account],
+                Some((account, again)) => {
+                    if again {
+                        fetched.remove(&account);
+                    }
+                    vec![account]
+                }
                 None => return,
             },
             _ = refresh.tick() => {

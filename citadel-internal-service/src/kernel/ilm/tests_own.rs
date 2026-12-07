@@ -16,6 +16,23 @@ fn laptop_and_bob(mailbox: &Arc<FakeMailbox>) -> (Account, Account) {
     (laptop, bob)
 }
 
+/// Until the laptop's stored roster lists exactly `devices` as Alice's other devices.
+async fn own_listing_becomes(laptop: &Account, devices: &[DeviceId]) -> bool {
+    let want: std::collections::BTreeSet<DeviceId> = devices.iter().copied().collect();
+    for _ in 0..150 {
+        let key = format!("ilm_rosters-{ALICE}");
+        let stored = laptop.io.store.lock().get(&key).cloned();
+        let rosters: Option<HashMap<u64, super::roster::Roster>> =
+            stored.and_then(|bytes| bincode2::deserialize(&bytes).ok());
+        let listed = rosters.and_then(|mut r| r.remove(&ALICE)?.listed);
+        if listed.as_ref() == Some(&want) {
+            return true;
+        }
+        citadel_io::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
 /// Alice's phone: no link to Bob, only her mailbox.
 fn phone(mailbox: &Arc<FakeMailbox>) -> Account {
     device(ALICE, BOB, PHONE, mailbox.clone())
@@ -70,24 +87,8 @@ async fn a_device_added_later_gets_what_is_still_waiting() {
     bob.io.accepts.store(false, Ordering::SeqCst);
     send(&l, BOB, b"while bob is away").await;
     // The laptop has fetched its own listing, which names no other device yet.
-    let mut listed = false;
-    for _ in 0..100 {
-        let stored = laptop
-            .io
-            .store
-            .lock()
-            .get(&format!("ilm_rosters-{ALICE}"))
-            .cloned();
-        let rosters: Option<HashMap<u64, super::roster::Roster>> =
-            stored.and_then(|bytes| bincode2::deserialize(&bytes).ok());
-        if rosters.is_some_and(|r| r.get(&ALICE).is_some_and(|own| own.listed.is_some())) {
-            listed = true;
-            break;
-        }
-        citadel_io::time::sleep(Duration::from_millis(20)).await;
-    }
     assert!(
-        listed,
+        own_listing_becomes(&laptop, &[]).await,
         "precondition: the laptop never fetched its own listing"
     );
 
@@ -119,5 +120,87 @@ async fn a_status_for_the_other_devices_reaches_them_and_not_the_peer() {
             .await
             .is_err(),
         "the peer was sent what was for the account's own devices"
+    );
+}
+
+/// The laptop's roster is fetched again only on the hour here: only an event can teach it.
+const NO_TIMER: registry::Pacing = registry::Pacing {
+    roster_refresh: Duration::from_secs(3600),
+    own_sync: Duration::from_millis(50),
+};
+
+/// Alice's laptop, with the roster timer out of reach, linked to Bob, and Bob, who is away.
+async fn laptop_without_timer(
+    mailbox: &Arc<FakeMailbox>,
+) -> (Account, Arc<registry::IlmHost>, Account) {
+    let mut laptop = device(ALICE, BOB, FIRST_DEVICE, mailbox.clone());
+    laptop.registry = Arc::new(IlmRegistry::new(NO_TIMER));
+    let bob = account(BOB, ALICE);
+    *laptop.io.peer_registry.lock() = Arc::downgrade(&bob.registry);
+    *bob.io.peer_registry.lock() = Arc::downgrade(&laptop.registry);
+    let l = host(&laptop).await;
+    host(&bob).await;
+    bob.io.accepts.store(false, Ordering::SeqCst);
+    (laptop, l, bob)
+}
+
+/// Approving a device makes the laptop look for it until it lists itself. Control: make
+/// `own_device_approved` do nothing → the phone gets nothing within the test.
+#[tokio::test]
+async fn a_device_this_one_approved_is_learned_without_waiting_for_the_timer() {
+    let mailbox = Arc::new(FakeMailbox::default());
+    let (laptop, l, _bob) = laptop_without_timer(&mailbox).await;
+    send(&l, BOB, b"while bob is away").await;
+    assert!(own_listing_becomes(&laptop, &[]).await, "precondition");
+
+    l.own_device_approved();
+    let mut phone = phone(&mailbox);
+    host(&phone).await;
+    assert_eq!(
+        next(&mut phone.own_copies).await.message,
+        b"while bob is away"
+    );
+}
+
+/// A device enrolled elsewhere first reaches this one through the mailbox. Control: drop the
+/// `rosters.changed` call in own_sync.rs → the phone gets nothing within the test.
+#[tokio::test]
+async fn a_device_enrolled_elsewhere_is_learned_when_it_first_reaches_this_one() {
+    const TABLET: DeviceId = [3; 16];
+    let mailbox = Arc::new(FakeMailbox::default());
+    mailbox.enrol(TABLET);
+    let (laptop, l, _bob) = laptop_without_timer(&mailbox).await;
+    send(&l, BOB, b"while bob is away").await;
+    assert!(
+        own_listing_becomes(&laptop, &[TABLET]).await,
+        "precondition"
+    );
+
+    let mut phone = phone(&mailbox);
+    host(&phone).await;
+    assert_eq!(
+        next(&mut phone.own_copies).await.message,
+        b"while bob is away"
+    );
+}
+
+/// Control: make `own_device_revoked` do nothing → the laptop still lists the tablet.
+#[tokio::test]
+async fn a_device_this_one_revoked_leaves_the_roster_at_once() {
+    const TABLET: DeviceId = [3; 16];
+    let mailbox = Arc::new(FakeMailbox::default());
+    mailbox.enrol(TABLET);
+    let (laptop, l, _bob) = laptop_without_timer(&mailbox).await;
+    send(&l, BOB, b"while bob is away").await;
+    assert!(
+        own_listing_becomes(&laptop, &[TABLET]).await,
+        "precondition"
+    );
+
+    mailbox.remove(TABLET);
+    l.own_device_revoked();
+    assert!(
+        own_listing_becomes(&laptop, &[]).await,
+        "the revoked tablet is still listed"
     );
 }

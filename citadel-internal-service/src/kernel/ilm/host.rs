@@ -3,6 +3,7 @@
 
 use super::channel::AgentChannel;
 use super::delivery::AgentDelivery;
+use super::registry::Pacing;
 use super::registry::AGENT_ILM_OPTIONS;
 use super::roster_io::Rosters;
 use super::transport::AgentTransport;
@@ -31,6 +32,8 @@ pub(crate) struct IlmHost {
     pub(super) cid: u64,
     /// This ILM's own address: the account, on the device this agent is.
     local: PeerAddress,
+    rosters: Arc<Rosters>,
+    pacing: Pacing,
     ilm: AgentIlm,
     pub(super) inbound: UnboundedSender<InboundFrame<WrappedMessage>>,
     io: Arc<dyn HostIo>,
@@ -45,12 +48,12 @@ impl IlmHost {
     pub(super) async fn start(
         cid: u64,
         io: Arc<dyn HostIo>,
-        pacing: super::registry::Pacing,
+        pacing: Pacing,
     ) -> Result<Self, String> {
         let rosters = Rosters::start(cid, io.clone(), pacing.roster_refresh).await?;
         let queues = super::queues::agent_queues(cid, io.clone(), rosters.clone())
             .map_err(|err| format!("{err:?}"))?;
-        Self::start_with(cid, io, rosters, queues, pacing.own_sync).await
+        Self::start_with(cid, io, rosters, queues, pacing).await
     }
 
     pub(super) async fn start_with(
@@ -58,7 +61,7 @@ impl IlmHost {
         io: Arc<dyn HostIo>,
         rosters: Arc<Rosters>,
         queues: Queues<WrappedMessage>,
-        own_sync: std::time::Duration,
+        pacing: Pacing,
     ) -> Result<Self, String> {
         let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
         let (transport, inbound) = AgentTransport::new(cid, io.clone(), rosters.clone());
@@ -72,14 +75,16 @@ impl IlmHost {
             .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;
         drop(crate::rt::spawn(super::own_sync::run(
             local,
-            own_sync,
+            pacing.own_sync,
             io.clone(),
-            rosters,
+            rosters.clone(),
             inbound.clone(),
         )));
         Ok(Self {
             cid,
             local,
+            rosters,
+            pacing,
             ilm,
             inbound,
             io,
@@ -121,6 +126,19 @@ impl IlmHost {
     /// What `peer_cid`'s ILM last advertised, as far as this one also offers it.
     pub(crate) fn peer_capabilities(&self, peer_cid: u64) -> PeerCapabilities {
         self.ilm.peer_capabilities(self.address_of(peer_cid))
+    }
+
+    /// This device revoked one of the account's devices: every copy still queued for it is
+    /// withdrawn once the listing no longer names it.
+    pub(crate) fn own_device_revoked(&self) {
+        self.rosters.changed(self.cid);
+    }
+
+    /// This device approved a new one for the account (device_pairing/approve.rs), which lists
+    /// itself once it signs in. The roster timer stays the backstop.
+    pub(crate) fn own_device_approved(&self) {
+        self.rosters
+            .expect_own_device(self.pacing.own_sync, self.pacing.roster_refresh);
     }
 
     /// Queue `message`, about the conversation with `peer_cid`, for this account's other devices

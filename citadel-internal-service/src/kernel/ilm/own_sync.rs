@@ -38,6 +38,13 @@ pub(super) async fn run(
                 continue;
             }
         };
+        // A device of the account this one does not list yet reached it: it has just enrolled.
+        let listed = rosters.own_devices();
+        if items.iter().any(|item| {
+            item.from_cid == cid && !listed.contains(&PeerAddress::new(cid, item.from_device))
+        }) {
+            rosters.changed(cid);
+        }
         for item in items.iter().filter(|item| item.from_cid == cid) {
             let Some(own) = decode(&item.body) else {
                 continue;

@@ -8,7 +8,9 @@ use crate::envelope::{AgentToPage, PageToAgent};
 use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::browser_records::BrowserShelf;
 use citadel_internal_service::kernel::CitadelWorkspaceService;
-use citadel_internal_service::{BrowserTransferRoot, AGENT_SUPERVISOR, SERVER_RECONNECT};
+use citadel_internal_service::{
+    BrowserTransferRoot, AGENT_MESSENGER, AGENT_SUPERVISOR, SERVER_RECONNECT,
+};
 use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use citadel_io::tokio::task::LocalSet;
@@ -180,7 +182,10 @@ async fn serve(
         citadel_internal_service::SystemLauncher::shared(),
         config.server_certificate,
     )
-    .with_supervisor(AGENT_SUPERVISOR);
+    .with_supervisor(AGENT_SUPERVISOR)
+    // Each session's device messenger: it publishes the device's mailbox key at sign-in, and
+    // lists the devices of the accounts this one sends to (ILM's roster).
+    .with_messenger(AGENT_MESSENGER)?;
     let service = match config.store.keeps_sessions() {
         true => service.with_kept_sessions(Arc::new(BrowserShelf::beside(&backend)?)),
         false => service,

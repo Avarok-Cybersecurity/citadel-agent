@@ -207,3 +207,6 @@ async fn a_device_this_one_revoked_leaves_the_roster_at_once() {
 
 #[path = "tests_notice.rs"]
 mod notice;
+
+#[path = "tests_roster_store.rs"]
+mod roster_store;

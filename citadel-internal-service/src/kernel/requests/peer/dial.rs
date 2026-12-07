@@ -188,6 +188,7 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
                     }
                     info!(target: "citadel", "[PeerConnect] peer {} connected over {:?} (upgrading: {})", peer_cid, path, upgrading);
                     let (sink, stream) = peer_connect_success.channel.split();
+                    let instance = sink.connection_id();
                     let mut path_route = None;
                     {
                         let mut map = this.server_connection_map.write();
@@ -211,16 +212,10 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
 
                     // Objects the account stored with this peer may wait for a re-key.
                     crate::kernel::revfs_seed::resume(this, cid);
-                    let read_route = path_route.clone();
-
-                    spawn_read_stream(
-                        this.ilm_hosts.clone(),
-                        read_route,
-                        stream,
-                        cid,
-                        peer_cid,
-                        request_id,
-                    );
+                    if let Some(route) = path_route.clone() {
+                        let pair = (cid, peer_cid);
+                        spawn_read_stream(this, route, stream, pair, instance, request_id);
+                    }
                     if let Some(route) = path_route {
                         path_watch.forward(cid, peer_cid, route, this.supervisors.clone());
                     }

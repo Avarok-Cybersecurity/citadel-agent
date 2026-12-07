@@ -1,9 +1,7 @@
-//! Two agent-hosted ILMs wired to each other through a double of the agent.
-//!
-//! No SDK and no sockets: each account's store is a map, and a frame one
-//! account's transport sends is fed to the other's registry exactly as the
-//! agent's P2P read stream would feed it. What is real is everything this
-//! module assembles: ILM, the shared backend, the shared wire encoding.
+//! Two agent-hosted ILMs wired to each other through a double of the agent. No SDK and no
+//! sockets: each account's store is a map, and a frame one account's transport sends is fed to
+//! the other's registry exactly as the agent's P2P read stream would feed it. What is real is
+//! everything this module assembles: ILM, the shared backend, the shared wire encoding.
 
 use super::*;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
@@ -26,6 +24,7 @@ struct FakeAgent {
     cid: u64,
     peer: u64,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    writes: Mutex<Vec<String>>,
     peer_registry: Mutex<Weak<IlmRegistry>>,
     /// The device of the peer's account the link reaches.
     peer_device: Mutex<DeviceId>,
@@ -180,6 +179,7 @@ fn device(cid: u64, peer: u64, id: DeviceId, mailbox: Arc<mailbox::FakeMailbox>)
         cid,
         peer,
         store: Default::default(),
+        writes: Mutex::default(),
         peer_registry: Mutex::new(Weak::new()),
         peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),

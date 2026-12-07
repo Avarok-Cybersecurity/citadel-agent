@@ -28,6 +28,7 @@ impl Engine {
             }
             // Of use now or never.
             Some(Inbound::Ephemeral) => {
+                let missed = super::missed_call::invite_of(&n.message);
                 if command::is_call_invite(&n.message) {
                     let peer_username = io.peer_username(cid, peer);
                     io.raise_notice(
@@ -38,8 +39,11 @@ impl Engine {
                         },
                     );
                 }
-                io.publish(cid, InternalServiceResponse::MessageNotification(n));
-                true
+                let windows = io.publish(cid, InternalServiceResponse::MessageNotification(n));
+                match missed {
+                    Some(invite) if windows == 0 => self.missed_call(io, cid, peer, invite).await,
+                    _ => true,
+                }
             }
             // The account is here whenever its agent is: answer for it.
             Some(Inbound::CheckState) => {

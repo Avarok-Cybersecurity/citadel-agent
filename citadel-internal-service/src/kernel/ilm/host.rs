@@ -13,7 +13,7 @@ use citadel_internal_service_types::{
     InternalServicePayload, InternalServiceRequest, SecurityLevel,
 };
 use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
-use intersession_layer_messaging::{BackendError, InboundFrame, PeerCapabilities, ILM};
+use intersession_layer_messaging::{BackendError, InboundFrame, PeerCapabilities, Queues, ILM};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,13 +38,23 @@ impl IlmHost {
     /// The error is reduced to its text: ILM's own error type carries a whole
     /// message inline, and nothing here acts on more than what it says.
     pub(super) async fn start(cid: u64, io: Arc<dyn HostIo>) -> Result<Self, String> {
+        let rosters = super::roster_io::Rosters::start(cid, io.clone()).await?;
+        let queues = super::queues::agent_queues(cid, io.clone(), rosters)
+            .map_err(|err| format!("{err:?}"))?;
+        Self::start_with(cid, io, queues).await
+    }
+
+    pub(super) async fn start_with(
+        cid: u64,
+        io: Arc<dyn HostIo>,
+        queues: Queues<WrappedMessage>,
+    ) -> Result<Self, String> {
         let backend = CitadelWorkspaceBackend::with_channel(cid, AgentChannel::new(io.clone()));
         let (transport, inbound) = AgentTransport::new(cid, io.clone());
         let delivery = AgentDelivery {
             cid,
             io: io.clone(),
         };
-        let queues = super::queues::agent_queues(cid).map_err(|err| format!("{err:?}"))?;
         let ilm = ILM::new(backend, delivery, transport, AGENT_ILM_OPTIONS, queues)
             .await
             .map_err(|err: BackendError<WrappedMessage>| format!("{err:?}"))?;
@@ -93,8 +103,8 @@ impl IlmHost {
         self.ilm.peer_capabilities(self.address_of(peer_cid))
     }
 
-    /// Queue `message` for `peer_cid`. `Ok` means ILM has it and will keep
-    /// sending it until the peer acknowledges -- not that it arrived.
+    /// Queue `message` for every device of `peer_cid`'s account. `Ok` means ILM has it and will
+    /// keep sending it until the account's devices acknowledge -- not that it arrived.
     pub(crate) async fn send(
         &self,
         peer_cid: u64,
@@ -103,6 +113,11 @@ impl IlmHost {
         security_level: SecurityLevel,
         hint: Option<CompressionHint>,
     ) -> Result<(), String> {
+        // The account's own devices get their copies of what it sends to others (the fan-out's
+        // own targets); a message addressed to the account itself has no peer to reach.
+        if peer_cid == self.cid {
+            return Err("Cannot send message to self".to_string());
+        }
         let payload = InternalServicePayload::Request(InternalServiceRequest::Message {
             request_id,
             message,
@@ -111,8 +126,8 @@ impl IlmHost {
             security_level,
         });
         self.ilm
-            .send_to_with_hint(self.address_of(peer_cid), payload, hint)
+            .send_to_account(peer_cid, payload, hint)
             .await
-            .map_err(|err| format!("{err:?}"))
+            .map_err(|err| super::refusal::refusal(&err))
     }
 }

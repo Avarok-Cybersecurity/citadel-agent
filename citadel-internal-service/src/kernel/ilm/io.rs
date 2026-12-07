@@ -90,4 +90,36 @@ where
             }
         })
     }
+
+    fn acknowledged(
+        &self,
+        cid: u64,
+        peer_cid: u64,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.conversations
+                .acknowledged(&this, cid, peer_cid, &message_ids)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn admitted_devices(
+        &self,
+        cid: u64,
+        of: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
+        let this = self.clone();
+        Box::pin(async move { this.admitted_devices(cid, of).await })
+    }
+
+    fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId> {
+        self.p2p_kex_pins
+            .get()
+            .and_then(|pins| pins.revocations(cid, of))
+            .map(|list| list.revoked)
+            .unwrap_or_default()
+    }
 }

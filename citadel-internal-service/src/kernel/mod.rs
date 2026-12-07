@@ -50,6 +50,7 @@ pub(crate) mod ext;
 pub(crate) mod group_channels;
 pub(crate) mod group_sends;
 pub mod handover;
+pub(crate) mod held_transfers;
 pub mod identity;
 pub(crate) mod ilm;
 mod inbound_connect;
@@ -593,6 +594,8 @@ pub struct Connection<R: Ratchet> {
     /// Pending SendFile request ids by SDK ticket, consumed when the Sender
     /// handle arrives. See kernel/send_correlation.rs.
     pub send_correlations: send_correlation::SendCorrelations,
+    /// The transfer streams this session is moving. See kernel/held_transfers.rs.
+    pub(crate) held_transfers: held_transfers::HeldTransfers,
     /// Browser files being staged chunk by chunk. See kernel/staged_uploads.rs.
     pub staged_uploads: staged_uploads::StagedUploads,
     /// Files this session pulled that the page may read. See kernel/pulled_reads.rs.
@@ -708,6 +711,7 @@ impl<R: Ratchet> Connection<R> {
             picked_files: HashMap::new(),
             revfs_correlations: revfs_correlation::RevfsCorrelations::default(),
             send_correlations: send_correlation::SendCorrelations::default(),
+            held_transfers: held_transfers::HeldTransfers::default(),
             staged_uploads: staged_uploads::StagedUploads::default(),
             pulled_reads: pulled_reads::PulledReads::new(picked_files::MAX_PICKED_FILES),
             received_reads: pulled_reads::PulledReads::new(received_reads::MAX_CACHED_RECEIVED),

@@ -143,9 +143,9 @@ async fn agent_hosted_ilms_learn_that_each_other_carries_internal_http() {
     }
 }
 
-/// The scratchpad has no peer: a message addressed to the account's own CID is refused by ILM
-/// (`send_raw_message`, "Cannot send message to self") and its slot reclaimed, so nothing is kept
-/// to be retried at that CID through the server. The conversation engine never asks (`to_peer`);
+/// The scratchpad has no peer: a message addressed to the account's own CID is refused by the
+/// host ("Cannot send message to self") before ILM queues anything, so nothing is kept to be
+/// retried at that CID through the server. The conversation engine never asks (`to_peer`);
 /// this pins the layer beneath it.
 #[tokio::test]
 async fn a_message_to_your_own_account_is_refused_and_never_queued() {

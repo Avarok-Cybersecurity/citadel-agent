@@ -49,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // As the E2E's in-page agents are given (e2e/drive.mjs DIRECT_PATH).
         DirectPathPolicy::CONSERVATIVE,
         backend,
+        citadel_internal_service::agent_node::NO_WEBTRANSPORT_UNTIL_THE_EDGE,
     )
     .await?;
     println!("e2e agent on ws://{bind}, data in {}", dir.display());

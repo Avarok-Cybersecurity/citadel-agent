@@ -18,10 +18,9 @@
 //! revocation; build its session device from `[0; 16]` instead of `ConnectSuccess::device` → both
 //! sessions are one device to the mailbox and Bob's message reaches only one.
 
-mod device_mailbox_support;
+use crate::device_mailbox_support;
 // Only the server half and the C2S path: the single-device sign-in is the R3 tests'.
-#[allow(dead_code)]
-mod mailbox_support;
+use crate::mailbox_support;
 
 use citadel_internal_service_test_common as common;
 use citadel_multipath::messenger::{Outcome, Route};

@@ -15,15 +15,9 @@
 //! - register at the name instead of the pin (`&server_addr` for `dial` in
 //!   `requests/identity/register.rs`'s `plan::pinned` call) → red at "opened: unavailable".
 
-#[allow(dead_code)]
-#[path = "app_session_support/mod.rs"]
-mod app;
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::app;
+use crate::identity;
+use crate::support;
 
 use app::{spawn_agent, spawn_behind_front, spawn_direct, APP_ID, ECHO};
 use citadel_internal_service_test_common as common;

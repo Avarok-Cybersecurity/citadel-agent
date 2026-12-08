@@ -19,7 +19,6 @@
 //! Fixed in Citadel-Protocol (fix/a-decline-is-not-an-outgoing-attempt). Against
 //! the SDK this repository currently locks, the redial loop below FAILS; it
 //! passes once the lock includes that fix.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

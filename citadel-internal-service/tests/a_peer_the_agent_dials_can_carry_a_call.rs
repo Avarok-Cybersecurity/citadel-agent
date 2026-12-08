@@ -5,15 +5,8 @@
 //! server link's mode brought every peer up with no UDP path, and every call over a link the
 //! agent dialled failed with "no usable UDP path".
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "supervisor_support/mod.rs"]
-mod supervised;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::supervised;
+use crate::support;
 
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;

@@ -1,6 +1,5 @@
 //! Deleting an account from one window reaches every window attached to it,
 //! as a logout does: the others must leave a workspace that no longer exists.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

@@ -8,9 +8,7 @@
 //! installed "agents" are shell scripts that record how they were run.
 #![cfg(unix)]
 
-#[allow(dead_code)]
-#[path = "updater_fakes/mod.rs"]
-mod fakes;
+use crate::fakes;
 
 use citadel_internal_service::updater::launch_settings::ASSET_NAME;
 use citadel_internal_service::updater::platform::{Method, Plan};

@@ -10,9 +10,7 @@
 //! `username_to_cid(username)` (citadel_types user/mod.rs) and the client stores accounts by
 //! CID, so this test holds one alice and names the other server.
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{

@@ -5,9 +5,7 @@
 //! Mocks, and why: as in tests/updater_engine.rs. The signature check itself is the production
 //! code, with a real ML-DSA-65 key; only which key is trusted differs.
 
-#[allow(dead_code)]
-#[path = "updater_fakes/mod.rs"]
-mod fakes;
+use crate::fakes;
 
 use citadel_internal_service::updater::platform::{Method, Plan};
 use citadel_internal_service::updater::policy::Trigger;

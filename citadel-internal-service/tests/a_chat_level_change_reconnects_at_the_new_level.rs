@@ -12,15 +12,8 @@
 //! Two agents on one in-process server: `a` supervises, as the shipped agent does; `b` is
 //! hosted and answers for its account.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "supervisor_support/mod.rs"]
-mod supervised;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::supervised;
+use crate::support;
 
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;

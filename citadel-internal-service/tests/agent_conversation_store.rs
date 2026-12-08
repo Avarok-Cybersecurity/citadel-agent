@@ -3,7 +3,6 @@
 //! Each agent hosts its account's ILM and conversation store. Where Bob sends a
 //! raw chat command, it is the bytes a web UI's encoder writes
 //! (tests/fixtures/p2p_commands, written by cbor-x).
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

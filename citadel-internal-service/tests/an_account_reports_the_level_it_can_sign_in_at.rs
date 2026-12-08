@@ -5,9 +5,7 @@
 //! account and the refusal reached the user as "Network error"; with the level in
 //! `GetAccountInformation`, the form offers only the levels the account can use.
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_sdk::prelude::*;

@@ -5,7 +5,6 @@
 //! subscribers: everything session-scoped reaches both, a request's own answer
 //! reaches only the window that asked, one window closing leaves the other
 //! working, and a logout from either ends the session for both.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

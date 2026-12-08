@@ -4,7 +4,6 @@
 //! Over the real SDK: two agents on one server, P2P-connected. Neither window
 //! sends `DeclareCapabilities`; both send with `SendReliable`, which only a
 //! hosted ILM accepts.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

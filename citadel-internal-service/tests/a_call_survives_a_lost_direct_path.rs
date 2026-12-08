@@ -12,17 +12,9 @@
 //! the path falls back to the relay, the supervisor recovers it, and a frame must cross again.
 #![cfg(unix)]
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "supervisor_support/mod.rs"]
-mod supervised;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
-#[path = "udp_sockets_support/mod.rs"]
-mod udp_sockets;
+use crate::supervised;
+use crate::support;
+use crate::udp_sockets;
 
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;

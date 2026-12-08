@@ -18,13 +18,16 @@ on:
 permissions:
   contents: read
 
+# Keyed by producer: a run started by ILM's dispatch is skipped below, but it
+# would still enter a shared group and cancel a pending run here.
 concurrency:
-  group: types-bump
+  group: types-bump-${{ github.event.client_payload.producer || 'sdk' }}
   cancel-in-progress: false
 
 jobs:
   bump:
-    # The agent's own dispatches go to the parent, never here.
+    # The agent's own dispatches go to the parent, never here; ILM's belong to
+    # ilm-bump.yml.
     if: github.event_name != 'repository_dispatch' || github.event.client_payload.producer == 'sdk'
     runs-on: ubuntu-latest
     steps:

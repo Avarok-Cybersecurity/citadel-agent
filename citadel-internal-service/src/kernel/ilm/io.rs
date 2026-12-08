@@ -1,6 +1,6 @@
 //! The agent's side of [`HostIo`].
 
-use super::HostIo;
+use super::{HostIo, MailboxCopy};
 use crate::kernel::apps_io::IhttpDelivered;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
@@ -113,6 +113,39 @@ where
     ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
         let this = self.clone();
         Box::pin(async move { this.admitted_devices(cid, of).await })
+    }
+
+    fn own_device(&self, cid: u64) -> DeviceId {
+        CitadelWorkspaceService::own_device(self, cid)
+    }
+
+    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+        let this = self.clone();
+        Box::pin(async move { this.mailbox_deposit(cid, body).await })
+    }
+
+    fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {
+        let this = self.clone();
+        Box::pin(async move { this.mailbox_take(cid).await })
+    }
+
+    fn mailbox_commit(
+        &self,
+        cid: u64,
+        through: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let this = self.clone();
+        Box::pin(async move { this.mailbox_commit(cid, through).await })
+    }
+
+    /// Recorded in the conversation with the account it was sent to, as this account's own.
+    fn deliver_own_copy(
+        &self,
+        cid: u64,
+        notification: MessageNotification,
+    ) -> BoxFuture<'static, bool> {
+        let this = self.clone();
+        Box::pin(async move { this.conversations.own_copy(&this, cid, notification).await })
     }
 
     fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId> {

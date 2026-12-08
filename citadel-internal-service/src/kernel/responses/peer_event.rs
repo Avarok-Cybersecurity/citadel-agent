@@ -13,15 +13,13 @@
 //! A C2S end is `NodeResult::Disconnect` (responses/disconnect.rs).
 
 use crate::kernel::reconnect::instance;
-use crate::kernel::requests::peer::cleanup_reported_peer;
 use crate::kernel::session_route::SessionRoute;
 use crate::kernel::session_subscribers::SessionSubscribers;
 use crate::kernel::supervisor::Signal;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
-    DisconnectNotification, InternalServiceResponse, PeerConnectNotification,
-    PeerRegisterNotification,
+    InternalServiceResponse, PeerConnectNotification, PeerRegisterNotification,
 };
 use citadel_sdk::logging::{info, warn};
 use citadel_sdk::prelude::{
@@ -40,7 +38,7 @@ mod tests;
 /// `removed` is the subscriber set of an entry that has just left the map (a P2P
 /// disconnect cleans up before it notifies); otherwise the live set is used.
 /// Nobody attached is a drop with a warning, as everywhere else.
-async fn send_response_for_session<T: IOInterface + Sync, R: Ratchet>(
+pub(super) async fn send_response_for_session<T: IOInterface + Sync, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
     response: InternalServiceResponse,
     session_cid: u64,
@@ -84,33 +82,17 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
             );
 
             // Ask the SDK, which dropped what it took this report for: a relayed end is unnamed.
-            let held = this.client_or_peer_in_protocol(session_cid, Some(peer_cid));
+            let held = this
+                .client_or_peer_in_protocol(session_cid, Some(peer_cid))
+                .await?;
             let reported = disconnect_token.map(|token| token.connection_id);
-            if let Some(disconnected) = cleanup_reported_peer(
-                &this.server_connection_map,
+            super::peer_ended::peer_connection_ended(
+                this,
                 session_cid,
                 peer_cid,
-                instance::reported_end(reported, held.await?),
+                instance::reported_end(reported, held),
             )
-            .inspect(|_| {
-                this.prune_cid_scoped_state(session_cid, Some(peer_cid));
-                this.supervisors
-                    .signal(session_cid, Signal::PeerLost(peer_cid));
-            }) {
-                let subscribers = disconnected.subscribers().clone();
-                // Let the struct drop - SDK already disconnected so RAII is harmless
-                drop(disconnected);
-
-                let response =
-                    InternalServiceResponse::DisconnectNotification(DisconnectNotification {
-                        cid: session_cid,
-                        peer_cid: Some(peer_cid),
-                        request_id: None,
-                        ended_locally: None,
-                    });
-                // Re-resolved through the CID, never broadcast; see the function.
-                send_response_for_session(this, response, session_cid, Some(subscribers)).await?;
-            }
+            .await?;
         }
         PeerSignal::BroadcastConnected {
             session_cid,

@@ -2176,7 +2176,7 @@ pub enum InternalServiceRequest {
     UpdateApply {
         request_id: Uuid,
     },
-    /// "Automatically install updates when no account is signed in"; answered with `UpdateStatus`.
+    /// "Automatically install updates while you are away"; answered with `UpdateStatus`.
     UpdateSetSettings {
         request_id: Uuid,
         auto_install: bool,
@@ -2593,6 +2593,17 @@ pub enum InternalServiceRequest {
         #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
         cid: u64,
     },
+    /// What this connection's windows say of their member, sent again every half minute: when
+    /// anyone last pressed, typed, scrolled or touched in any of them (`idle_since_ms`, ms since
+    /// the Unix epoch), and whether any has a call, a transfer, an unsent message or an unsaved
+    /// edit open (`busy`). An automatic install waits until every connection that says this is
+    /// quiet and none is busy. Answered with `UpdateStatus`.
+    UpdateSetActivity {
+        request_id: Uuid,
+        #[cfg_attr(feature = "typescript", ts(type = "bigint"))]
+        idle_since_ms: u64,
+        busy: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2963,6 +2974,7 @@ impl InternalServiceRequest {
             | Self::UpdateCheckNow { .. }
             | Self::UpdateApply { .. }
             | Self::UpdateSetSettings { .. }
+            | Self::UpdateSetActivity { .. }
             | Self::UpdateInstallResult { .. }
             | Self::SecurityKeyAnswer { .. }
             | Self::SecurityKeyDecline { .. } => None,

@@ -8,30 +8,14 @@ use citadel_multipath::memory::{key_of, MemClock, MemCrypto};
 use citadel_multipath::memory::{AnyKey, MemMailbox};
 use citadel_multipath::path::{Directory, ForwardOutcome, Forwarder, Mailbox};
 use citadel_multipath::server::{
-    MailboxLimits, NoDepositNotifier, Quota, QuotaKind, Refusal, Router, Service, StoreError,
+    MailboxLimits, NoDepositNotifier, Quota, QuotaKind, Refusal, Service, StoreError,
 };
 use citadel_multipath::{Cid, Cursor, DeviceId, Frame, FrameLink, LinkError};
-use futures::channel::mpsc::UnboundedSender;
-use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// Live sessions: the server-side sender of each connected device's channel.
-#[derive(Clone, Default)]
-pub(super) struct Sessions(pub(super) Rc<RefCell<BTreeMap<DeviceId, UnboundedSender<Vec<u8>>>>>);
-
-impl Router for Sessions {
-    fn online(&self, device: DeviceId) -> bool {
-        self.0.borrow().contains_key(&device)
-    }
-
-    fn forward(&self, device: DeviceId, frame: Vec<u8>) -> bool {
-        self.0
-            .borrow()
-            .get(&device)
-            .is_some_and(|tx| tx.unbounded_send(frame).is_ok())
-    }
-}
+#[path = "server_path_router_tests.rs"]
+mod router;
+pub(super) use router::Sessions;
 
 /// Test values: no test here is rate limited except the one that says so.
 pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
@@ -40,9 +24,8 @@ pub(super) const TEST_BACKOFF: RateLimitBackoff = RateLimitBackoff {
     attempts: 3,
 };
 
-/// What every server is configured with (kernel.toml, the tenant config): a published
-/// ML-KEM-768 mailbox key is at most 9851 bytes (`mailbox_key`), and 16 KiB leaves room for
-/// certificates that vouch for more keys.
+/// As kernel.toml and the tenant config: an ML-KEM-768 mailbox key is at most 9851 bytes
+/// (`mailbox_key`); 16 KiB leaves room for certificates.
 pub(super) const MAX_KEY_BYTES: u64 = 16_384;
 
 pub(super) type TestService = Service<MemMailbox, Sessions, NoDepositNotifier, MemClock, AnyKey>;

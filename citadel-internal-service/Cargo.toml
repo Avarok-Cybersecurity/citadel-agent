@@ -159,6 +159,8 @@ tokio = { workspace = true, features = ["test-util"] }
 tracing-log = { version = "0.2", features = ["log-tracer", "std"] }
 citadel_sdk = { workspace = true, features=["std", "filesystem", "multi-threaded", "localhost-testing"] }
 citadel-internal-service-test-common = { workspace = true }
+# The test server's per-run WebTransport certificate (tests/c2s_route_support).
+rcgen = "0.14"
 # A Flat group's application ciphertext, measured against the topic cap (requests/group/app_topic.rs).
 citadel_treekem = { workspace = true }
 # The SDK's Argon2id floor, which the identity seal's parameters must meet (kernel/identity/seal.rs).

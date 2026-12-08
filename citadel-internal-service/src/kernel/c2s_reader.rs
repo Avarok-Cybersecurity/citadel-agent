@@ -5,6 +5,7 @@
 
 use crate::kernel::apps::net::grants::GrantCache;
 use crate::kernel::identity::challenge::ChallengeWaiters;
+use crate::kernel::ilm::IlmRegistry;
 use crate::kernel::multipath::ServerFrameRoutes;
 use crate::kernel::session_route::SessionRoute;
 use crate::kernel::CitadelWorkspaceService;
@@ -20,12 +21,13 @@ use uuid::Uuid;
 /// answers to host egress's questions about installs, and is told the link is up
 /// (kernel/apps/net/grants.rs); `challenges` the server's identity answers the agent waits on;
 /// `server_frames` every server-operation frame, for the session's multipath server path
-/// (kernel/multipath/c2s_demux.rs).
+/// (kernel/multipath/c2s_demux.rs); `ilm` the server's listing notices (kernel/ilm/listing_notice.rs).
 pub(crate) struct Readers {
     telemetry: Option<Arc<TelemetryUplink>>,
     grants: Option<Arc<GrantCache>>,
     challenges: Option<Arc<ChallengeWaiters>>,
     server_frames: Arc<ServerFrameRoutes>,
+    ilm: Arc<IlmRegistry>,
 }
 
 impl Readers {
@@ -42,6 +44,7 @@ impl Readers {
                 .challenges
                 .as_ref()
                 .is_none_or(|c| c.on_server_frame(cid, frame))
+            && self.ilm.on_server_frame(cid, frame)
             && self.server_frames.on_server_frame(cid, frame)
     }
 }
@@ -53,6 +56,7 @@ impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
             grants: self.apps.net.as_ref().map(|net| net.grants.clone()),
             challenges: self.identity.as_ref().map(|id| id.waiters.clone()),
             server_frames: self.server_frames.clone(),
+            ilm: self.ilm_hosts.clone(),
         }
     }
 }
@@ -70,6 +74,7 @@ pub(crate) fn spawn<R: Ratchet>(
     if let Some(grants) = &readers.grants {
         grants.link_up(cid);
     }
+    readers.ilm.link_up(cid);
     let connection_read_stream = async move {
         while let Some(message) = stream.next().await {
             let message = message.into_buffer();
@@ -108,10 +113,19 @@ mod tests {
             grants: None,
             challenges: None,
             server_frames,
+            ilm: Arc::new(IlmRegistry::new(crate::kernel::ilm::AGENT_PACING)),
         };
         let frame = [SERVER_FRAME_TAG, 1, 2];
         assert!(!readers.pass_on(9, &frame));
         assert_eq!(path.try_recv().expect("the path has it"), frame);
         assert!(readers.pass_on(9, b"{\"workspace\":1}"));
+        let notice = citadel_multipath::server::ListingChanged {
+            cid: citadel_multipath::Cid(4),
+        };
+        assert!(
+            !readers.pass_on(9, &notice.encode()),
+            "kept from the windows"
+        );
+        assert!(path.try_recv().is_err(), "and from the server path");
     }
 }

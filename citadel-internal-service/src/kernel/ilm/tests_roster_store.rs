@@ -1,6 +1,6 @@
 //! The rosters are written to the account's store only when they change.
 
-use super::super::roster_io::Rosters;
+use super::super::super::roster_io::Rosters;
 use super::*;
 use intersession_layer_messaging::DeviceDirectory;
 
@@ -19,7 +19,7 @@ fn roster_writes(io: &FakeAgent) -> usize {
 #[tokio::test]
 async fn rosters_are_written_only_when_they_change() {
     let alice = account(ALICE, BOB);
-    let rosters = Rosters::start(ALICE, alice.io.clone())
+    let rosters = Rosters::start(ALICE, alice.io.clone(), Duration::from_secs(3600))
         .await
         .expect("starts");
     let ask = |times: usize| {

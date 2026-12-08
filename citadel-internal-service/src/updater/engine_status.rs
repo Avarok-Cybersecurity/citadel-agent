@@ -30,6 +30,11 @@ impl Engine {
         }
     }
 
+    /// Seconds since the Unix epoch, by the engine's clock.
+    pub fn now(&self) -> u64 {
+        (self.io.now)()
+    }
+
     pub fn status(&self, request_id: Option<Uuid>) -> UpdateStatus {
         let state = self.state.lock();
         UpdateStatus {

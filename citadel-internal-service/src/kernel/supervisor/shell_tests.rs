@@ -20,13 +20,14 @@ async fn a_network_change_rebinds_then_probes_and_a_dead_path_ends_the_link() {
     assert_eq!(rig.next().await, Call::Rebind);
     assert_eq!(rig.next().await, Call::Probe);
     assert_eq!(rig.next().await, Call::Probe);
-    assert_eq!(rig.next().await, Call::Force);
     assert_eq!(
         rig.next().await,
         Call::Report(SupervisorEvent::Healing {
             cause: HealCause::ProbesMissed
-        })
+        }),
+        "the windows are told before the force starts"
     );
+    assert_eq!(rig.next().await, Call::Force);
 }
 
 #[tokio::test]
@@ -38,7 +39,7 @@ async fn a_link_that_cannot_be_ended_is_probed_again_later() {
         .lock()
         .extend([ProbeOutcome::Timeout, ProbeOutcome::Timeout]);
     rig.change();
-    for expected in [Call::Rebind, Call::Probe, Call::Probe, Call::Force] {
+    for expected in [Call::Rebind, Call::Probe, Call::Probe] {
         assert_eq!(rig.next().await, expected);
     }
     assert_eq!(
@@ -47,6 +48,7 @@ async fn a_link_that_cannot_be_ended_is_probed_again_later() {
             cause: HealCause::ProbesMissed
         })
     );
+    assert_eq!(rig.next().await, Call::Force);
     // When the failure is stamped does not matter: two intervals are past it either way.
     rig.advance(86_400_000);
     rig.advance(86_400_000);

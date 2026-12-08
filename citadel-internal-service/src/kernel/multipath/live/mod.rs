@@ -11,6 +11,7 @@ mod accounts;
 mod policy;
 mod serve;
 mod session;
+mod split;
 mod wire;
 
 use crate::kernel::reconnect::instance::Instance;
@@ -23,7 +24,7 @@ use citadel_multipath::messenger::Limits;
 use citadel_sdk::prelude::Ratchet;
 use futures::channel::{mpsc, oneshot};
 use parking_lot::Mutex;
-use serve::{Command, Op};
+use serve::{refuse_all, Command, Op};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -184,25 +185,6 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         #[cfg(target_family = "wasm")]
         crate::rt::spawn(run());
         commands
-    }
-}
-
-/// A session whose messenger could not open answers what it was asked with why.
-async fn refuse_all(cid: u64, mut received: mpsc::UnboundedReceiver<Command>, message: String) {
-    received.close();
-    while let Ok(command) = received.try_recv() {
-        match command {
-            Command::Request {
-                request_id, reply, ..
-            } => {
-                let refused =
-                    wire::failure(cid, request_id, MailboxRefusal::NotReady, message.clone());
-                let _gone = reply.send(refused);
-            }
-            Command::Devices { reply, .. } => {
-                let _gone = reply.send(Err(message.clone()));
-            }
-        }
     }
 }
 

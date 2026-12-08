@@ -13,7 +13,7 @@
 mod fakes;
 
 use citadel_internal_service::updater::platform::{Method, Plan};
-use citadel_internal_service::updater::policy::Trigger;
+use citadel_internal_service::updater::policy::{Trigger, QUIET_FOR_MS};
 use fakes::*;
 
 const TARBALL: &str = "citadel-agent-linux-x64.tar.gz";
@@ -26,7 +26,7 @@ fn tarball_plan() -> Plan {
 }
 
 #[tokio::test]
-async fn a_verified_newer_release_is_staged_announced_and_installed_when_nobody_is_signed_in() {
+async fn a_verified_newer_release_is_staged_announced_and_installed_once_the_member_is_away() {
     let world = World::new("agent-v0.9.0", tarball_plan(), "citadel-agent 0.9.0");
     world.engine.check().await;
     let announced = world.announced();
@@ -42,14 +42,21 @@ async fn a_verified_newer_release_is_staged_announced_and_installed_when_nobody_
         .ends_with("/agent-v0.9.0/citadel-agent-linux-x64.tar.gz"));
     assert!(update.notes_url.ends_with("/releases/tag/agent-v0.9.0"));
 
-    world.sessions.set(1);
+    world.windows.in_use();
     world.engine.consider(Trigger::Idle).await.unwrap();
     assert!(
         world.installed().is_empty(),
-        "installed with an account signed in"
+        "installed under a member at the keyboard"
     );
 
-    world.sessions.set(0);
+    world.windows.one(QUIET_FOR_MS * 4, true);
+    world.engine.consider(Trigger::Idle).await.unwrap();
+    assert!(
+        world.installed().is_empty(),
+        "installed through a call left open"
+    );
+
+    world.windows.away();
     world.engine.consider(Trigger::Idle).await.unwrap();
     let installed = world.installed();
     assert_eq!(installed.len(), 1);
@@ -68,7 +75,7 @@ async fn the_user_installs_with_accounts_open_but_never_automatically_with_auto_
     world.engine.check().await;
     world.engine.consider(Trigger::Idle).await.unwrap();
     assert!(world.installed().is_empty());
-    world.sessions.set(2);
+    world.windows.in_use();
     world.engine.consider(Trigger::UserAsked).await.unwrap();
     assert_eq!(world.installed().len(), 1);
 }

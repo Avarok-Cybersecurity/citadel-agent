@@ -18,6 +18,7 @@ pub(crate) mod kv;
 mod missed_call;
 mod outbound;
 mod outbound_more;
+mod own_copy;
 pub(crate) mod reactions;
 mod requests;
 mod requests_read;
@@ -44,6 +45,9 @@ mod engine_tests_delivery;
 #[cfg(test)]
 #[path = "engine_tests_notices.rs"]
 mod engine_tests_notices;
+#[cfg(test)]
+#[path = "engine_tests_own.rs"]
+mod engine_tests_own;
 #[cfg(test)]
 #[path = "engine_tests_scratchpad.rs"]
 mod engine_tests_scratchpad;

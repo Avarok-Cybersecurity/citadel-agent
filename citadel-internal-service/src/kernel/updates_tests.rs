@@ -50,3 +50,31 @@ async fn the_owned_setting_is_written_under_the_reserved_key() {
         Some(crate::kernel::requests::local_db::AGENT_SETTINGS_REFUSED)
     );
 }
+
+/// A window's report counts while its connection is open, and is forgotten once it closes:
+/// a closed window holds nothing an install could lose.
+#[test]
+fn a_closed_connections_report_no_longer_holds_an_install_back() {
+    let clients: Clients = Arc::default();
+    let (open, _a) = window(&clients);
+    let (closing, _b) = window(&clients);
+    let windows = ReportingWindows {
+        activity: Activity::default(),
+        clients: clients.clone(),
+    };
+    let busy = WindowActivity {
+        idle_since_ms: 0,
+        busy: true,
+        reported_at: 0,
+    };
+    let quiet = WindowActivity {
+        busy: false,
+        ..busy
+    };
+    windows.activity.write().insert(open, quiet);
+    windows.activity.write().insert(closing, busy);
+    assert_eq!(windows.activity().len(), 2);
+    clients.write().remove(&closing);
+    assert_eq!(windows.activity(), vec![quiet]);
+    assert!(!windows.activity.read().contains_key(&closing));
+}

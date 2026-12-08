@@ -1,13 +1,11 @@
 use crate::kernel::peer_path::{adopt_restored_udp, PathWatch};
+use crate::kernel::requests::peer::peer_read::spawn_read_stream;
 use crate::kernel::session_route::SessionRoute;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
-use citadel_internal_service_types::{
-    InternalServiceResponse, MessageNotification, PeerConnectSuccess,
-};
+use citadel_internal_service_types::{InternalServiceResponse, PeerConnectSuccess};
 use citadel_sdk::logging::{error, info, warn};
 use citadel_sdk::prelude::{NetworkError, PeerChannelCreated, Ratchet};
-use futures::StreamExt;
 
 /// Handle PeerChannelCreated events from the SDK.
 ///
@@ -18,7 +16,7 @@ use futures::StreamExt;
 /// This handler:
 /// 1. Extracts session_cid and peer_cid from the channel
 /// 2. Adds the peer to the session's peers map (using the send half)
-/// 3. Spawns a task to read incoming messages from the receive half
+/// 3. Reads incoming messages from the receive half (requests/peer/peer_read.rs)
 /// 4. Notifies the UI that the P2P connection is established
 pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     this: &CitadelWorkspaceService<T, R>,
@@ -54,7 +52,8 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
     info!(target: "citadel", "[PeerChannelCreated] This is the SDK event indicating successful P2P handshake");
 
     // Split the channel into send and receive halves
-    let (sink, mut stream) = channel.split();
+    let (sink, stream) = channel.split();
+    let instance = sink.connection_id();
 
     // Lock the server connection map and add the peer
     let mut server_connection_map = this.server_connection_map.write();
@@ -95,46 +94,8 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
 
         drop(server_connection_map);
 
-        // Spawn a task to read incoming messages from the peer
-        let stream_route = route.clone();
-        let ilm = this.ilm_hosts.clone();
-        crate::telemetry::span::spawn_in_span(
-            crate::telemetry::span::peer_span(session_cid, peer_cid),
-            async move {
-                let route = stream_route;
-                info!(target: "citadel", "[P2P-RECV-CHANNEL] *** Starting P2P read stream for LOCAL_CID={} from PEER={} ***", session_cid, peer_cid);
-                info!(target: "citadel", "[P2P-RECV-CHANNEL] This stream will receive messages SENT BY peer {}", peer_cid);
-
-                while let Some(message) = stream.next().await {
-                    info!(target: "citadel", "[PeerChannelCreated] Received P2P message! session={}, peer_cid={}, msg_len={}", session_cid, peer_cid, message.len());
-
-                    let arrived = MessageNotification {
-                        message: message.into_buffer().into(),
-                        cid: session_cid,
-                        peer_cid,
-                        request_id: None,
-                    };
-                    // An account the agent hosts ILM for takes its frames here; the
-                    // windows hear what ILM delivers (kernel/ilm).
-                    let Err(raw) = ilm.feed(arrived) else {
-                        continue;
-                    };
-                    let notification = InternalServiceResponse::MessageNotification(raw);
-
-                    // Send only to the clients attached to this session. An
-                    // earlier version broadcast to every live TCP entry as a
-                    // workaround for stale-uuid delivery, and that leaked P2P
-                    // message content to any other session multiplexed through the
-                    // same internal-service process. If nobody owns it, ILM is the
-                    // layer that retries.
-                    if route.send(notification).is_empty() {
-                        info!(target: "citadel", "[PeerChannelCreated] No localhost connection owns CID {session_cid}; relying on ILM redelivery");
-                    }
-                }
-
-                info!(target: "citadel", "[PeerChannelCreated] P2P read stream ended for session={} from peer={}", session_cid, peer_cid);
-            },
-        );
+        let pair = (session_cid, peer_cid);
+        spawn_read_stream(this, route.clone(), stream, pair, instance, None);
 
         // Notify the UI that the P2P connection is established. Resolved
         // through the same route as the stream above, so a reclaim between the

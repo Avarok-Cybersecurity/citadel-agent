@@ -20,6 +20,17 @@ where
     K: Clock + Entropy,
     O: OutboxStore,
 {
+    /// The devices of `to` that a send would seal to now: listed by the server, verified, and
+    /// not this device. What another layer that delivers to every device of an account sends to.
+    pub async fn admitted_devices(&mut self, to: Cid) -> Result<Vec<DeviceId>, SendError> {
+        let Some(listing) = self.fresh_listing(to).await else {
+            return Err(SendError::NoDirectory(to));
+        };
+        let mut skipped = Vec::new();
+        let admitted = self.admitted(to, &listing, &mut skipped)?;
+        Ok(admitted.into_iter().map(|e| e.device).collect())
+    }
+
     /// Queue `body` for every device of `to` and make one attempt at each.
     pub async fn send(
         &mut self,

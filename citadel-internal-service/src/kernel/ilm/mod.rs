@@ -18,20 +18,28 @@
 //! The agent's own effects are reached through [`HostIo`], so everything here is
 //! tested against a double with no SDK and no sockets.
 
+mod acks;
 mod backlog;
 mod channel;
 mod delivery;
 mod host;
 mod io;
+mod listing_notice;
+pub(crate) mod own_mailbox;
+mod own_sync;
 mod queues;
+mod refusal;
 mod registry;
+mod roster;
+mod roster_io;
 mod transport;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use backlog::pending_by_peer;
-pub(crate) use registry::IlmRegistry;
+pub(crate) use backlog::{held_chat_ids, pending_by_peer};
+pub(crate) use own_mailbox::{is_frame as is_ilm_frame, MailboxCopy};
+pub(crate) use registry::{IlmRegistry, AGENT_PACING};
 
 use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, MessageNotification,
@@ -55,4 +63,40 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     /// Hand a delivered message on. `false` means nobody took it, and ILM keeps
     /// it to deliver again.
     fn deliver(&self, cid: u64, notification: MessageNotification) -> BoxFuture<'static, bool>;
+    /// The peer's ILM acknowledged these chat messages of `cid`'s: record them delivered.
+    /// `Err` means it was not recorded, and ILM reports them again.
+    fn acknowledged(
+        &self,
+        cid: u64,
+        peer_cid: u64,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>>;
+    /// The devices of account `of` that `cid`'s messenger admits now: listed by the server and
+    /// verified under `of`'s pinned identity (kernel/multipath/admission.rs); this device not.
+    fn admitted_devices(
+        &self,
+        cid: u64,
+        of: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>>;
+    /// The devices on the newest revocation list `cid` verified for account `of`.
+    fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId>;
+    /// The device this agent is of account `cid`: its certificate's, or the first device.
+    fn own_device(&self, cid: u64) -> DeviceId;
+    /// Deposit `body` for every other device of account `cid` (its device mailbox).
+    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>>;
+    /// What the mailbox holds for this device of `cid`, not yet committed.
+    fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>>;
+    /// Keep each sender's items through the seq given: the mailbox lets them go.
+    fn mailbox_commit(
+        &self,
+        cid: u64,
+        through: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>>;
+    /// A message another device of `cid` sent, to the account in `notification.peer_cid`.
+    /// `false` means it was not recorded, and ILM delivers it again.
+    fn deliver_own_copy(
+        &self,
+        cid: u64,
+        notification: MessageNotification,
+    ) -> BoxFuture<'static, bool>;
 }

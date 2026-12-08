@@ -1,16 +1,11 @@
-//! Two agent-hosted ILMs wired to each other through a double of the agent.
-//!
-//! No SDK and no sockets: each account's store is a map, and a frame one
-//! account's transport sends is fed to the other's registry exactly as the
-//! agent's P2P read stream would feed it. What is real is everything this
-//! module assembles: ILM, the shared backend, the shared wire encoding.
+//! Two agent-hosted ILMs wired to each other through a double of the agent. No SDK and no
+//! sockets: each account's store is a map, and a frame one account's transport sends is fed to
+//! the other's registry exactly as the agent's P2P read stream would feed it. What is real is
+//! everything this module assembles: ILM, the shared backend, the shared wire encoding.
 
 use super::*;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
-use citadel_internal_service_types::{
-    BatchedResponseData, LocalDBDeleteKVSuccess, LocalDBGetAllKVSuccess, LocalDBGetKVFailure,
-    LocalDBGetKVSuccess, LocalDBSetKVSuccess, SecurityLevel, KEY_NOT_FOUND,
-};
+use citadel_internal_service_types::SecurityLevel;
 use citadel_user::device_cert::{DeviceId, FIRST_DEVICE};
 use intersession_layer_messaging::Backend;
 use parking_lot::Mutex;
@@ -29,86 +24,17 @@ struct FakeAgent {
     cid: u64,
     peer: u64,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    writes: Mutex<Vec<String>>,
     peer_registry: Mutex<Weak<IlmRegistry>>,
     /// The device of the peer's account the link reaches.
     peer_device: Mutex<DeviceId>,
     accepts: AtomicBool,
     delivered: UnboundedSender<MessageNotification>,
-}
-
-impl FakeAgent {
-    fn answer(&self, request: InternalServiceRequest) -> InternalServiceResponse {
-        match request {
-            InternalServiceRequest::LocalDBGetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-            } => match self.store.lock().get(&key).cloned() {
-                Some(value) => InternalServiceResponse::LocalDBGetKVSuccess(LocalDBGetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    value,
-                    request_id: Some(request_id),
-                }),
-                None => InternalServiceResponse::LocalDBGetKVFailure(LocalDBGetKVFailure {
-                    cid,
-                    peer_cid,
-                    message: KEY_NOT_FOUND.to_string(),
-                    request_id: Some(request_id),
-                }),
-            },
-            InternalServiceRequest::LocalDBSetKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-                value,
-            } => {
-                self.store.lock().insert(key.clone(), value);
-                InternalServiceResponse::LocalDBSetKVSuccess(LocalDBSetKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    request_id: Some(request_id),
-                })
-            }
-            InternalServiceRequest::LocalDBDeleteKV {
-                request_id,
-                cid,
-                peer_cid,
-                key,
-            } => {
-                self.store.lock().remove(&key);
-                InternalServiceResponse::LocalDBDeleteKVSuccess(LocalDBDeleteKVSuccess {
-                    cid,
-                    peer_cid,
-                    key,
-                    request_id: Some(request_id),
-                })
-            }
-            InternalServiceRequest::LocalDBGetAllKV {
-                request_id,
-                cid,
-                peer_cid,
-            } => InternalServiceResponse::LocalDBGetAllKVSuccess(LocalDBGetAllKVSuccess {
-                cid,
-                peer_cid,
-                map: self.store.lock().clone(),
-                request_id: Some(request_id),
-            }),
-            InternalServiceRequest::Batched {
-                request_id,
-                commands,
-            } => InternalServiceResponse::BatchedResponse(BatchedResponseData {
-                cid: 0,
-                request_id: Some(request_id),
-                results: commands.into_iter().map(|c| self.answer(c)).collect(),
-            }),
-            other => panic!("the ILM made a request the agent does not answer for it: {other:?}"),
-        }
-    }
+    acked: UnboundedSender<(u64, Vec<String>)>,
+    /// The device of its account this agent is, and the account's mailbox.
+    device: DeviceId,
+    mailbox: Arc<mailbox::FakeMailbox>,
+    own_copies: UnboundedSender<MessageNotification>,
 }
 
 impl HostIo for FakeAgent {
@@ -165,29 +91,110 @@ impl HostIo for FakeAgent {
             self.accepts.load(Ordering::SeqCst) && self.delivered.send(notification).is_ok();
         Box::pin(async move { taken })
     }
+
+    fn acknowledged(
+        &self,
+        cid: u64,
+        peer_cid: u64,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        assert_eq!(cid, self.cid);
+        let taken = self.acked.send((peer_cid, message_ids)).is_ok();
+        Box::pin(async move { taken.then_some(()).ok_or_else(|| "nobody listening".into()) })
+    }
+
+    /// What the account's server lists (tests_mailbox.rs `listing`).
+    fn admitted_devices(
+        &self,
+        cid: u64,
+        of: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
+        let listed = self.mailbox.listing(cid, of, self.device);
+        Box::pin(async move { listed.ok_or_else(|| "no listing".to_string()) })
+    }
+
+    fn own_device(&self, _: u64) -> DeviceId {
+        self.device
+    }
+
+    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+        self.mailbox.deposit(cid, self.device, body);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mailbox_take(&self, _: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {
+        let taken = self.mailbox.take(self.device);
+        Box::pin(async move { Ok(taken) })
+    }
+
+    fn mailbox_commit(
+        &self,
+        _: u64,
+        through: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        self.mailbox.commit(self.device, &through);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deliver_own_copy(
+        &self,
+        cid: u64,
+        notification: MessageNotification,
+    ) -> BoxFuture<'static, bool> {
+        assert_eq!(cid, self.cid);
+        let taken = self.own_copies.send(notification).is_ok();
+        Box::pin(async move { taken })
+    }
+
+    fn revoked_devices(&self, _: u64, _: u64) -> Vec<DeviceId> {
+        Vec::new()
+    }
 }
 
 struct Account {
     io: Arc<FakeAgent>,
     registry: Arc<IlmRegistry>,
     delivered: UnboundedReceiver<MessageNotification>,
+    acked: UnboundedReceiver<(u64, Vec<String>)>,
+    own_copies: UnboundedReceiver<MessageNotification>,
 }
 
+/// Pacing a test can wait out (registry.rs `Pacing`).
+const QUICK: registry::Pacing = registry::Pacing {
+    roster_refresh: Duration::from_millis(200),
+    own_sync: Duration::from_millis(50),
+};
+
 fn account(cid: u64, peer: u64) -> Account {
+    device(cid, peer, FIRST_DEVICE, Arc::default())
+}
+
+/// Device `id` of account `cid`, sharing `mailbox` with the account's other devices.
+fn device(cid: u64, peer: u64, id: DeviceId, mailbox: Arc<mailbox::FakeMailbox>) -> Account {
     let (delivered_tx, delivered) = unbounded_channel();
+    let (acked_tx, acked) = unbounded_channel();
+    let (own_tx, own_copies) = unbounded_channel();
+    mailbox.enrol(id);
     let io = Arc::new(FakeAgent {
         cid,
         peer,
         store: Default::default(),
+        writes: Mutex::default(),
         peer_registry: Mutex::new(Weak::new()),
         peer_device: Mutex::new(FIRST_DEVICE),
         accepts: AtomicBool::new(true),
         delivered: delivered_tx,
+        acked: acked_tx,
+        device: id,
+        mailbox,
+        own_copies: own_tx,
     });
     Account {
         io,
-        registry: Arc::new(IlmRegistry::default()),
+        registry: Arc::new(IlmRegistry::new(QUICK)),
         delivered,
+        acked,
+        own_copies,
     }
 }
 
@@ -227,5 +234,17 @@ async fn send(host: &registry::IlmHost, to: u64, body: &[u8]) {
     .expect("ILM accepts the message");
 }
 
+#[path = "tests_mailbox.rs"]
+mod mailbox;
+
+#[path = "tests_store.rs"]
+mod store;
+
+#[path = "tests_own.rs"]
+mod own_cases;
+
 #[path = "tests_cases.rs"]
 mod cases;
+
+#[path = "tests_acks.rs"]
+mod acks_cases;

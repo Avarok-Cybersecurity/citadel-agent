@@ -7,9 +7,11 @@
 //! as long as that session's sign-in (`Connection::instance`); a session signed in again gets a
 //! new one, which resumes the durable outbox.
 
+mod accounts;
 mod policy;
 mod serve;
 mod session;
+mod split;
 mod wire;
 
 use crate::kernel::reconnect::instance::Instance;
@@ -22,7 +24,7 @@ use citadel_multipath::messenger::Limits;
 use citadel_sdk::prelude::Ratchet;
 use futures::channel::{mpsc, oneshot};
 use parking_lot::Mutex;
-use serve::{Command, Op};
+use serve::{refuse_all, Command, Op};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,7 +135,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         };
         let commands = self.messenger_for(&messengers, cid, instance);
         let (reply, answer) = oneshot::channel();
-        let command = Command {
+        let command = Command::Request {
             request_id,
             op,
             reply,
@@ -183,20 +185,6 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         #[cfg(target_family = "wasm")]
         crate::rt::spawn(run());
         commands
-    }
-}
-
-/// A session whose messenger could not open answers what it was asked with why.
-async fn refuse_all(cid: u64, mut received: mpsc::UnboundedReceiver<Command>, message: String) {
-    received.close();
-    while let Ok(command) = received.try_recv() {
-        let refused = wire::failure(
-            cid,
-            command.request_id,
-            MailboxRefusal::NotReady,
-            message.clone(),
-        );
-        let _gone = command.reply.send(refused);
     }
 }
 

@@ -78,12 +78,18 @@ pub struct Recovered {
 pub struct Window {
     pub sink: WrappedSink<TcpIOInterface>,
     pub stream: WrappedStream<TcpIOInterface>,
+    /// What arrived while the window waited for another answer, in order (pq_window_bridge.rs).
+    pub(crate) held: Vec<InternalServiceResponse>,
 }
 
 impl Window {
     pub async fn open(agent: SocketAddr) -> Result<Self, Box<dyn Error>> {
         let (sink, stream) = InternalServiceConnector::connect(agent).await?.split();
-        Ok(Self { sink, stream })
+        Ok(Self {
+            sink,
+            stream,
+            held: Vec::new(),
+        })
     }
 
     pub async fn send(&mut self, request: InternalServiceRequest) -> Result<(), Box<dyn Error>> {
@@ -102,6 +108,7 @@ impl Window {
             if response.request_id() == Some(&request_id) {
                 return Ok(response);
             }
+            self.held.push(response);
         }
     }
 

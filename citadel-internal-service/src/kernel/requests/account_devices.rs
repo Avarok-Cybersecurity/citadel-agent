@@ -79,6 +79,9 @@ async fn answer<T, R: Ratchet>(
             let not_published = publish_revocations(this, cid, identity_key, &list)
                 .await
                 .err();
+            if let Some(host) = this.ilm_hosts.get(cid) {
+                host.own_device_revoked();
+            }
             Ok(InternalServiceResponse::AccountDeviceRevoked(
                 AccountDeviceRevoked {
                     cid,

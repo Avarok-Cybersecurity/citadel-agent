@@ -9,7 +9,7 @@ use crate::kernel::CitadelWorkspaceService;
 use crate::updater::attest::SigstoreVerifier;
 use crate::updater::engine::{Engine, LOG_TARGET};
 use crate::updater::github::GitHub;
-use crate::updater::io::{Announcer, Installer, Io, Sessions, SettingsStore};
+use crate::updater::io::{Announcer, Installer, Io, SettingsStore, WindowActivity, Windows};
 use crate::updater::platform::{install_kind, plan};
 use crate::updater::staging::FsStaging;
 use crate::updater::{host, installer_for, release_key, version, UpdaterConfig};
@@ -19,7 +19,9 @@ use citadel_internal_service_types::{InternalServiceResponse, UpdateAvailable};
 use citadel_sdk::logging::{error, info};
 use citadel_sdk::prelude::Ratchet;
 use semver::Version;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+use uuid::Uuid;
 
 pub use crate::kernel::store_keys::AUTO_INSTALL_KEY;
 
@@ -28,7 +30,11 @@ pub use crate::kernel::store_keys::AUTO_INSTALL_KEY;
 pub struct UpdatesSlot {
     pub(crate) config: Option<UpdaterConfig>,
     pub(crate) engine: OnceLock<Arc<Engine>>,
+    /// What each connection last said of its windows (`UpdateSetActivity`).
+    pub(crate) activity: Activity,
 }
+
+pub(crate) type Activity = Arc<parking_lot::RwLock<HashMap<Uuid, WindowActivity>>>;
 
 impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// Check GitHub for newer agent releases, and install them as `config` allows.
@@ -36,6 +42,7 @@ impl<T, R: Ratchet> CitadelWorkspaceService<T, R> {
         self.updates = Arc::new(UpdatesSlot {
             config: Some(config),
             engine: OnceLock::new(),
+            activity: Activity::default(),
         });
         self
     }
@@ -80,7 +87,10 @@ fn engine_for<T: IOInterface + Sync, R: Ratchet>(
         installer: installer_for(config, &kind, &plan, mac_app),
         announcer: Arc::new(Everyone(this.tx_to_localhost_clients.clone())),
         settings: Arc::new(KvSettings(Box::new(this.clone()))),
-        sessions: Arc::new(MapSessions(this.server_connection_map.clone())),
+        windows: Arc::new(ReportingWindows {
+            activity: this.updates.activity.clone(),
+            clients: this.tx_to_localhost_clients.clone(),
+        }),
         release_key: release_key::RELEASE_PUBLIC_KEY.into(),
         now: unix_now,
     };
@@ -118,13 +128,19 @@ impl Announcer for Everyone {
     }
 }
 
-struct MapSessions<R: Ratchet>(
-    Arc<parking_lot::RwLock<std::collections::HashMap<u64, crate::kernel::Connection<R>>>>,
-);
+/// The open connections' last reports. A closed connection's report is forgotten here, on
+/// read: its windows are gone, so they have nothing left to lose.
+pub(crate) struct ReportingWindows {
+    pub(crate) activity: Activity,
+    pub(crate) clients: Clients,
+}
 
-impl<R: Ratchet> Sessions for MapSessions<R> {
-    fn signed_in(&self) -> usize {
-        self.0.read().len()
+impl Windows for ReportingWindows {
+    fn activity(&self) -> Vec<WindowActivity> {
+        let open = self.clients.read();
+        let mut activity = self.activity.write();
+        activity.retain(|connection, _| open.contains_key(connection));
+        activity.values().copied().collect()
     }
 }
 

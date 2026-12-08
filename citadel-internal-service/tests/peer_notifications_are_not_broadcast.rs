@@ -27,12 +27,15 @@
 //! behaviourally in multi_window_fan_out.rs and multi_window_attach.rs.
 
 const PEER_EVENT: &str = include_str!("../src/kernel/responses/peer_event.rs");
+/// Where a peer connection's end is reported from, PeerSignal::Disconnect's included.
+const PEER_ENDED: &str = include_str!("../src/kernel/responses/peer_ended.rs");
 
 /// Comments stripped, so prose describing the old behaviour cannot satisfy — or
 /// trip — a check about the code.
 fn code() -> String {
-    PEER_EVENT
-        .lines()
+    [PEER_EVENT, PEER_ENDED]
+        .iter()
+        .flat_map(|source| source.lines())
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n")

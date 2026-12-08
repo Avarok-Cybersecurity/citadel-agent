@@ -132,6 +132,9 @@ pub(super) async fn answer<T: IOInterface + Sync, R: Ratchet>(
                 })
                 .await?;
             citadel_sdk::logging::info!(target: "citadel", "[Devices] {cid}: approved device {} (handover: {handover})", hex::encode(device_id));
+            if let Some(host) = this.ilm_hosts.get(cid) {
+                host.own_device_approved();
+            }
             if let Some(handing) = handing {
                 let step = Step::HandingOver {
                     cid,

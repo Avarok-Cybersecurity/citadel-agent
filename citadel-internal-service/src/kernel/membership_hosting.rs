@@ -7,7 +7,7 @@ use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
     AgentCapabilities, ClientCapabilities, InternalServiceResponse,
 };
-use citadel_sdk::logging::warn;
+use citadel_sdk::logging::{debug, warn};
 use citadel_sdk::prelude::Ratchet;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -54,8 +54,16 @@ where
         let reminders: Arc<dyn crate::kernel::reminders::runner::ReminderIo> =
             Arc::new(self.clone());
         self.reminders.start(reminders, cid);
+        // The account's peers list this device, and so send to it, only once its mailbox key
+        // is published: at sign-in, not at the first mailbox request.
+        if let Err(err) = self.publish_at_sign_in(cid) {
+            debug!(target: "citadel", "[ILM-HOST] {cid}: mailbox key not published: {err}");
+        }
         match self.ilm_hosts.ensure(cid, io).await {
-            Ok(_) => self.supervise(cid),
+            Ok(_) => {
+                self.supervise(cid);
+                self.requeue_after_upgrade(cid);
+            }
             Err(err) => warn!(target: "citadel", "[ILM-HOST] {cid}: not hosted: {err}"),
         }
     }

@@ -7,7 +7,7 @@
 
 use super::command::{self, Envelope};
 use super::engine::{store, to_peer, Change, Engine};
-use super::envelope::{raw_envelope, received};
+use super::envelope::{raw_envelope, received, wire_bytes};
 use super::io::ConversationIo;
 use super::store_mutations::{Revised, Revision};
 use citadel_internal_service_types::{
@@ -73,7 +73,7 @@ impl Engine {
             change.request_id = out.request_id;
             self.announce(io, cid, peer, change).await;
         }
-        self.transmit(io, cid, peer, &message, &envelope).await
+        self.transmit(io, cid, peer, &message).await
     }
 
     /// A failed message again: same id, index, time and content.
@@ -102,19 +102,7 @@ impl Engine {
             )
             .await;
         }
-        let envelope = Envelope {
-            sender_cid: cid,
-            recipient_cid: peer,
-            message_id: message.id.clone(),
-            index: message.index,
-            reply_to: message.reply_to.clone(),
-            mentions: message.mentions.clone(),
-            attachments: message.attachments.clone(),
-            message_type: message.message_type,
-            document_id: message.document_id.clone(),
-            document_title: message.document_title.clone(),
-        };
-        self.transmit(io, cid, peer, &message, &envelope).await
+        self.transmit(io, cid, peer, &message).await
     }
 
     /// Send `message` and record `sent` or `failed`; the caller holds the lock.
@@ -124,13 +112,8 @@ impl Engine {
         cid: u64,
         peer: u64,
         message: &ConversationMessage,
-        envelope: &Envelope,
     ) -> Outcome {
-        let bytes = command::messaging_layer(
-            command::message_layer(&message.content, message.timestamp),
-            envelope,
-        );
-        let (status, error) = match to_peer(io, cid, peer, bytes).await {
+        let (status, error) = match to_peer(io, cid, peer, wire_bytes(message)).await {
             Ok(()) => (MessageStatus::Sent, None),
             Err(e) => (MessageStatus::Failed, Some(e)),
         };

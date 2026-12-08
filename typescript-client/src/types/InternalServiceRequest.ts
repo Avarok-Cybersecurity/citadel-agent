@@ -228,4 +228,4 @@ wake_key_b64?: string | null, } } | { "DeviceJoinHello": { request_id: string, p
  * When this agent holds the lease, extend it this long from now: the page mirroring
  * it says how long it may go unheard from. `None` reads without renewing.
  */
-renew_lease_for_ms: bigint | null, } } | { "ImportAccountRecords": { request_id: string, records: AccountRecords, lease: LeaseIntent, } } | { "GetWriterLease": { request_id: string, } };
+renew_lease_for_ms: bigint | null, } } | { "ImportAccountRecords": { request_id: string, records: AccountRecords, lease: LeaseIntent, } } | { "GetWriterLease": { request_id: string, } } | { "HeldFileTransfers": { request_id: string, cid: bigint, } } | { "UpdateSetActivity": { request_id: string, idle_since_ms: bigint, busy: boolean, } };

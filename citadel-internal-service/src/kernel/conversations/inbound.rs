@@ -28,6 +28,7 @@ impl Engine {
             }
             // Of use now or never.
             Some(Inbound::Ephemeral) => {
+                let missed = super::missed_call::invite_of(&n.message);
                 if command::is_call_invite(&n.message) {
                     let peer_username = io.peer_username(cid, peer);
                     io.raise_notice(
@@ -38,8 +39,11 @@ impl Engine {
                         },
                     );
                 }
-                io.publish(cid, InternalServiceResponse::MessageNotification(n));
-                true
+                let windows = io.publish(cid, InternalServiceResponse::MessageNotification(n));
+                match missed {
+                    Some(invite) if windows == 0 => self.missed_call(io, cid, peer, invite).await,
+                    _ => true,
+                }
             }
             // The account is here whenever its agent is: answer for it.
             Some(Inbound::CheckState) => {
@@ -155,6 +159,7 @@ impl Engine {
         command: Inbound,
     ) -> bool {
         let now = io.now_ms();
+        let is_ack = matches!(command, Inbound::Ack { .. });
         let result = {
             let _held = self.lock(cid, peer).await;
             let s = store(io, cid);
@@ -211,6 +216,9 @@ impl Engine {
         };
         match result {
             Ok(Some(change)) => {
+                if let Some(message) = change.message.as_ref().filter(|_| is_ack) {
+                    self.status_to_own_devices(io, cid, peer, message).await;
+                }
                 self.announce(io, cid, peer, change).await;
                 true
             }
@@ -230,7 +238,7 @@ fn applied(result: Revised, kind: ConversationEventKind) -> Option<Change> {
     }
 }
 
-fn status_of(kind: AckKind) -> MessageStatus {
+pub(super) fn status_of(kind: AckKind) -> MessageStatus {
     match kind {
         AckKind::Delivered => MessageStatus::Delivered,
         AckKind::Read => MessageStatus::Read,

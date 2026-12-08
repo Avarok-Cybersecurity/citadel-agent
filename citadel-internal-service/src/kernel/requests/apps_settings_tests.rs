@@ -4,6 +4,7 @@
 use super::respond;
 use crate::kernel::apps::settings::{AgentAppSettings, PRIVATE_NETWORK_KEY};
 use crate::kernel::ilm::HostIo;
+use crate::kernel::ilm::MailboxCopy;
 use crate::kernel::requests::handle_request;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::in_memory::InMemoryInterface;
@@ -12,6 +13,7 @@ use citadel_internal_service_types::{
     LocalDBSetKVSuccess, MessageNotification, KEY_NOT_FOUND,
 };
 use citadel_sdk::prelude::StackedRatchet;
+use citadel_user::device_cert::DeviceId;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -79,10 +81,47 @@ impl HostIo for Buckets {
     fn send_frame(&self, _: InternalServiceRequest) -> BoxFuture<'static, Result<(), String>> {
         panic!("the grant's store sends no frame")
     }
-    fn connected_peers(&self, _: u64) -> Vec<(u64, citadel_user::device_cert::DeviceId)> {
+    fn connected_peers(&self, _: u64) -> Vec<(u64, DeviceId)> {
         vec![]
     }
     fn deliver(&self, _: u64, _: MessageNotification) -> BoxFuture<'static, bool> {
+        panic!("the grant's store delivers nothing")
+    }
+    fn acknowledged(
+        &self,
+        _: u64,
+        _: u64,
+        _: Vec<String>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        panic!("the grant's store sends nothing to be acknowledged")
+    }
+    fn admitted_devices(
+        &self,
+        _: u64,
+        _: u64,
+    ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
+        panic!("the grant's store fetches no listing")
+    }
+    fn revoked_devices(&self, _: u64, _: u64) -> Vec<DeviceId> {
+        panic!("the grant's store reads no revocations")
+    }
+    fn own_device(&self, _: u64) -> DeviceId {
+        panic!("the grant's store has no device")
+    }
+    fn mailbox_deposit(&self, _: u64, _: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+        panic!("the grant's store deposits nothing")
+    }
+    fn mailbox_take(&self, _: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {
+        panic!("the grant's store takes nothing")
+    }
+    fn mailbox_commit(
+        &self,
+        _: u64,
+        _: Vec<(u64, DeviceId, u64)>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        panic!("the grant's store commits nothing")
+    }
+    fn deliver_own_copy(&self, _: u64, _: MessageNotification) -> BoxFuture<'static, bool> {
         panic!("the grant's store delivers nothing")
     }
 }

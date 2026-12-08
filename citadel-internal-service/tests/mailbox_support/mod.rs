@@ -19,23 +19,11 @@ pub use client::{client_backend, run_client, PASSWORD};
 pub use clock::TestClock;
 use futures::StreamExt;
 pub use published::PublishedLists;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
-#[derive(Clone, Default)]
-pub struct Sessions(pub Arc<Mutex<HashMap<DeviceId, mpsc::UnboundedSender<Vec<u8>>>>>);
-
-impl Router for Sessions {
-    fn online(&self, device: DeviceId) -> bool {
-        self.0.lock().unwrap().contains_key(&device)
-    }
-
-    fn forward(&self, device: DeviceId, frame: Vec<u8>) -> bool {
-        let live = self.0.lock().unwrap();
-        live.get(&device).is_some_and(|tx| tx.send(frame).is_ok())
-    }
-}
+mod sessions;
+pub use sessions::Sessions;
 
 pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, TestClock, PublishedLists>;
 

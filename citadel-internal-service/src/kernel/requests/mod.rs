@@ -254,6 +254,7 @@ where
         | InternalServiceRequest::UpdateCheckNow { .. }
         | InternalServiceRequest::UpdateApply { .. }
         | InternalServiceRequest::UpdateSetSettings { .. }
+        | InternalServiceRequest::UpdateSetActivity { .. }
         | InternalServiceRequest::UpdateInstallResult { .. } => {
             update::handle(this, uuid, command).await
         }
@@ -308,6 +309,10 @@ where
 
         InternalServiceRequest::ReadPulledFileChunk { .. } => {
             file::read_pulled::handle(this, uuid, command).await
+        }
+
+        InternalServiceRequest::HeldFileTransfers { .. } => {
+            file::held_transfers::handle(this, uuid, command).await
         }
 
         InternalServiceRequest::ReceivedFileAction { .. } => {
@@ -1119,6 +1124,13 @@ fn refusal_response(
             request_id: Some(*request_id),
             message: message.to_string(),
         }),
+        InternalServiceRequest::HeldFileTransfers { request_id, cid } => {
+            InternalServiceResponse::HeldFileTransfersFailure(HeldFileTransfersFailure {
+                cid: *cid,
+                request_id: Some(*request_id),
+                message: message.to_string(),
+            })
+        }
         InternalServiceRequest::ReceivedFileAction {
             request_id,
             cid,
@@ -1322,6 +1334,8 @@ pub(crate) fn requires_owned_session(command: &InternalServiceRequest) -> bool {
             | InternalServiceRequest::LocalDBGetKV { .. }
             // A read of agent-local file bytes: only for the session's own windows.
             | InternalServiceRequest::ReadPulledFileChunk { .. }
+            // Which transfers a session's agent is moving: its own windows only.
+            | InternalServiceRequest::HeldFileTransfers { .. }
             // Opens an agent-local file on this computer: only for the session's own windows.
             | InternalServiceRequest::ReceivedFileAction { .. }
             // A write into the account's diagnostic logs: only from its own windows.

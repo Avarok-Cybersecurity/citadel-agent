@@ -21,6 +21,8 @@ mod agent_mailbox;
 #[path = "app_session_support/mod.rs"]
 mod app;
 #[allow(dead_code)]
+mod c2s_route_support;
+#[allow(dead_code)]
 mod device_mailbox_support;
 #[allow(dead_code)]
 #[path = "updater_fakes/mod.rs"]
@@ -46,6 +48,10 @@ mod supervised;
 #[path = "server_host_support/mod.rs"]
 mod support;
 #[allow(dead_code)]
+// Unix-only (libc on raw socket fds). Its one user, a_call_survives_a_lost_direct_path, is
+// #![cfg(unix)]; as a binary of its own that gate kept this out of the Windows build, and
+// declared here without it, it broke that build (agent check 147257479270).
+#[cfg(unix)]
 #[path = "udp_sockets_support/mod.rs"]
 mod udp_sockets;
 
@@ -91,6 +97,7 @@ mod an_account_reports_the_level_it_can_sign_in_at;
 mod an_account_signs_in_after_its_server_restarts;
 mod an_account_with_no_window_is_reachable;
 mod an_agent_messenger_reaches_every_device;
+mod an_agent_signs_in_over_webtransport;
 mod an_app_session_reconnects_under_its_cid;
 mod an_identity_account_pins_its_server;
 mod browser_uploads_use_their_configured_root;
@@ -139,6 +146,7 @@ mod server_still_holds_the_session;
 mod service;
 mod session_takeover;
 mod the_agent_says_which_transfers_it_holds;
+mod the_c2s_suites_hold_on_every_route;
 mod the_phrase_recovers_the_files;
 mod the_phrase_recovers_the_groups;
 mod transfer_ticks_name_their_request;

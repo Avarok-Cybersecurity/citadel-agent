@@ -9,12 +9,8 @@
 //!   server accepts the name and the stored account is overwritten.
 //! - T14: skip the challenge in `connect_identity` → the key-swapped server is accepted.
 
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::identity;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{FailureReason, InternalServiceResponse, RegisterFailure};

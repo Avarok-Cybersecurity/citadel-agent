@@ -9,12 +9,7 @@
 //! The proxy strands only this session's link (reset on the agent's side, left open on
 //! the server's), as an IP change does; the peer reaches the server directly.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{DisconnectNotification, InternalServiceResponse};

@@ -14,8 +14,6 @@
 //! is frozen at spawn (checked by making `SessionRoute::new` copy the uuid into
 //! a fresh atomic), which is the regression they guard.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::{

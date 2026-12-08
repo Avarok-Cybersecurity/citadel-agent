@@ -6,8 +6,6 @@
 //! and the first message was lost. The open must leave one channel that stays up and carries
 //! messages both ways.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::turn_harness::message_one_way;

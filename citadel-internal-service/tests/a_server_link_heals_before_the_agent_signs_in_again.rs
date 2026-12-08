@@ -4,12 +4,8 @@
 //! Over the real SDK, with a managed server that holds a session whose link dropped. The agent
 //! reaches it through a `Proxy` that cuts the live link and, when told to, refuses new ones.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::support;
 
 use citadel_internal_service::SERVER_RECONNECT;
 use citadel_internal_service_test_common as common;

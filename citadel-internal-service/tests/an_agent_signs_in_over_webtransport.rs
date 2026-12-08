@@ -6,10 +6,7 @@
 //! Control: configure the agents with no routes, and registration fails: the WebSocket URL is
 //! closed.
 
-#[allow(dead_code)]
-mod c2s_route_support;
-#[allow(dead_code)]
-mod mailbox_support;
+use crate::c2s_route_support;
 
 use c2s_route_support::{serve, Route};
 use citadel_internal_service::agent_node;

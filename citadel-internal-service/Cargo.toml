@@ -2,6 +2,9 @@
 name = "citadel-internal-service"
 version = "0.1.0"
 edition = "2021"
+# The integration tests are ONE binary (tests/integration.rs says why): files under tests/ are its
+# modules, not targets of their own.
+autotests = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -148,6 +151,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 # `dlopen` loads it on demand instead (feature unification applies it to rfd's copy).
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-backend = { version = "0.3", features = ["dlopen"], optional = true }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [dev-dependencies]
 citadel-multipath = { workspace = true, features = ["conformance", "memory", "std"] }

@@ -8,9 +8,7 @@
 //! objects stay under the old key: the first test's wait for the new key gives up); in
 //! requests/connect.rs, drop the `resume` after a full sign-in (the console test's does).
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service::kernel::revfs_seed::{AWAITS_REKEY, REKEYING};
 use citadel_internal_service_test_common::pq::{spawn_agent, username, PASSWORD};

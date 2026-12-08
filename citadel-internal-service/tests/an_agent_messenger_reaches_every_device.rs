@@ -15,20 +15,10 @@
 //!   listing, and the send names the phone as skipped, revoked.
 //!   Control: have `PublishedLists` serve no list → the phone is sent a copy.
 
-#[allow(dead_code)]
-#[path = "agent_mailbox_support/mod.rs"]
-mod agent_mailbox;
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-mod mailbox_support;
-#[allow(dead_code)]
-#[path = "device_pairing_support/mod.rs"]
-mod pairing;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::agent_mailbox;
+use crate::identity;
+use crate::pairing;
+use crate::support;
 
 use agent_mailbox::*;
 use citadel_internal_service_test_common as common;

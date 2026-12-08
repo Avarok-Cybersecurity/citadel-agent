@@ -3,7 +3,6 @@
 //! Each agent hosts its account; Bob sends raw chat commands, the bytes a web
 //! UI's encoder writes. The menu-bar app is a plain localhost connection
 //! holding the launch token every test agent is started with.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

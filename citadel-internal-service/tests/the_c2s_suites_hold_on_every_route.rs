@@ -9,10 +9,8 @@
 //! Control: point the WebTransport route at the WebSocket listener's port, and the WebTransport
 //! run fails to sign in (nothing answers QUIC there), so the route is what carried it.
 
-#[allow(dead_code)]
-mod c2s_route_support;
-#[allow(dead_code)]
-mod mailbox_support;
+use crate::c2s_route_support;
+use crate::mailbox_support;
 
 use c2s_route_support::{serve, sign_in_over, PairKernel, Route};
 use citadel_multipath::conformance::forwarder::{forwards_live, stores_for_offline};

@@ -1,6 +1,5 @@
 //! The agent is the only writer of a hosted account's conversation records:
 //! a window's LocalDB write to one is refused.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

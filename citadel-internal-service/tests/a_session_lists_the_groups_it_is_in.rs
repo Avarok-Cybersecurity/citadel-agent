@@ -7,8 +7,6 @@
 //! in a fresh browser, both in "Sweep Group"). The session's live group
 //! channels are exactly its membership, and `GroupListJoined` reports them.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::{joined_group_on_one_service, recv_until, OneServiceGroup};

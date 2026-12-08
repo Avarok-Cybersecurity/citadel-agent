@@ -6,8 +6,6 @@
 //! duplicate exchange ("Already connected to peer"), the live channel's read stream ended at once,
 //! and both sides' ILM reported "0 connected peers" for the rest of the run.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::turn_harness::{message_one_way, next_matching};

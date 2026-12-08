@@ -12,7 +12,6 @@ use citadel_internal_service_types::UpdateAvailable;
 use parking_lot::Mutex;
 use semver::Version;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -20,7 +19,7 @@ pub struct Recorder {
     pub installs: Mutex<Vec<(PathBuf, String)>>,
     pub announced: Mutex<Vec<UpdateAvailable>>,
     pub auto: Mutex<Option<bool>>,
-    pub signed_in: AtomicUsize,
+    pub windows: Mutex<Vec<WindowActivity>>,
 }
 
 impl Installer for Recorder {
@@ -49,18 +48,38 @@ impl SettingsStore for Recorder {
         Ok(())
     }
 }
-impl Sessions for Recorder {
-    fn signed_in(&self) -> usize {
-        self.signed_in.load(Ordering::SeqCst)
+impl Windows for Recorder {
+    fn activity(&self) -> Vec<WindowActivity> {
+        self.windows.lock().clone()
     }
 }
 
-pub struct SessionCount(Arc<Recorder>);
-impl SessionCount {
-    pub fn set(&self, n: usize) {
-        self.0.signed_in.store(n, Ordering::SeqCst);
+/// The windows' reports the engine reads, at the fixture clock `NOW`.
+pub struct OpenWindows(Arc<Recorder>);
+impl OpenWindows {
+    /// One window used `used_ms_ago` before `NOW` that reported half a minute ago.
+    pub fn one(&self, used_ms_ago: u64, busy: bool) {
+        *self.0.windows.lock() = vec![WindowActivity {
+            idle_since_ms: NOW * 1000 - used_ms_ago,
+            busy,
+            reported_at: NOW - 30,
+        }];
+    }
+    /// One window in use right now.
+    pub fn in_use(&self) {
+        self.one(0, false);
+    }
+    /// Every window has been untouched for the whole quiet period.
+    pub fn away(&self) {
+        self.one(
+            citadel_internal_service::updater::policy::QUIET_FOR_MS,
+            false,
+        );
     }
 }
+
+/// The fixture clock, in seconds since the Unix epoch.
+pub const NOW: u64 = 1_790_000_000;
 
 /// The launch settings every fixture release carries: one setting, as the identity release's.
 pub const LAUNCH: &str = r#"{"v":1,"settings":{"--identity-unlock-idle-secs":"900"}}"#;
@@ -68,7 +87,7 @@ pub const LAUNCH: &str = r#"{"v":1,"settings":{"--identity-unlock-idle-secs":"90
 pub struct World {
     pub engine: Engine,
     pub source: Arc<FakeSource>,
-    pub sessions: SessionCount,
+    pub windows: OpenWindows,
     pub agent_script: String,
     /// What `Io::release_key` is in the engines `rebuild` and `engine_for` make: the fixture
     /// release key unless a test sets another.
@@ -141,7 +160,7 @@ impl World {
                 io(&source, &recorder, dir.path(), runs_agent, &release_key),
             ),
             release_key,
-            sessions: SessionCount(recorder.clone()),
+            windows: OpenWindows(recorder.clone()),
             source,
             agent_script,
             recorder,
@@ -222,8 +241,8 @@ fn io(
         installer: recorder.clone(),
         announcer: recorder.clone(),
         settings: recorder.clone(),
-        sessions: recorder.clone(),
+        windows: recorder.clone(),
         release_key: release_key.into(),
-        now: || 1_790_000_000,
+        now: || NOW,
     }
 }

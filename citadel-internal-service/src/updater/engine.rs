@@ -205,7 +205,8 @@ impl Engine {
         let situation = Situation {
             trigger,
             ready: matches!(installable, Some(Ok(()))),
-            signed_in: self.io.sessions.signed_in(),
+            windows: self.io.windows.activity(),
+            now: (self.io.now)(),
             auto_install,
             failed_before,
         };

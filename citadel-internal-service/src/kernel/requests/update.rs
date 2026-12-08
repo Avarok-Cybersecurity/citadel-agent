@@ -1,10 +1,12 @@
 //! The updater's requests (kernel/updates): status, check now, install now, the auto-install
-//! setting, and the menu-bar app's report of an install it could not complete.
+//! setting, each connection's report of its windows' activity, and the menu-bar app's report of
+//! an install it could not complete.
 
 use crate::kernel::requests::HandledRequestResult;
 use crate::kernel::CitadelWorkspaceService;
 use crate::updater::engine::{Engine, AUTO_INSTALL_UNSET};
-use crate::updater::policy::Trigger;
+use crate::updater::io::WindowActivity;
+use crate::updater::policy::{away, Trigger};
 use citadel_internal_service_connector::io_interface::IOInterface;
 use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, NoticeFailure, UpdateStatus,
@@ -51,6 +53,22 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
                     .err()
                     .map(|e| format!("The setting was not saved: {e}")),
             ))
+        }
+        InternalServiceRequest::UpdateSetActivity {
+            idle_since_ms,
+            busy,
+            ..
+        } => {
+            let report = WindowActivity {
+                idle_since_ms,
+                busy,
+                reported_at: engine.now(),
+            };
+            this.updates.activity.write().insert(uuid, report);
+            if away(&[report], report.reported_at).is_none() {
+                reconsider(&engine);
+            }
+            answer(status(None))
         }
         InternalServiceRequest::UpdateInstallResult {
             token,

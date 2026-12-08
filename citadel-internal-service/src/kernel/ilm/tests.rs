@@ -103,13 +103,13 @@ impl HostIo for FakeAgent {
         Box::pin(async move { taken.then_some(()).ok_or_else(|| "nobody listening".into()) })
     }
 
-    /// Own devices are the mailbox's; a peer lists none, like one predating publish-at-sign-in.
+    /// What the account's server lists (tests_mailbox.rs `listing`).
     fn admitted_devices(
         &self,
         cid: u64,
         of: u64,
     ) -> BoxFuture<'static, Result<Vec<DeviceId>, String>> {
-        let listed = (of == cid).then(|| self.mailbox.others(self.device));
+        let listed = self.mailbox.listing(cid, of, self.device);
         Box::pin(async move { listed.ok_or_else(|| "no listing".to_string()) })
     }
 

@@ -1,5 +1,6 @@
 //! One account's device mailbox, shared by the fake agents of its devices: a deposit lands in
-//! every other enrolled device's box, in order, until that device commits it.
+//! every other enrolled device's box, in order, until that device commits it. It also stands in
+//! for the server's directory as those devices read it: their own listing, and their peers'.
 
 use super::super::MailboxCopy;
 use citadel_user::device_cert::DeviceId;
@@ -10,6 +11,7 @@ use std::collections::BTreeMap;
 pub(super) struct FakeMailbox {
     boxes: Mutex<BTreeMap<DeviceId, Vec<MailboxCopy>>>,
     seq: Mutex<u64>,
+    peers: Mutex<BTreeMap<u64, Vec<DeviceId>>>,
 }
 
 impl FakeMailbox {
@@ -21,6 +23,21 @@ impl FakeMailbox {
     /// `device` is no longer listed: revoked, its box gone.
     pub(super) fn remove(&self, device: DeviceId) {
         self.boxes.lock().remove(&device);
+    }
+
+    /// The server lists `devices` for the peer account `cid` from now on.
+    pub(super) fn list_peer(&self, cid: u64, devices: &[DeviceId]) {
+        self.peers.lock().insert(cid, devices.to_vec());
+    }
+
+    /// `of`'s admitted listing as device `me` of account `cid` reads it: its own account's other
+    /// devices, or what `list_peer` gave; a peer given none lists none, like one predating
+    /// publish-at-sign-in.
+    pub(super) fn listing(&self, cid: u64, of: u64, me: DeviceId) -> Option<Vec<DeviceId>> {
+        if of == cid {
+            return Some(self.others(me));
+        }
+        self.peers.lock().get(&of).cloned()
     }
 
     /// The account's listed devices other than `me`.

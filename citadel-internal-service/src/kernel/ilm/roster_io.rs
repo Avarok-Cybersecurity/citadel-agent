@@ -72,6 +72,24 @@ impl Rosters {
         let _ = self.fetch.send((account, true));
     }
 
+    /// The server says `account`'s listing changed. Only an account this agent already keeps a
+    /// roster for is fetched: the notice names an account, and the server is not trusted to
+    /// choose which listings this agent holds. What the listing now says is judged as any other.
+    pub(crate) fn listing_changed(&self, account: u64) {
+        if self.known.read().contains_key(&account) {
+            self.changed(account);
+        }
+    }
+
+    /// A new C2S session began: the server tells a session only of listings fetched over it, so
+    /// every roster is fetched again over this one.
+    pub(crate) fn session_began(&self) {
+        let accounts: Vec<u64> = self.known.read().keys().copied().collect();
+        accounts
+            .into_iter()
+            .for_each(|account| self.changed(account));
+    }
+
     /// This device approved another for the account, which lists itself once it signs in: the
     /// own listing is fetched each `every` until it grows, for at most `for_up_to`.
     pub(crate) fn expect_own_device(self: &Arc<Self>, every: Duration, for_up_to: Duration) {

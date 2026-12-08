@@ -53,12 +53,15 @@ impl Core {
                 self.probe.missed = 0;
                 self.after_change = false;
                 self.forcing = true;
-                let mut commands = vec![Command::ForceReconnect];
+                // The windows are told before the force starts: a heal can end, and say
+                // `Healed`, before the shell runs a command queued after it.
+                let mut commands = Vec::new();
                 if !std::mem::replace(&mut self.healing, true) {
                     commands.push(Command::Report(SupervisorEvent::Healing {
                         cause: HealCause::ProbesMissed,
                     }));
                 }
+                commands.push(Command::ForceReconnect);
                 commands
             }
         }

@@ -91,11 +91,12 @@ fn two_missed_probes_end_the_link() {
     assert_eq!(
         timeout(&mut core, 25),
         vec![
-            Command::ForceReconnect,
             Command::Report(SupervisorEvent::Healing {
                 cause: HealCause::ProbesMissed
-            })
-        ]
+            }),
+            Command::ForceReconnect,
+        ],
+        "the windows are told before the force can heal the link"
     );
     assert!(
         tick(&mut core, 200).is_empty(),

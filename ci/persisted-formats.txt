@@ -43,3 +43,11 @@ root StandingBook citadel-internal-service/src/kernel/p2p_kex/standing.rs BOOK_F
 # which neither root reaches: citadel-internal-service-connector and -types do not depend on
 # citadel-multipath, and kernel/p2p_kex/standing.rs imports `device_cert::DeviceId`.
 opaque DeviceId
+
+# WireWrapper's `Box<InternalMessage>` is std's Box, which serde encodes as the value it holds
+# (the walk still reaches InternalMessage from the same field). The walk matches by name and
+# lands on citadel-multipath's private `struct Box` (server/core.rs), a mailbox's in-memory
+# per-device state that is never serde-encoded; from it the walk reached multipath's minicbor
+# types and compared mailbox `Expired` with ILM's removed in-memory `Expired` report. Neither
+# root reaches it: citadel-internal-service-connector and -types do not depend on citadel-multipath.
+opaque Box

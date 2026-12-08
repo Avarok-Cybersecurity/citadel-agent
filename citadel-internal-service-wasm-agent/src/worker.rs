@@ -214,6 +214,8 @@ async fn serve(
         endpoint: None,
         pre_built_stream: None,
         rtc_host,
+        // The WebSocket alone until the in-page agent learns servers' WebTransport routes (R6).
+        webtransport: None,
     });
     citadel_internal_service::agent_node::configure(
         &mut builder,
@@ -221,6 +223,7 @@ async fn serve(
         &config.stun_servers,
         config.direct_path,
         backend,
+        citadel_internal_service::agent_node::NO_WEBTRANSPORT_UNTIL_THE_EDGE,
     )
     .await?;
     let node = builder.build(service).map_err(|err| err.to_string())?;

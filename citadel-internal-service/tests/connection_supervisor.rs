@@ -5,15 +5,9 @@
 //! shipped agent runs. `b` is hosted, answers for its account, and does not supervise: it is
 //! the peer the supervised agent has to find again by itself.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "supervisor_support/mod.rs"]
-mod supervised;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::supervised;
+use crate::support;
 
 use citadel_internal_service::AGENT_SUPERVISOR;
 use citadel_internal_service_test_common as common;

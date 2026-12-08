@@ -153,12 +153,17 @@ jobs:
         run: |
           df -h . || true
           du -sh target 2>/dev/null || true
-          [ "$RUNNER_OS" = Linux ] && [ -d target/debug/deps ] || exit 0
+          [ "$RUNNER_OS" = Linux ] || exit 0
           du -sh target/debug/deps target/debug/build 2>/dev/null || true
-          mapfile -t bins < <(find target/debug/deps -maxdepth 1 -type f -perm -u+x ! -name '*.so' ! -name '*.d')
+          # Cargo before 1.100 linked into target/debug/deps; 1.100 links each unit into
+          # target/debug/build/<crate>/<hash>/out/, beside the build scripts, which are excluded by
+          # name. Looking only in deps found nothing (agent run 47882399098) and the step said so.
+          mapfile -t bins < <(find target/debug/deps target/debug/build -type f -perm -u+x \
+            \( -path 'target/debug/deps/*' -o -path 'target/debug/build/*/out/*' \) \
+            ! -name 'build_script_*' ! -name 'build-script-*' ! -name '*.so' ! -name '*.d' 2>/dev/null)
           [ "${#bins[@]}" -gt 0 ] || { echo "no test binaries were linked"; exit 0; }
           echo "test binaries: ${#bins[@]}, $(du -ch "${bins[@]}" | tail -n 1)"
-          echo "rlibs: $(find target/debug/deps -name '*.rlib' -print0 | du -ch --files0-from=- | tail -n 1)"
+          echo "rlibs: $(find target/debug -name '*.rlib' -print0 | du -ch --files0-from=- | tail -n 1)"
           big="$(du -b "${bins[@]}" | sort -n | tail -n 1 | cut -f2)"
           size -A "$big" | awk -v f="$big" '/^\.text/ { t = $2 } /^\.debug/ { d += $2 } END { printf "largest %s: .text %d MB, .debug_* %d MB as linked\n", f, t / 1048576, d / 1048576 }'
           objcopy --decompress-debug-sections "$big" "$RUNNER_TEMP/uncompressed" \
@@ -231,6 +236,9 @@ jobs:
       - name: The tracking-identifier check's own tests
         if: ${{ !cancelled() }}
         run: node --test .github/scripts/tracking-ids.test.mjs
+      - name: Each producer's dispatch reaches only its own bump workflow
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/types-sync-routing.test.mjs
       # bincode formats whose bytes outlive one build (ILM queues in LocalDB, P2P
       # frames between agents of different versions) may only be appended to. An
       # insertion in the wire enums is what made every 0.11 queue unreadable in 0.13.

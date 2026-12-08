@@ -3,12 +3,7 @@
 //! So it gives up at once and says why, and the user signs in again. A password-only
 //! post-quantum session still comes back by itself.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
 
 use citadel_internal_service_test_common::pq::{spawn_agent, spawn_server, Server};
 use citadel_internal_service_test_common::pq::{username, PASSWORD};

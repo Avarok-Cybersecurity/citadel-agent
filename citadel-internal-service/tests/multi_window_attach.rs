@@ -4,7 +4,6 @@
 //! requires: the password (or the token a password attach returned). Without it
 //! nothing changes -- asserted as the consequence, that the refused window
 //! receives none of the session's traffic, not only as a refusal message.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

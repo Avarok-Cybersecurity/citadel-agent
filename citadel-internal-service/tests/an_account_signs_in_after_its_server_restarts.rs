@@ -10,16 +10,7 @@
 //! can no longer verify its password, so it answers "Authentication failed" to a sign-in that
 //! is correct. The agent must stop at that answer, not repeat it for ten minutes.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
-
-#[allow(dead_code)]
-#[path = "server_restart_support/mod.rs"]
-mod restart;
+use crate::restart;
 
 use citadel_internal_service_test_common::pq::{spawn_agent, username, PASSWORD};
 use citadel_internal_service_test_common::pq_accounts::password_offer;

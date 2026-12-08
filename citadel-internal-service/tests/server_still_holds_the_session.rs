@@ -13,12 +13,8 @@
 //! that comes back here can only have replaced it.
 
 // Shared with server_reconnect.rs, which uses the helpers this file does not.
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::support;
 
 use citadel_internal_service::ReconnectPolicy;
 use citadel_internal_service_test_common as common;

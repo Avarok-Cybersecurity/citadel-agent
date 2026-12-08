@@ -6,9 +6,7 @@
 //! Mocks, and why: as tests/updater_engine.rs. The installer here refuses with a fixed reason;
 //! the real one's launch check runs a staged agent and is tested in updater/swap.rs.
 
-#[allow(dead_code)]
-#[path = "updater_fakes/mod.rs"]
-mod fakes;
+use crate::fakes;
 
 use citadel_internal_service::updater::io::{Installer, Staged};
 use citadel_internal_service::updater::platform::{Method, Plan};

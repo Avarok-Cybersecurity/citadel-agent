@@ -14,9 +14,7 @@
 //! (`a_server_with_no_canonical_domain_refuses_the_registration` reaches the sign-in, which
 //! refuses for the storage key instead, and the assertion on "Cannot register" fails).
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{

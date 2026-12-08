@@ -11,7 +11,6 @@
 //! has a drop notifier, so only a direct connection is also reported named. A connection
 //! still relayed through the server is reported by the unnamed notice alone, and the agent
 //! kept any named connection on an unnamed report.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

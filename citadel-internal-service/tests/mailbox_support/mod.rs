@@ -2,9 +2,11 @@
 //! clients that sign in to it: the pieces of the SDK-level mailbox proof.
 
 use citadel_internal_service::kernel::multipath::{
-    C2sServerPath, ChannelLink, HealthProbe, IoSleeper, RateLimitBackoff, SystemClock,
+    C2sServerPath, ChannelLink, HealthProbe, IoSleeper, RateLimitBackoff,
 };
 use citadel_internal_service_test_common as common;
+mod client;
+mod clock;
 mod published;
 use citadel_multipath::server::{
     MailboxLimits, NoDepositNotifier, Quota, Router, Service, SharedMailbox,
@@ -13,6 +15,8 @@ use citadel_multipath::{Cid, DeviceId, LinkHealth};
 use citadel_sdk::prefabs::client::single_connection::SingleClientServerConnectionKernel;
 use citadel_sdk::prefabs::client::DefaultServerConnectionSettingsBuilder;
 use citadel_sdk::prelude::*;
+pub use client::{client_backend, run_client, PASSWORD};
+pub use clock::TestClock;
 use futures::StreamExt;
 pub use published::PublishedLists;
 use std::sync::Arc;
@@ -21,22 +25,29 @@ use tokio::sync::{mpsc, oneshot};
 mod sessions;
 pub use sessions::Sessions;
 
-pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, SystemClock, PublishedLists>;
+pub type Svc = Service<SharedMailbox, Sessions, NoDepositNotifier, TestClock, PublishedLists>;
 
-/// Test values: a day's TTL as the product uses, caps far above this test.
+/// Test values: caps far above any test that does not reach for them.
+pub const ROOMY: Quota = Quota {
+    device_items: 1000,
+    device_bytes: 1 << 20,
+    total_items: 10_000,
+    total_bytes: 1 << 24,
+};
+
+/// Test values: a day's TTL as the product uses, and `ROOMY` caps.
 pub fn service() -> Arc<Svc> {
-    let quota = Quota {
-        device_items: 1000,
-        device_bytes: 1 << 20,
-        total_items: 10_000,
-        total_bytes: 1 << 24,
-    };
+    service_on(TestClock::system(), ROOMY)
+}
+
+/// As [`service`], with the mailbox on `clock` and capped at `quota`.
+pub fn service_on(clock: TestClock, quota: Quota) -> Arc<Svc> {
     Arc::new(Service {
         store: SharedMailbox::new(quota),
         router: Sessions::default(),
         notifier: NoDepositNotifier,
         verifier: PublishedLists::default(),
-        clock: SystemClock,
+        clock,
         limits: MailboxLimits {
             max_ttl_ms: 86_400_000,
             max_key_bytes: 16_384,
@@ -122,10 +133,8 @@ impl HealthProbe for Up {
 }
 
 pub type Bytes = futures::stream::BoxStream<'static, Vec<u8>>;
-pub type Path = C2sServerPath<
-    ChannelLink<citadel_internal_service::kernel::AsyncSink<StackedRatchet>, Bytes, Up>,
-    IoSleeper,
->;
+pub type Link = ChannelLink<citadel_internal_service::kernel::AsyncSink<StackedRatchet>, Bytes, Up>;
+pub type Path = C2sServerPath<Link, IoSleeper>;
 
 /// Test values: nothing here is rate limited; a refusal would retry briefly, then surface.
 const BACKOFF: RateLimitBackoff = RateLimitBackoff {
@@ -143,13 +152,6 @@ pub struct Session {
     pub node: tokio::task::JoinHandle<()>,
 }
 
-/// Each user's client keeps its account in a directory of its own, so a
-/// later login finds what the registration stored.
-pub fn client_backend(user: &str, run: &str) -> BackendType {
-    let dir = std::env::temp_dir().join(format!("citadel-r3-{run}-{user}"));
-    BackendType::Filesystem(dir.to_string_lossy().into_owned())
-}
-
 /// Waits until the server no longer routes to `device`: its session ended.
 pub async fn until_offline(svc: &Svc, device: DeviceId) {
     for _ in 0..200 {
@@ -161,37 +163,16 @@ pub async fn until_offline(svc: &Svc, device: DeviceId) {
     panic!("the server never saw {device:?} leave");
 }
 
-/// Test value: every test account's password.
-pub const PASSWORD: &str = "password-1234";
+/// A C2S channel as a `FrameLink`.
+pub fn link_of(channel: PeerChannel<StackedRatchet>) -> Link {
+    let (sink, stream) = channel.split();
+    let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
+    ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up)
+}
 
 /// A C2S channel as the messenger's server path.
 pub fn path_of(channel: PeerChannel<StackedRatchet>) -> Path {
-    let (sink, stream) = channel.split();
-    let bytes: Bytes = stream.map(|b| b.into_buffer().to_vec()).boxed();
-    let link = ChannelLink::new(Arc::new(tokio::sync::Mutex::new(sink)), bytes, Up);
-    C2sServerPath::new(link, BACKOFF, IoSleeper)
-}
-
-/// Runs a client node with its own account store in `backend`, until the test ends or the
-/// returned task is aborted.
-pub fn run_client<K: NetKernel<StackedRatchet> + 'static>(
-    kernel: K,
-    backend: BackendType,
-) -> tokio::task::JoinHandle<()> {
-    let node = DefaultNodeBuilder::default()
-        .with_link_manager(LinkManagerMode::Legacy)
-        .with_stun_servers(citadel_sdk::test_common::LOCALHOST_STUN_SERVERS)
-        .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)
-        .with_max_security_level(citadel_sdk::test_common::localhost_max_security_level())
-        .with_node_type(NodeType::Peer)
-        .with_backend(backend)
-        .build(kernel)
-        .expect("client");
-    tokio::spawn(async move {
-        if let Err(e) = node.await {
-            citadel_sdk::logging::error!(target: "citadel", "client node ended: {e:?}");
-        }
-    })
+    C2sServerPath::new(link_of(channel), BACKOFF, IoSleeper)
 }
 
 pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
@@ -223,7 +204,7 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
         conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
-    let node = run_client(kernel, client_backend(user, run));
+    let node = run_client(kernel, client_backend(user, run), None);
     let (cid, device, channel) = hand_rx.await.expect("connected");
     Session {
         path: path_of(channel),

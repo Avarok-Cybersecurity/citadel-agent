@@ -11,15 +11,9 @@
 //! - Only the primary certifies: the joined device's `CertifyWakeKey` is refused.
 //!   Control: let `wake::certify` accept a `Certified` standing → the request succeeds.
 
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-#[path = "device_pairing_support/mod.rs"]
-mod pairing;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::identity;
+use crate::pairing;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};

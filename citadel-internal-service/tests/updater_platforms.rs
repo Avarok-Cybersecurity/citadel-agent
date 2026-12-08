@@ -3,9 +3,7 @@
 //! tests/updater_engine.rs drives. One test per kind of host, on every OS: the facts are data.
 
 // Shared with tests/updater_engine.rs, which uses the rest of it.
-#[allow(dead_code)]
-#[path = "updater_fakes/mod.rs"]
-mod fakes;
+use crate::fakes;
 
 use citadel_internal_service::updater::io::Installer;
 use citadel_internal_service::updater::platform::{install_kind, plan, Arch, HostFacts, Os, Plan};

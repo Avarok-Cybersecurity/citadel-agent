@@ -23,12 +23,10 @@ const SERVER_CERTIFICATE: CertVerification = CertVerification::SelfSignedAccepte
 async fn main() -> Result<(), Box<dyn Error>> {
     citadel_sdk::logging::setup_log();
 
-    // One-shot startup sweep of the shared browser-transfer temp root.
-    // Per-request cleanup tasks are cancelled on process exit, so a
-    // crash before the 10-min TTL fires leaks the materialised payload
-    // file; without this sweep, repeated crashes accumulate orphaned
-    // upload bytes unboundedly. Safe to run before the runtime is
-    // built because the helper uses blocking `std::fs`.
+    // One-shot startup sweep of the shared browser-transfer temp root. Per-request cleanup tasks
+    // are cancelled on process exit, so a crash before the 10-min TTL fires leaks the materialised
+    // payload file; without this sweep, repeated crashes accumulate orphaned upload bytes without
+    // bound. Safe to run before the runtime is built because the helper uses blocking `std::fs`.
     let browser_transfers = BrowserTransferRoot::in_system_temp_dir();
     sweep_stale_browser_transfers(&browser_transfers);
 
@@ -96,6 +94,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &stun_servers,
         direct_path,
         backend,
+        citadel_internal_service::agent_node::NO_WEBTRANSPORT_UNTIL_THE_EDGE,
     )
     .await?;
 

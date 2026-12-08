@@ -10,9 +10,7 @@
 //! after the adoption is refused); drop the `reseal` call from `session_key` (the last sign-in,
 //! with this agent's key alone, is refused).
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_connector::connector::WrappedSink;
 use citadel_internal_service_connector::io_interface::tcp::TcpIOInterface;

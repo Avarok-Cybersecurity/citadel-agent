@@ -11,8 +11,6 @@
 //! `NotRelayed` (the sender's report lists no one as stored); in kernel/group_channels.rs, list
 //! each group under `group_key.cid` (its creator, not its owner).
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::{

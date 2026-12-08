@@ -7,9 +7,7 @@
 //! push fails `RevfsKeyMissing`); keep the vault in memory across the restart (the sign-in is
 //! refused: the stored roots do not open).
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{

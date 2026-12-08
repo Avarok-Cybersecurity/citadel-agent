@@ -1,5 +1,3 @@
-use citadel_internal_service_test_common as common;
-
 /// Pins the M5 fix: `Connection.groups` used to be insert-only, so after a
 /// `GroupLeave` the stale map entry still satisfied the membership check in
 /// `requests/group/message.rs` and a `GroupMessage` to the departed group was

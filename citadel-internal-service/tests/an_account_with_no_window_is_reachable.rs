@@ -10,7 +10,6 @@
 //! Over the real SDK: two agents on one in-process server, registered to each
 //! other. Both are hosted, as every signed-in account is; `B`'s window never
 //! answers anything.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

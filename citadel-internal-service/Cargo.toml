@@ -2,6 +2,9 @@
 name = "citadel-internal-service"
 version = "0.1.0"
 edition = "2021"
+# The integration tests are ONE binary (tests/integration.rs says why): files under tests/ are its
+# modules, not targets of their own.
+autotests = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -149,6 +152,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-backend = { version = "0.3", features = ["dlopen"], optional = true }
 
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
 [dev-dependencies]
 citadel-multipath = { workspace = true, features = ["conformance", "memory", "std"] }
 # Never-panic and round-trip properties over the envelope and CBOR decoders (kernel/apps/ihttp).
@@ -159,6 +166,8 @@ tokio = { workspace = true, features = ["test-util"] }
 tracing-log = { version = "0.2", features = ["log-tracer", "std"] }
 citadel_sdk = { workspace = true, features=["std", "filesystem", "multi-threaded", "localhost-testing"] }
 citadel-internal-service-test-common = { workspace = true }
+# The test server's per-run WebTransport certificate (tests/c2s_route_support).
+rcgen = "0.14"
 # A Flat group's application ciphertext, measured against the topic cap (requests/group/app_topic.rs).
 citadel_treekem = { workspace = true }
 # The SDK's Argon2id floor, which the identity seal's parameters must meet (kernel/identity/seal.rs).

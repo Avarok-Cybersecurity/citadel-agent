@@ -5,9 +5,7 @@
 //! `host[:port]` as `server_host`, recorded at registration and kept across agent restarts.
 
 // Shared with the reconnect tests, which use helpers this file does not.
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{InternalServiceRequest, InternalServiceResponse};

@@ -17,8 +17,6 @@
 //!
 //! Un-ignore them to verify an SDK fix.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::agent_ilm::{answered, require_level};

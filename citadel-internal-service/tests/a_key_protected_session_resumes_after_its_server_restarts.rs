@@ -10,15 +10,7 @@
 //! marks the session's row; the drop after that ends in a sign-in, by name, and the password
 //! the session signed in with is not tried in the credential's place.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_restart_support/mod.rs"]
-mod restart;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::restart;
 
 use citadel_internal_service_test_common::pq::{spawn_agent, username, PASSWORD};
 use citadel_internal_service_test_common::pq_accounts::{account, password_offer};

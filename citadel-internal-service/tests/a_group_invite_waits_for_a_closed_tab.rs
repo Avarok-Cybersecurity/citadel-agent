@@ -8,8 +8,6 @@
 //!
 //! Real: two agent sessions, a server, P2P, the group and the claim a returning tab makes.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::recv_until;

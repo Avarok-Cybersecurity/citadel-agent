@@ -9,12 +9,8 @@
 //! the replacement. The agent's own reconnect is still running when the user signs in; the
 //! session must stay live after that reconnect's ordinary limit has passed.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::support;
 
 use citadel_internal_service::{ReconnectPolicy, SERVER_RECONNECT};
 use citadel_internal_service_test_common as common;

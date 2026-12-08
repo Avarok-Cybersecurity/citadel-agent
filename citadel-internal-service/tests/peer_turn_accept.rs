@@ -6,8 +6,6 @@
 //! `cargo nextest run -p citadel-internal-service --features websockets --test peer_turn_accept
 //! --run-ignored all`.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::coturn::{Coturn, PASSWORD, USER};

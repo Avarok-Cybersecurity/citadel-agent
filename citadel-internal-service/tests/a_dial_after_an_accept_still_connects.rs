@@ -5,8 +5,6 @@
 //!
 //! `cargo test -p citadel-internal-service --test a_dial_after_an_accept_still_connects -- --include-ignored`
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::setup_log;

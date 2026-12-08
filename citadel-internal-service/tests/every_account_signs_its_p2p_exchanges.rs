@@ -15,12 +15,8 @@
 //!   Control: pin the presented key in `PinBook::record_change` (auto-accept) → the window is
 //!   never told which key changed and this test fails (as do two `book_tests`).
 
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::identity;
+use crate::support;
 
 use citadel_identity::{base64url_encode, fingerprint_grouped, Identity};
 use citadel_internal_service_test_common as common;

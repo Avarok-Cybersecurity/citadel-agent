@@ -12,15 +12,6 @@
 //! link is cut (the entry stays in the map, marked reconnecting), and the user signing
 //! out and in again (the entry is removed and a new one inserted).
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
-
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::{

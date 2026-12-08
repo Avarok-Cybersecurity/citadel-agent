@@ -7,7 +7,7 @@
 //! Control: commit right after the take, before the crash, as an app that
 //! commits before it saved would → the server holds nothing to re-deliver.
 
-mod mailbox_support;
+use crate::mailbox_support;
 
 use citadel_internal_service_test_common as common;
 use citadel_multipath::memory::MemOutboxStore;

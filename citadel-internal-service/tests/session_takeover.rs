@@ -14,8 +14,6 @@
 //! Asserting only "a failure came back" would pass against a handler that
 //! refused and re-pointed anyway.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::{

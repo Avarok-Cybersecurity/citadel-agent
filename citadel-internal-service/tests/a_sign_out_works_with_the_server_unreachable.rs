@@ -5,12 +5,8 @@
 //! map entry already gone: wedged until the agent restarted. The session is now ended here and
 //! the answer says the server was not told.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::InternalServiceResponse;

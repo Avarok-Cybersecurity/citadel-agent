@@ -20,8 +20,6 @@
 //! the second test holds the owner away while the member returns, and a third
 //! member's message must still be read.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::group::{

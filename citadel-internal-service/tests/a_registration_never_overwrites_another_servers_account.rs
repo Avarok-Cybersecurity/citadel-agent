@@ -6,9 +6,7 @@
 //! alice on B while the agent held alice on A erased A's account here, silently. The agent
 //! now refuses that Register, typed, before anything is dialled -- and A still signs in.
 
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{

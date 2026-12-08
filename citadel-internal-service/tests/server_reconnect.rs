@@ -7,13 +7,9 @@
 //! src/kernel/reconnect/policy_tests.rs.
 
 // Shared with server_still_holds_the_session.rs, which strands links this file severs.
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
+use crate::reconnect;
 // Shared with account_server_host.rs, which uses the helpers this file does not.
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::support;
 
 use citadel_internal_service::SERVER_RECONNECT;
 use citadel_internal_service_test_common as common;

@@ -6,8 +6,6 @@
 //! one, and the pair connects: the failed round leaves neither side holding half of its
 //! exchange, so the retry is not turned away as one already in progress.
 
-use citadel_internal_service_test_common as common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::{

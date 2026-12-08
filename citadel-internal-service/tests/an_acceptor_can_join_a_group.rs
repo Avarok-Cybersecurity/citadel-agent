@@ -10,7 +10,6 @@
 //!
 //! Over the real SDK: two agents on one in-process server. `B` is hosted, so
 //! its agent answers `A`'s connect; `A` owns the group.
-use citadel_internal_service_test_common as common;
 
 #[cfg(test)]
 mod tests {

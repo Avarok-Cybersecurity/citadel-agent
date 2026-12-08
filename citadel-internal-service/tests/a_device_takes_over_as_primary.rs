@@ -15,15 +15,9 @@
 //!   Controls: `verify_proof` accepting `None`; `prove` (pairing/handover.rs) signing with
 //!   another key; `prove` over another digest → this test fails.
 
-#[allow(dead_code)]
-#[path = "identity_support/mod.rs"]
-mod identity;
-#[allow(dead_code)]
-#[path = "device_pairing_support/mod.rs"]
-mod pairing;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::identity;
+use crate::pairing;
+use crate::support;
 
 use citadel_internal_service_test_common as common;
 use citadel_internal_service_types::{DeviceRole, InternalServiceRequest, InternalServiceResponse};

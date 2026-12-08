@@ -2,12 +2,8 @@
 //! failed, why, and how long until the next one; then that the session is back. The proxy
 //! refuses every dial at first, so the attempts fail for real, and lets the third one through.
 
-#[allow(dead_code)]
-#[path = "reconnect_support/mod.rs"]
-mod reconnect;
-#[allow(dead_code)]
-#[path = "server_host_support/mod.rs"]
-mod support;
+use crate::reconnect;
+use crate::support;
 
 use citadel_internal_service::SERVER_RECONNECT;
 use citadel_internal_service_test_common as common;

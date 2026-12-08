@@ -8,9 +8,7 @@
 //! running executable and exit), and the announcer / sessions / settings (the service's).
 
 // Shared with tests/updater_platforms.rs, which uses parts of it this file does not.
-#[allow(dead_code)]
-#[path = "updater_fakes/mod.rs"]
-mod fakes;
+use crate::fakes;
 
 use citadel_internal_service::updater::platform::{Method, Plan};
 use citadel_internal_service::updater::policy::{Trigger, QUIET_FOR_MS};

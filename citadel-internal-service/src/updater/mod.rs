@@ -44,7 +44,7 @@ use std::time::Duration;
 
 /// How often the latest release is read, after the read at start.
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-/// How often a ready update is reconsidered, so one waits only as long as somebody is signed in.
+/// How often a ready update is reconsidered, besides whenever a window reports it is quiet.
 pub const RECONSIDER_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// What the binary that ships knows and this crate does not. Every field is required.

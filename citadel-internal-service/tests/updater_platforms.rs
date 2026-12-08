@@ -73,7 +73,7 @@ async fn windows_is_offered_the_msi_and_never_installs_it() {
         "nothing is downloaded for a link"
     );
     assert!(engine.consider(Trigger::UserAsked).await.is_err());
-    world.sessions.set(0);
+    world.windows.away();
     engine.consider(Trigger::Idle).await.unwrap();
     assert!(world.installed().is_empty());
 }

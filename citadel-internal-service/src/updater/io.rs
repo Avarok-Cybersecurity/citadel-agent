@@ -89,8 +89,21 @@ pub trait SettingsStore: Send + Sync {
     async fn set_auto_install(&self, on: bool) -> Result<(), String>;
 }
 
-pub trait Sessions: Send + Sync {
-    fn signed_in(&self) -> usize;
+/// What one connection last said of its windows' member (`UpdateSetActivity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowActivity {
+    /// When anyone last used any of its windows, in ms since the Unix epoch.
+    pub idle_since_ms: u64,
+    /// A call, a transfer, an unsent message or an unsaved edit is open in one of them.
+    pub busy: bool,
+    /// When it said so, in seconds since the Unix epoch (`Io::now`).
+    pub reported_at: u64,
+}
+
+/// The connections that report their windows' activity and are still open; one that closed
+/// says nothing, and one that never reported is not a window that can say it is in use.
+pub trait Windows: Send + Sync {
+    fn activity(&self) -> Vec<WindowActivity>;
 }
 
 #[derive(Clone)]
@@ -101,7 +114,7 @@ pub struct Io {
     pub installer: Arc<dyn Installer>,
     pub announcer: Arc<dyn Announcer>,
     pub settings: Arc<dyn SettingsStore>,
-    pub sessions: Arc<dyn Sessions>,
+    pub windows: Arc<dyn Windows>,
     /// The ML-DSA-65 public key (hex) every release asset's `.mldsa.sig` must verify against:
     /// `release_key::RELEASE_PUBLIC_KEY` in the shipped agent.
     pub release_key: Arc<str>,

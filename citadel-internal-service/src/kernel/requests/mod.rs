@@ -254,6 +254,7 @@ where
         | InternalServiceRequest::UpdateCheckNow { .. }
         | InternalServiceRequest::UpdateApply { .. }
         | InternalServiceRequest::UpdateSetSettings { .. }
+        | InternalServiceRequest::UpdateSetActivity { .. }
         | InternalServiceRequest::UpdateInstallResult { .. } => {
             update::handle(this, uuid, command).await
         }

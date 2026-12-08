@@ -38,7 +38,7 @@ async fn assert_refused(world: &World, reason: &str) {
     let why = world.engine.status(None).last_error.unwrap();
     assert!(why.starts_with("ML-DSA:") && why.contains(reason), "{why}");
     assert_eq!(world.source.attestation_queries(), 0, "nothing else ran");
-    world.sessions.set(0);
+    world.windows.away();
     assert!(world.engine.consider(Trigger::UserAsked).await.is_err());
     assert!(world.installed().is_empty());
     assert!(!world.staged_dir_exists("0.9.0"));

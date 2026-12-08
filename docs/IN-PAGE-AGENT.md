@@ -75,7 +75,7 @@ wasm-pack build citadel-internal-service-wasm-agent --target web --release
 
 | Native piece | In the worker | Production follow-up |
 |--------------|---------------|----------------------|
-| Network monitor (`if-watch`, supervisor `NetworkWatch`) | `network_watch` warns and returns `NoWatch` | the page forwards `online`/`offline` and `navigator.connection` changes as a watch |
+| Network monitor (`if-watch`, supervisor `NetworkWatch`) | the page forwards `online`/`offline`, `navigator.connection` `change` and the page shown again as `network_hint` messages (typescript-client `network-signals.ts`); the supervisor watches them through `NetworkHints` (`with_network_hints`), so its watch always opens | none |
 | Account store (SDK filesystem backend) | SDK `BackendType::Opfs` or `IndexedDb` (see Storage); `in_memory` for a session nothing should outlive | none |
 | Agent's own on-disk records: RE-VFS vault, peer key pins | `kernel/browser_records.rs`, beside the accounts in the same store | none |
 | Browser upload staging | `rt::fs` returns `Unsupported`; uploads by path fail cleanly | an OPFS staging area |
@@ -102,6 +102,7 @@ page  -> agent  {kind:'start', config:{stun_servers:[3],
                    direct_path:{probe_interval_ms, probe_timeout_ms, ack_timeout_ms}},
                  rtc_port?: MessagePort}   // transferred; present exactly when page_host
 page  -> agent  {kind:'frame', data:'<InternalServicePayload JSON>'}
+page  -> agent  {kind:'network_hint', reason:'online'|'offline'|'connection_changed'|'shown'}
 agent -> page   {kind:'ready'} | {kind:'frame', data} | {kind:'fatal', reason}
               | {kind:'store_held', store}
 ```
@@ -267,5 +268,5 @@ How it was proven, and the negative controls: [IN-PAGE-AGENT-EVIDENCE.md](IN-PAG
 - Web Push to wake the agent: a closed tab has no worker.
 - iOS Add to Home Screen onboarding, which push and persistent storage need.
 - Cross-signing a new device by QR from an existing one (approved as next).
-- The network watch, egress and well-known fetch listed in §2.
+- Egress and well-known fetch listed in §2.
 - UI wiring: choose `worker` on mobile and `loopback-websocket` on desktop, explicitly.

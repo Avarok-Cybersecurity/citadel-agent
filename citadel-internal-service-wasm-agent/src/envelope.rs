@@ -22,6 +22,27 @@ pub enum PageToAgent {
     Handover {
         request: Box<InternalServiceRequest>,
     },
+    /// What the browser knows of a network change, which a worker cannot watch for itself:
+    /// the agent's supervisor hears it as one (citadel-internal-service supervisor hints.rs).
+    NetworkHint {
+        reason: NetworkHintReason,
+    },
+}
+
+/// Why the page thinks the network may have changed. Each is only a hint: the agent answers
+/// every one the same way, and the reason is for its log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkHintReason {
+    /// The browser's `online` event.
+    Online,
+    /// The browser's `offline` event.
+    Offline,
+    /// `navigator.connection`'s `change` event, where the browser has one.
+    ConnectionChanged,
+    /// The page became visible again: a phone may have changed networks while it was hidden
+    /// and the worker frozen, with no event delivered.
+    Shown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +111,27 @@ mod tests {
             "direct_path": {"probe_interval_ms": 2000, "probe_timeout_ms": 10000, "ack_timeout_ms": 10000}}}))
         .unwrap();
         assert!(matches!(start, PageToAgent::Start { .. }));
+    }
+
+    #[test]
+    fn a_network_hint_parses_with_each_reason() {
+        for (text, reason) in [
+            ("online", NetworkHintReason::Online),
+            ("offline", NetworkHintReason::Offline),
+            ("connection_changed", NetworkHintReason::ConnectionChanged),
+            ("shown", NetworkHintReason::Shown),
+        ] {
+            let hint: PageToAgent =
+                serde_json::from_value(json!({"kind": "network_hint", "reason": text})).unwrap();
+            assert!(
+                matches!(hint, PageToAgent::NetworkHint { reason: r } if r == reason),
+                "{text}"
+            );
+        }
+        assert!(serde_json::from_value::<PageToAgent>(
+            json!({"kind": "network_hint", "reason": "unplugged"})
+        )
+        .is_err());
     }
 
     #[test]

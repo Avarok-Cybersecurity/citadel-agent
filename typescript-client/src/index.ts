@@ -8,6 +8,8 @@ export { loadWasmModule } from './wasm-module.js';
 export { createAgentTransport } from './transport/agent-transport.js';
 export { createLoopbackTransport } from './transport/loopback-websocket.js';
 export { createWorkerTransport } from './transport/worker-agent.js';
+export { browserNetworkSignals } from './transport/network-signals.js';
+export type { NetworkHintReason, NetworkSignals, NetworkSignalSurfaces } from './transport/network-signals.js';
 export { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 export { StandbyAgent } from './transport/standby-agent.js';
 export { createInPageAgent, NoDurableAgentStoreError, IN_PAGE_STORE_LOCK_WAIT_MS } from './transport/in-page-agent.js';

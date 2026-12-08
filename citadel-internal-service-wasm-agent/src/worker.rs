@@ -9,7 +9,7 @@ use crate::port_io::WorkerPortInterface;
 use citadel_internal_service::kernel::browser_records::BrowserShelf;
 use citadel_internal_service::kernel::CitadelWorkspaceService;
 use citadel_internal_service::{
-    BrowserTransferRoot, AGENT_MESSENGER, AGENT_SUPERVISOR, SERVER_RECONNECT,
+    BrowserTransferRoot, NetworkHints, AGENT_MESSENGER, AGENT_SUPERVISOR, SERVER_RECONNECT,
 };
 use citadel_internal_service_types::{InternalServicePayload, InternalServiceRequest};
 use citadel_io::tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -57,6 +57,8 @@ fn fatal(reason: String) {
 struct Agent {
     to_kernel: UnboundedSender<Inbound>,
     to_standby: UnboundedSender<InternalServiceRequest>,
+    /// The page's network hints; the service's supervisors watch a clone.
+    hints: NetworkHints,
     awaiting_start: RefCell<
         Option<(
             UnboundedReceiver<Inbound>,
@@ -72,9 +74,13 @@ impl Agent {
         let rtc_port = take_rtc_port(&data);
         match serde_wasm_bindgen::from_value::<PageToAgent>(data) {
             Ok(PageToAgent::Start { config }) => match self.awaiting_start.borrow_mut().take() {
-                Some((from_page, handovers)) => {
-                    wasm_bindgen_futures::spawn_local(run(config, rtc_port, from_page, handovers))
-                }
+                Some((from_page, handovers)) => wasm_bindgen_futures::spawn_local(run(
+                    config,
+                    rtc_port,
+                    from_page,
+                    handovers,
+                    self.hints.clone(),
+                )),
                 None => fatal("the agent was started twice".into()),
             },
             Ok(PageToAgent::Frame { data }) => {
@@ -91,6 +97,10 @@ impl Agent {
                             .into(),
                     );
                 }
+            }
+            Ok(PageToAgent::NetworkHint { reason }) => {
+                citadel_sdk::logging::info!(target: "citadel::supervisor", "the page reports a possible network change: {reason:?}");
+                self.hints.notify();
             }
             Err(err) => fatal(format!("a message outside the envelope: {err}")),
         }
@@ -129,6 +139,7 @@ pub fn attach(early: js_sys::Array) {
     let agent = Rc::new(Agent {
         to_kernel,
         to_standby,
+        hints: NetworkHints::default(),
         awaiting_start: RefCell::new(Some((from_page, handovers))),
     });
     for data in early.iter() {
@@ -149,9 +160,10 @@ async fn run(
     rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
     handovers: UnboundedReceiver<InternalServiceRequest>,
+    hints: NetworkHints,
 ) {
     let served = LocalSet::new()
-        .run_until(serve(config, rtc_port, from_page, handovers))
+        .run_until(serve(config, rtc_port, from_page, handovers, hints))
         .await;
     let reason = match served {
         Ok(()) => "the agent's node ended".to_string(),
@@ -165,6 +177,7 @@ async fn serve(
     rtc_port: Option<MessagePort>,
     from_page: UnboundedReceiver<Inbound>,
     handovers: UnboundedReceiver<InternalServiceRequest>,
+    hints: NetworkHints,
 ) -> Result<(), String> {
     let config = config.resolve()?;
     let Some(backend) = crate::worker_role::admit(&config, handovers).await? else {
@@ -183,6 +196,8 @@ async fn serve(
         config.server_certificate,
     )
     .with_supervisor(AGENT_SUPERVISOR)
+    // A worker has no route socket: the page forwards what the browser knows instead.
+    .with_network_hints(hints)
     // Each session's device messenger: it publishes the device's mailbox key at sign-in, and
     // lists the devices of the accounts this one sends to (ILM's roster).
     .with_messenger(AGENT_MESSENGER)?;

@@ -17,6 +17,7 @@ import type {
 import { parseAgentMessage, type PageToAgent } from './agent-envelope.js';
 import { RtcPageHost } from './rtc-page-host.js';
 import type { RtcPageHostDeps } from './rtc-page-types.js';
+import type { NetworkHintReason, NetworkSignals } from './network-signals.js';
 import { AgentLeaseHeldError, AgentStoreHeldError } from './agent-errors.js';
 
 /** One live worker agent, as the frame duplex the WASM client attaches to. */
@@ -25,11 +26,18 @@ class WorkerFramePort implements AgentFramePort {
     private onClose: ((reason: string) => void) | null = null;
     private readonly held: string[] = [];
     private closedWith: string | null = null;
+    private readonly stopHints: () => void;
 
     constructor(
         private readonly worker: WorkerLike,
         private readonly rtcHost: RtcPageHost | null,
-    ) {}
+        signals: NetworkSignals,
+    ) {
+        this.stopHints = signals.subscribe((reason: NetworkHintReason): void => {
+            const hint: PageToAgent = { kind: 'network_hint', reason };
+            this.worker.postMessage(hint, []);
+        });
+    }
 
     get closed(): boolean {
         return this.closedWith !== null;
@@ -63,6 +71,7 @@ class WorkerFramePort implements AgentFramePort {
     close(reason: string): void {
         if (this.closedWith !== null) return;
         this.closedWith = reason;
+        this.stopHints();
         this.worker.terminate();
         this.rtcHost?.close();
         this.onClose?.(reason);
@@ -78,6 +87,7 @@ export class WorkerAgentTransport implements AgentTransport {
         private readonly agent: InPageAgentConfig,
         private readonly readyTimeoutMs: number,
         private readonly rtcPageHost: RtcPageHostDeps | null,
+        private readonly networkSignals: NetworkSignals,
     ) {}
 
     async connect(wasm: WasmTransportBindings): Promise<void> {
@@ -106,7 +116,7 @@ export class WorkerAgentTransport implements AgentTransport {
         const host = deps === null || bridge === null
             ? null
             : new RtcPageHost(bridge.port1, (config) => deps.createPeerConnection(config));
-        const port = new WorkerFramePort(worker, host);
+        const port = new WorkerFramePort(worker, host, this.networkSignals);
         return new Promise<WorkerFramePort>((resolve, reject) => {
             let ready = false;
             const fail = (reason: string, error?: Error) => {
@@ -177,5 +187,8 @@ export function createWorkerTransport(worker: WorkerTransportConfig): AgentTrans
             ? "agent.webrtc is 'page_host', so the transport needs an rtcPageHost"
             : "agent.webrtc is 'none', so rtcPageHost must be null");
     }
-    return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs, worker.rtcPageHost);
+    if (typeof worker.networkSignals?.subscribe !== 'function') {
+        throw new Error('worker transport needs networkSignals: the agent in a worker cannot watch the network itself');
+    }
+    return new WorkerAgentTransport(worker.createWorker, worker.agent, worker.readyTimeoutMs, worker.rtcPageHost, worker.networkSignals);
 }

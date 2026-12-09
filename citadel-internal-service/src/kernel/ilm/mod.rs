@@ -86,12 +86,14 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     /// The device this agent is of account `cid`: its certificate's, or the first device.
     fn own_device(&self, cid: u64) -> DeviceId;
     /// As account `cid`, deposit `body` for every verified device of account `to` other than
-    /// this one: `cid` itself for its other devices, or a member it wakes (wake.rs).
+    /// this one: `cid` itself for its other devices, or a member it wakes (wake.rs). Sent until
+    /// acknowledged, or with `ttl_ms` until then at most.
     fn mailbox_deposit(
         &self,
         cid: u64,
         to: u64,
         body: Vec<u8>,
+        ttl_ms: Option<u64>,
     ) -> BoxFuture<'static, Result<(), String>>;
     /// What the mailbox holds for this device of `cid`, not yet committed.
     fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>>;

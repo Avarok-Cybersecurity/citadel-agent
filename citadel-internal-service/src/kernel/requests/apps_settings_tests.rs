@@ -113,6 +113,7 @@ impl HostIo for Buckets {
         _: u64,
         _: u64,
         _: Vec<u8>,
+        _: Option<u64>,
     ) -> BoxFuture<'static, Result<(), String>> {
         panic!("the grant's store deposits nothing")
     }

@@ -2,12 +2,13 @@
 //! reach it in order, taking what the server forwards while it waits, and ticking (retries,
 //! expiry, owed acks) on the binary's interval. Nothing here is Send: it runs where it started.
 
+use super::absorb::{absorb, commit_kept};
 use super::session::SessionMessenger;
 use super::split::{Reader, Split};
 use super::wire::{committed, failure, kept_through, sent, state, taken};
 use citadel_internal_service_types::{InternalServiceResponse, MailboxPosition, MailboxRefusal};
 use citadel_multipath::inbox::Received;
-use citadel_multipath::messenger::{Inbound, SendError, SendOpts};
+use citadel_multipath::messenger::{SendError, SendOpts};
 use citadel_multipath::{Cid, DeviceId, FrameLink, PathId, Seq, Ttl};
 use citadel_sdk::prelude::Ratchet;
 use futures::channel::{mpsc, oneshot};
@@ -172,35 +173,6 @@ async fn answer<R: Ratchet>(
         },
         Op::State => state(cid, request_id, messenger.device(), messenger.pending()),
     }
-}
-
-/// Hands what the messenger produced to its readers, and lets the wakes among it go at once: a
-/// wake says nothing (kernel/ilm/wake.rs), and its sender holds it until this device acks it.
-async fn absorb<R: Ratchet>(
-    cid: u64,
-    messenger: &mut SessionMessenger<R>,
-    arrived: &mut Split,
-    more: Inbound,
-) {
-    arrived.absorb(more);
-    let wakes = arrived.keep_wakes();
-    if let Err(err) = commit_kept(messenger, &wakes).await {
-        citadel_sdk::logging::warn!(target: "citadel", "[Mailbox] {cid}: a wake was not let go: {err}");
-    }
-}
-
-/// Commits what both readers kept (split.rs); nothing to commit is no request.
-async fn commit_kept<R: Ratchet>(
-    messenger: &mut SessionMessenger<R>,
-    commit: &[Received],
-) -> Result<(), String> {
-    if commit.is_empty() {
-        return Ok(());
-    }
-    messenger
-        .commit(commit)
-        .await
-        .map_err(|err| format!("{err:?}"))
 }
 
 /// A session whose messenger could not open answers what it was asked with why.

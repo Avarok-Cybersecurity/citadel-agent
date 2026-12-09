@@ -7,13 +7,16 @@ use citadel_user::device_cert::DeviceId;
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 
+/// A deposit for another account: the member, the body, and its TTL.
+pub(super) type ForOthers = (u64, Vec<u8>, Option<u64>);
+
 #[derive(Default)]
 pub(super) struct FakeMailbox {
     boxes: Mutex<BTreeMap<DeviceId, Vec<MailboxCopy>>>,
     seq: Mutex<u64>,
     peers: Mutex<BTreeMap<u64, Vec<DeviceId>>>,
     /// What the account deposited for other accounts' devices (wake.rs), by account.
-    pub(super) for_others: Mutex<Vec<(u64, Vec<u8>)>>,
+    pub(super) for_others: Mutex<Vec<ForOthers>>,
 }
 
 impl FakeMailbox {
@@ -71,11 +74,22 @@ impl FakeMailbox {
     }
 
     /// Account `cid`'s deposit for account `to`: its own other devices', or another account's.
-    pub(super) fn deposit_for(&self, cid: u64, to: u64, from: DeviceId, body: Vec<u8>) {
+    pub(super) fn deposit_for(
+        &self,
+        cid: u64,
+        to: u64,
+        from: DeviceId,
+        body: Vec<u8>,
+        ttl_ms: Option<u64>,
+    ) {
         if to == cid {
+            assert_eq!(
+                ttl_ms, None,
+                "a copy for this account's devices is sent until acked"
+            );
             self.deposit(cid, from, body);
         } else {
-            self.for_others.lock().push((to, body));
+            self.for_others.lock().push((to, body, ttl_ms));
         }
     }
 

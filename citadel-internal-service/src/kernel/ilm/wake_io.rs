@@ -4,7 +4,7 @@
 
 use super::acks::chat_ids;
 use super::channel::AgentChannel;
-use super::wake::{Unacked, WakePort, WAKE_BODY};
+use super::wake::{Unacked, WakePort, WAKE_BODY, WAKE_TTL_MS};
 use super::HostIo;
 use async_trait::async_trait;
 use citadel_internal_service_connector::messenger::backend::CitadelWorkspaceBackend;
@@ -53,7 +53,7 @@ impl WakePort for AgentWakePort {
 
     async fn wake(&self, member: u64) -> Result<(), String> {
         self.io
-            .mailbox_deposit(self.cid, member, WAKE_BODY.to_vec())
+            .mailbox_deposit(self.cid, member, WAKE_BODY.to_vec(), Some(WAKE_TTL_MS))
             .await
     }
 

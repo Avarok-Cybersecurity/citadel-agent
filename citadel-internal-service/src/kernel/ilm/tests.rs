@@ -122,8 +122,9 @@ impl HostIo for FakeAgent {
         cid: u64,
         to: u64,
         body: Vec<u8>,
+        ttl_ms: Option<u64>,
     ) -> BoxFuture<'static, Result<(), String>> {
-        self.mailbox.deposit_for(cid, to, self.device, body);
+        self.mailbox.deposit_for(cid, to, self.device, body, ttl_ms);
         Box::pin(async { Ok(()) })
     }
 

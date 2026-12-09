@@ -7,6 +7,7 @@
 //! as long as that session's sign-in (`Connection::instance`); a session signed in again gets a
 //! new one, which resumes the durable outbox.
 
+mod absorb;
 mod accounts;
 mod policy;
 mod serve;

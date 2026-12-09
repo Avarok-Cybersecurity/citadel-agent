@@ -124,9 +124,10 @@ where
         cid: u64,
         to: u64,
         body: Vec<u8>,
+        ttl_ms: Option<u64>,
     ) -> BoxFuture<'static, Result<(), String>> {
         let this = self.clone();
-        Box::pin(async move { this.mailbox_deposit(cid, to, body).await })
+        Box::pin(async move { this.mailbox_deposit(cid, to, body, ttl_ms).await })
     }
 
     fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {

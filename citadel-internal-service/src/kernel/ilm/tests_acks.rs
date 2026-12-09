@@ -77,7 +77,7 @@ async fn a_send_past_the_cap_is_refused_with_a_reason_a_person_can_read() {
 /// Control: drop the chat filter in `wake_io::unacked_messages` → the raw frame is reported too.
 #[tokio::test]
 async fn what_waits_unacknowledged_is_the_chat_message_and_its_wake_goes_to_the_member() {
-    use super::wake::{WakePort, WAKE_BODY};
+    use super::wake::{WakePort, WAKE_BODY, WAKE_TTL_MS};
     let (alice, mut bob) = pair();
     let (a, _b) = (host(&alice).await, host(&bob).await);
     let reachable_bob = std::mem::take(&mut *alice.io.peer_registry.lock());
@@ -93,7 +93,9 @@ async fn what_waits_unacknowledged_is_the_chat_message_and_its_wake_goes_to_the_
 
     port.wake(BOB).await.expect("deposited");
     let deposits = alice.io.mailbox.for_others.lock().clone();
-    assert_eq!(deposits, [(BOB, WAKE_BODY.to_vec())]);
+    // Control: deposit the wake with no TTL (wake_io.rs) -> it is sent until acknowledged, and a
+    // server that drops it unread is handed it again: a reminder push a day.
+    assert_eq!(deposits, [(BOB, WAKE_BODY.to_vec(), Some(WAKE_TTL_MS))]);
 
     *alice.io.peer_registry.lock() = reachable_bob;
     let _ = next(&mut bob.delivered).await;

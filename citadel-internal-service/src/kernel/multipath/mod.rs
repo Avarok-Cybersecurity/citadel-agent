@@ -32,6 +32,8 @@ mod server_path_messenger_tests;
 mod server_path_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wake_expiry_tests;
 
 pub use admission::serve_revocations;
 pub(crate) use c2s_demux::{ServerFrameRoutes, SessionLinkStatus, SERVER_FRAMES_HELD};

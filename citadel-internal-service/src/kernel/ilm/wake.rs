@@ -6,7 +6,9 @@
 //! back; the message itself still arrives over ILM, which keeps retrying until a link reaches it.
 //!
 //! One wake per batch: a member is woken again only after everything that was waiting when it was
-//! woken has been acknowledged, and a newer message has then waited as long. No reminders.
+//! woken has been acknowledged, and a newer message has then waited as long. No reminders: a wake
+//! nobody takes within [`WAKE_TTL_MS`] expires in the sender's outbox, which then sends only its
+//! tombstone, and a tombstone wakes no one (citadel-multipath server `store_for`).
 //!
 //! The decision is pure ([`WakeBatches`]); what is waiting, the clock and the deposit are a
 //! [`WakePort`] (wake_io.rs is the agent's).
@@ -26,6 +28,12 @@ pub(crate) const UNACKED_BEFORE_WAKE: Duration = Duration::from_secs(15);
 /// How often the waiting messages are looked at. Bounds how late past [`UNACKED_BEFORE_WAKE`] a
 /// wake goes out; each look is one read of the account's outbound queue.
 pub(crate) const WAKE_CHECK_EVERY: Duration = Duration::from_secs(5);
+
+/// How long a wake is worth delivering: as long as the push it rides (tenant-worker
+/// `WEB_PUSH_TTL_SECONDS`, a day), and no longer than a server keeps a deposit (`[mailbox]
+/// max_ttl_ms`, a day in kernel.toml and the tenant's config). A server that kept it less would
+/// drop it first, and the outbox, still holding it, would deposit it again: a second push.
+pub(crate) const WAKE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The body of a wake: it says nothing, and every device that takes one lets it go at once
 /// (multipath/live/split.rs). Never an ILM frame (own_mailbox.rs `MAGIC` differs).

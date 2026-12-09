@@ -100,6 +100,8 @@ pub(crate) mod session_wait;
 pub(crate) mod sign_in;
 pub(crate) mod staged_uploads;
 pub(crate) mod store_keys;
+#[cfg(feature = "test-seams")]
+pub mod test_seams;
 pub(crate) mod tick_updater;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates;
@@ -218,6 +220,8 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     pub(crate) mailbox_keys: Arc<std::sync::OnceLock<Arc<mailbox_keys::MailboxKeys>>>,
     /// The device pairings under way (kernel/pairing).
     pub(crate) pairings: Arc<pairing::pending::Pairings>,
+    #[cfg(feature = "test-seams")]
+    pub(crate) seams: test_seams::Seams,
     io: Arc<RwLock<Option<T>>>,
 }
 
@@ -264,6 +268,8 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             p2p_kex_standings: self.p2p_kex_standings.clone(),
             mailbox_keys: self.mailbox_keys.clone(),
             pairings: self.pairings.clone(),
+            #[cfg(feature = "test-seams")]
+            seams: self.seams.clone(),
             io: self.io.clone(),
         }
     }
@@ -327,6 +333,8 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             p2p_kex_standings: Default::default(),
             mailbox_keys: Default::default(),
             pairings: Default::default(),
+            #[cfg(feature = "test-seams")]
+            seams: Default::default(),
             io: Arc::new(RwLock::new(Some(io))),
         }
     }

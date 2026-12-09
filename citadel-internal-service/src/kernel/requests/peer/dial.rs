@@ -132,6 +132,8 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
     match client_to_server_remote.find_target(cid, peer_cid).await {
         Ok(symmetric_identifier_handle_ref) => {
             info!(target: "citadel", "[PeerConnect] find_target succeeded, calling connect_to_peer_custom...");
+            #[cfg(feature = "test-seams")]
+            this.seams.before_dial_post(this, cid, peer_cid).await;
 
             // Before connecting: the peer's own PeerConnect / PeerConnectAccept supplies the
             // other half.

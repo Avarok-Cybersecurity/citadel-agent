@@ -17,6 +17,10 @@ on:
   # gate goes red on a deliberately broken change without opening anything that could be merged.
   push:
     branches: [master, 'ci-proof/**']
+  # The merge queue's run of the commit master will become. It reports `All checks`, which the
+  # queue waits on; base_ref is empty there, so the base-relative gates fall back to HEAD^1 and
+  # origin/master, which is the queue's base.
+  merge_group:
 
 concurrency:
   group: ${{ github.head_ref || github.run_id }}

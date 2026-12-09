@@ -2,6 +2,7 @@
 // production WorkerAgentTransport. The driver (run.mjs) calls window.e2e.* to act.
 import initClient, * as client from './client-pkg/citadel_internal_service_wasm_client.js';
 import { createAgentTransport } from './transport/agent-transport.js';
+import { browserNetworkSignals } from './transport/network-signals.js';
 import { AgentLeaseHeldError, AgentStoreHeldError } from './transport/agent-errors.js';
 import { StandbyAgent } from './transport/standby-agent.js';
 import { handOverToInstalledAgent, mirrorInstalledAgent, exportAccountRecords, writerLease } from './transport/handover.js';
@@ -70,8 +71,10 @@ function pathOf(message) {
 const rtcPageHostFor = (agent) => (agent.webrtc === 'page_host'
     ? { createPeerConnection: (config) => countChannels(new RTCPeerConnection(config)), createMessageChannel: () => new MessageChannel() }
     : null);
+// What a phone's page forwards: the browser's own network signals, as the app wires them.
+const networkSignals = browserNetworkSignals({ window, document, connection: navigator.connection });
 const activeTransport = (agent, readyTimeoutMs) =>
-    createAgentTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs, rtcPageHost: rtcPageHostFor(agent) });
+    createAgentTransport({ kind: 'worker', createWorker: worker, agent, readyTimeoutMs, rtcPageHost: rtcPageHostFor(agent), networkSignals });
 
 window.e2e = {
     async start(agent, readyTimeoutMs) {

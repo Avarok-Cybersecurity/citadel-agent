@@ -14,6 +14,8 @@ mod registry;
 mod shell;
 mod shell_effects;
 #[cfg(test)]
+mod shell_hint_tests;
+#[cfg(test)]
 mod shell_rig;
 #[cfg(test)]
 mod shell_rig_clock;
@@ -29,6 +31,7 @@ mod watch_restarts;
 #[cfg(test)]
 mod watch_restarts_tests;
 
+pub use adapters::NetworkHints;
 pub use policy::{Backoff, SupervisorPolicy, AGENT_SUPERVISOR};
 pub(crate) use registry::Supervisors;
 pub(crate) use shell::Signal;

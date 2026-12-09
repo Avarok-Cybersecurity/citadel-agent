@@ -4,11 +4,14 @@ mod clock;
 mod dialer;
 #[cfg(test)]
 mod dialer_tests;
+mod hints;
 #[cfg(not(target_arch = "wasm32"))]
 mod network;
 mod paths;
 mod reporter;
 mod server_link;
+
+pub use hints::NetworkHints;
 
 use super::ports::{Backlog, NetworkWatchSource};
 use super::shell::{Ports, Signal};
@@ -23,20 +26,29 @@ use futures::FutureExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The host's hints when it forwards them (the in-page agent: `with_network_hints`), else the
+/// platform's own watch.
+fn network_source(hints: Option<&NetworkHints>) -> Arc<dyn NetworkWatchSource> {
+    match hints {
+        Some(hints) => Arc::new(hints.clone()),
+        None => platform_network_source(),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-fn network_source() -> Arc<dyn NetworkWatchSource> {
+fn platform_network_source() -> Arc<dyn NetworkWatchSource> {
     Arc::new(network::IfWatchSource)
 }
 
-/// A worker has no route socket. The browser's `online` event is the in-page agent's
-/// equivalent; until the worker host forwards it (docs/IN-PAGE-AGENT.md), every open is
-/// refused, and the supervisor runs as it does natively when the OS watch cannot start.
+/// A worker has no route socket, so with no hints from its page every open is refused, and the
+/// supervisor runs as it does natively when the OS watch cannot start: retrying the watch, with
+/// changes noticed only by its periodic probe.
 #[cfg(target_arch = "wasm32")]
-fn network_source() -> Arc<dyn NetworkWatchSource> {
+fn platform_network_source() -> Arc<dyn NetworkWatchSource> {
     struct NoWatchSource;
     impl NetworkWatchSource for NoWatchSource {
         fn open(&self) -> Result<Box<dyn super::ports::NetworkWatch>, String> {
-            Err("the in-page agent has no network watch yet".into())
+            Err("this worker's page forwards no network hints".into())
         }
     }
     Arc::new(NoWatchSource)
@@ -87,7 +99,7 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
                     this: self.clone(),
                     cid,
                 }),
-                network: network_source(),
+                network: network_source(self.network_hints.as_ref()),
             },
         );
         if started {

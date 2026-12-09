@@ -157,6 +157,9 @@ pub struct CitadelWorkspaceService<T, R: Ratchet> {
     /// is a service that does not supervise, and so does not declare `supervises_p2p`.
     pub(crate) supervisor: Option<supervisor::SupervisorPolicy>,
     pub(crate) supervisors: Arc<supervisor::Supervisors>,
+    /// The host's word that the network may have changed, for a host with no OS watch
+    /// (`with_network_hints`); `None` watches the OS.
+    pub(crate) network_hints: Option<supervisor::NetworkHints>,
     /// Each live peer connection's path cell (kernel/peer_paths).
     pub(crate) peer_paths: Arc<peer_paths::PeerPaths>,
     /// The single writer of hosted accounts' conversations (kernel/conversations).
@@ -235,6 +238,7 @@ impl<T, R: Ratchet> Clone for CitadelWorkspaceService<T, R> {
             ilm_hosts: self.ilm_hosts.clone(),
             supervisor: self.supervisor,
             supervisors: self.supervisors.clone(),
+            network_hints: self.network_hints.clone(),
             peer_paths: self.peer_paths.clone(),
             conversations: self.conversations.clone(),
             client_capabilities: self.client_capabilities.clone(),
@@ -297,6 +301,7 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
             ilm_hosts: Arc::new(ilm::IlmRegistry::new(ilm::AGENT_PACING)),
             supervisor: None,
             supervisors: Default::default(),
+            network_hints: None,
             peer_paths: Default::default(),
             conversations: Default::default(),
             client_capabilities: Default::default(),
@@ -330,6 +335,13 @@ impl<T: IOInterface, R: Ratchet> CitadelWorkspaceService<T, R> {
     /// binary states its policy; a service that never calls this supervises nothing.
     pub fn with_supervisor(mut self, policy: supervisor::SupervisorPolicy) -> Self {
         self.supervisor = Some(policy);
+        self
+    }
+
+    /// Learn of network changes from `hints` instead of the OS: the in-page agent's worker has
+    /// no route socket, and its page forwards what the browser knows (supervisor/adapters/hints.rs).
+    pub fn with_network_hints(mut self, hints: supervisor::NetworkHints) -> Self {
+        self.network_hints = Some(hints);
         self
     }
 

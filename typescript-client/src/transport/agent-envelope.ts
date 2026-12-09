@@ -6,13 +6,16 @@
 import type { InPageAgentConfig } from './agent-transport.js';
 import type { InternalServiceRequest } from '../types/InternalServiceRequest.js';
 import type { InternalServiceResponse } from '../types/InternalServiceResponse.js';
+import type { NetworkHintReason } from './network-signals.js';
 
 export type PageToAgent =
     /** `rtc_port` (a transferred MessagePort) exactly when `config.webrtc` is `page_host`. */
     | { kind: 'start'; config: InPageAgentConfig; rtc_port?: unknown }
     | { kind: 'frame'; data: string }
     /** To a standby only: one handover request as a structured-cloned object (BigInt, Uint8Array). */
-    | { kind: 'handover'; request: InternalServiceRequest };
+    | { kind: 'handover'; request: InternalServiceRequest }
+    /** What the browser knows of a network change, which the worker cannot watch for itself. */
+    | { kind: 'network_hint'; reason: NetworkHintReason };
 
 export type AgentToPage =
     | { kind: 'ready' }

@@ -3,7 +3,9 @@
 
 use super::core::Core;
 use super::policy::{Backoff, SupervisorPolicy};
-use super::ports::{Backlog, PathError, Paths, PeerDialer, Reporter, ServerLink};
+use super::ports::{
+    Backlog, NetworkWatchSource, PathError, Paths, PeerDialer, Reporter, ServerLink,
+};
 use super::shell::{run, Ports, Signal};
 pub(super) use super::shell_rig_clock::ManualClock;
 use super::shell_rig_watch::{FakeWatches, WatchEvent};
@@ -142,6 +144,14 @@ pub(super) struct Rig {
 }
 
 pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
+    rig_watching(policy, None)
+}
+
+/// The rig with `source` as its network watch instead of the fakes (`change` then drives nothing).
+pub(super) fn rig_watching(
+    policy: SupervisorPolicy,
+    source: Option<Arc<dyn NetworkWatchSource>>,
+) -> Rig {
     let (log, calls) = mpsc::unbounded_channel();
     let (watches, network) = FakeWatches::new(log.clone());
     let doubles = Arc::new(Doubles {
@@ -161,7 +171,7 @@ pub(super) fn rig(policy: SupervisorPolicy) -> Rig {
         paths: doubles.clone(),
         backlog: doubles.clone(),
         reporter: doubles.clone(),
-        network: watches.clone(),
+        network: source.unwrap_or_else(|| watches.clone()),
     };
     let task = crate::rt::spawn(run(Core::new(policy, 1), policy, ports, signals_rx));
     Rig {

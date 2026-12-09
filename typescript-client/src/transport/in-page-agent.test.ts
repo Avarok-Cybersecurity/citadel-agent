@@ -34,6 +34,7 @@ function settings(over: Partial<InPageAgentSettings> = {}): InPageAgentSettings 
         readyTimeoutMs: 30_000,
         leaseTtlMs: 15_000,
         rtcPageHost: null,
+        networkSignals: { subscribe: () => () => undefined },
         directPathPolicy: DIRECT_PATH,
         browser: { storage: writableOpfs, indexedDb: { open: () => ({}) } },
         ...over,

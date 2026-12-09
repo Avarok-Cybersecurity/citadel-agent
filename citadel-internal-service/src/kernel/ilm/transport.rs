@@ -59,7 +59,7 @@ impl AgentTransport {
             about: peer_cid.filter(|account| *account != self.cid),
             frame: message,
         });
-        self.io.mailbox_deposit(self.cid, body).await
+        self.io.mailbox_deposit(self.cid, self.cid, body).await
     }
 }
 

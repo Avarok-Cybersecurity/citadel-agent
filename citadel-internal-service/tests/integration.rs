@@ -72,6 +72,7 @@ mod a_group_invite_waits_for_a_closed_tab;
 mod a_group_passes_on_and_holds_mail;
 mod a_handed_over_account_is_sealed_again_here;
 mod a_key_protected_session_resumes_after_its_server_restarts;
+mod a_member_who_stops_acknowledging_is_woken_once;
 mod a_members_app_grant_is_their_own;
 mod a_peer_disconnect_reaches_both_sessions;
 mod a_peer_the_agent_dials_can_carry_a_call;

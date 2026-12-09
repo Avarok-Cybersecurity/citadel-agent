@@ -12,6 +12,8 @@ pub(super) struct FakeMailbox {
     boxes: Mutex<BTreeMap<DeviceId, Vec<MailboxCopy>>>,
     seq: Mutex<u64>,
     peers: Mutex<BTreeMap<u64, Vec<DeviceId>>>,
+    /// What the account deposited for other accounts' devices (wake.rs), by account.
+    pub(super) for_others: Mutex<Vec<(u64, Vec<u8>)>>,
 }
 
 impl FakeMailbox {
@@ -65,6 +67,15 @@ impl FakeMailbox {
                     body: body.clone(),
                 });
             }
+        }
+    }
+
+    /// Account `cid`'s deposit for account `to`: its own other devices', or another account's.
+    pub(super) fn deposit_for(&self, cid: u64, to: u64, from: DeviceId, body: Vec<u8>) {
+        if to == cid {
+            self.deposit(cid, from, body);
+        } else {
+            self.for_others.lock().push((to, body));
         }
     }
 

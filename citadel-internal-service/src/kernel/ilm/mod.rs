@@ -33,6 +33,8 @@ mod registry;
 mod roster;
 mod roster_io;
 mod transport;
+pub(crate) mod wake;
+mod wake_io;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +42,7 @@ mod tests;
 pub(crate) use backlog::{held_chat_ids, pending_by_peer};
 pub(crate) use own_mailbox::{is_frame as is_ilm_frame, MailboxCopy};
 pub(crate) use registry::{IlmRegistry, AGENT_PACING};
+pub(crate) use wake::is_wake_body;
 
 use citadel_internal_service_types::{
     InternalServiceRequest, InternalServiceResponse, MessageNotification,
@@ -82,8 +85,14 @@ pub(crate) trait HostIo: Send + Sync + 'static {
     fn revoked_devices(&self, cid: u64, of: u64) -> Vec<DeviceId>;
     /// The device this agent is of account `cid`: its certificate's, or the first device.
     fn own_device(&self, cid: u64) -> DeviceId;
-    /// Deposit `body` for every other device of account `cid` (its device mailbox).
-    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>>;
+    /// As account `cid`, deposit `body` for every verified device of account `to` other than
+    /// this one: `cid` itself for its other devices, or a member it wakes (wake.rs).
+    fn mailbox_deposit(
+        &self,
+        cid: u64,
+        to: u64,
+        body: Vec<u8>,
+    ) -> BoxFuture<'static, Result<(), String>>;
     /// What the mailbox holds for this device of `cid`, not yet committed.
     fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>>;
     /// Keep each sender's items through the seq given: the mailbox lets them go.

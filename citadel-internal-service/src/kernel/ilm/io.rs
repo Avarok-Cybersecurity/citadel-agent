@@ -119,9 +119,14 @@ where
         CitadelWorkspaceService::own_device(self, cid)
     }
 
-    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+    fn mailbox_deposit(
+        &self,
+        cid: u64,
+        to: u64,
+        body: Vec<u8>,
+    ) -> BoxFuture<'static, Result<(), String>> {
         let this = self.clone();
-        Box::pin(async move { this.mailbox_deposit(cid, body).await })
+        Box::pin(async move { this.mailbox_deposit(cid, to, body).await })
     }
 
     fn mailbox_take(&self, cid: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {

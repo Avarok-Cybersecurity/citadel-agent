@@ -7,7 +7,7 @@ use super::split::{Reader, Split};
 use super::wire::{committed, failure, kept_through, sent, state, taken};
 use citadel_internal_service_types::{InternalServiceResponse, MailboxPosition, MailboxRefusal};
 use citadel_multipath::inbox::Received;
-use citadel_multipath::messenger::{SendError, SendOpts};
+use citadel_multipath::messenger::{Inbound, SendError, SendOpts};
 use citadel_multipath::{Cid, DeviceId, FrameLink, PathId, Seq, Ttl};
 use citadel_sdk::prelude::Ratchet;
 use futures::channel::{mpsc, oneshot};
@@ -65,6 +65,13 @@ pub(crate) async fn serve<R: Ratchet>(
 ) {
     // What arrived and is not yet handed up or committed, by reader.
     let mut arrived = Split::default();
+    // What waited while this device was away, a wake above all: it is why the device is back.
+    match messenger.fetch_mailbox().await {
+        Ok(waiting) => absorb(cid, &mut messenger, &mut arrived, waiting).await,
+        Err(err) => {
+            citadel_sdk::logging::info!(target: "citadel", "[Mailbox] {cid}: the mailbox was not read at open: {err:?}")
+        }
+    }
     let mut ticks = crate::rt::time::interval(tick);
     loop {
         let event = tokio::select! {
@@ -94,7 +101,7 @@ pub(crate) async fn serve<R: Ratchet>(
             Event::Command(Some(Command::IlmTake { reply })) => {
                 let taken = match messenger.fetch_mailbox().await {
                     Ok(more) => {
-                        arrived.absorb(more);
+                        absorb(cid, &mut messenger, &mut arrived, more).await;
                         Ok(arrived.take_ilm())
                     }
                     Err(err) => Err(format!("{err:?}")),
@@ -106,7 +113,7 @@ pub(crate) async fn serve<R: Ratchet>(
                 let _gone = reply.send(commit_kept(&mut messenger, &commit).await);
             }
             Event::Frame(Ok(frame)) => match messenger.on_frame(PathId::Server, frame).await {
-                Ok(inbound) => arrived.absorb(inbound),
+                Ok(inbound) => absorb(cid, &mut messenger, &mut arrived, inbound).await,
                 Err(err) => {
                     citadel_sdk::logging::warn!(target: "citadel", "[Mailbox] {cid}: a forwarded frame was refused: {err:?}")
                 }
@@ -147,7 +154,7 @@ async fn answer<R: Ratchet>(
         }
         Op::Take => match messenger.fetch_mailbox().await {
             Ok(more) => {
-                arrived.absorb(more);
+                absorb(cid, messenger, arrived, more).await;
                 taken(cid, request_id, arrived.take_windows())
             }
             Err(err) => failure(cid, request_id, MailboxRefusal::Io, format!("{err:?}")),
@@ -164,6 +171,21 @@ async fn answer<R: Ratchet>(
             }
         },
         Op::State => state(cid, request_id, messenger.device(), messenger.pending()),
+    }
+}
+
+/// Hands what the messenger produced to its readers, and lets the wakes among it go at once: a
+/// wake says nothing (kernel/ilm/wake.rs), and its sender holds it until this device acks it.
+async fn absorb<R: Ratchet>(
+    cid: u64,
+    messenger: &mut SessionMessenger<R>,
+    arrived: &mut Split,
+    more: Inbound,
+) {
+    arrived.absorb(more);
+    let wakes = arrived.keep_wakes();
+    if let Err(err) = commit_kept(messenger, &wakes).await {
+        citadel_sdk::logging::warn!(target: "citadel", "[Mailbox] {cid}: a wake was not let go: {err}");
     }
 }
 

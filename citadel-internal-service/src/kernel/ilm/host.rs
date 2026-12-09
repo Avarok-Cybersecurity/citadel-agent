@@ -80,6 +80,13 @@ impl IlmHost {
             rosters.clone(),
             inbound.clone(),
         )));
+        let ilm_gone = inbound.clone();
+        drop(crate::rt::spawn(super::wake::run(
+            Box::new(super::wake_io::AgentWakePort::new(cid, io.clone())),
+            super::wake::WAKE_CHECK_EVERY,
+            super::wake::UNACKED_BEFORE_WAKE,
+            move || ilm_gone.is_closed(),
+        )));
         Ok(Self {
             cid,
             local,

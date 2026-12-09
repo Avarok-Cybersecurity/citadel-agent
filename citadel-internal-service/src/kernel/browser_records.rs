@@ -10,7 +10,9 @@ use crate::kernel::kept_sessions::SessionShelf;
 use crate::kernel::p2p_kex::PeerKeyStore;
 use crate::kernel::revfs_seed::RevfsVaultStore;
 use async_trait::async_trait;
+#[cfg(target_arch = "wasm32")]
 use citadel_sdk::prelude::BackendType;
+#[cfg(target_arch = "wasm32")]
 use citadel_user::backend::browser::{IdbFileIO, OpfsFileIO};
 use citadel_user::backend::file_io::FileIO;
 use std::sync::Arc;
@@ -25,18 +27,24 @@ pub struct BrowserRecords {
 
 impl BrowserRecords {
     /// Beside `backend`'s accounts; refused for a backend that is not a browser store.
+    #[cfg(target_arch = "wasm32")]
     pub fn beside(backend: &BackendType) -> Result<Self, String> {
         match backend {
-            BackendType::Opfs(dir) => Ok(Self {
-                io: Arc::new(OpfsFileIO::new()),
-                dir: format!("{}/agent", dir.trim_end_matches('/')),
-            }),
-            BackendType::IndexedDb(name) => Ok(Self {
-                io: Arc::new(IdbFileIO::new(name.clone())),
-                dir: "agent".to_string(),
-            }),
+            BackendType::Opfs(dir) => Ok(Self::in_store(
+                Arc::new(OpfsFileIO::new()),
+                format!("{}/agent", dir.trim_end_matches('/')),
+            )),
+            BackendType::IndexedDb(name) => Ok(Self::in_store(
+                Arc::new(IdbFileIO::new(name.clone())),
+                "agent".to_string(),
+            )),
             _ => Err("the agent's records are kept beside a browser store only".into()),
         }
+    }
+
+    /// The directory `dir` of the store `io` reads and writes.
+    pub(crate) fn in_store(io: Arc<dyn FileIO>, dir: String) -> Self {
+        Self { io, dir }
     }
 
     pub fn record(&self, name: &str) -> BrowserRecord {
@@ -70,11 +78,21 @@ impl BrowserRecords {
             return Ok(None);
         }
         let path = self.path(name);
-        self.io
+        let bytes = self
+            .io
             .read_file(&path)
             .await
-            .map(Some)
-            .map_err(|e| e.into_string())
+            .map_err(|e| e.into_string())?;
+        // OPFS lists a file from the moment a write opens it, empty until that write's close()
+        // swaps the contents in: a first write ended by a reload or a closed tab leaves a
+        // zero-length file. No record commits as zero bytes save an empty mailbox key book, which
+        // reads the same as none. So an empty file is a write that never landed, and reads as
+        // none, as native's never-renamed temp file does (private_file.rs).
+        if bytes.is_empty() {
+            citadel_sdk::logging::warn!(target: "citadel", "[agent records] {path} is empty: a write that never committed, read as no record");
+            return Ok(None);
+        }
+        Ok(Some(bytes))
     }
 
     async fn save(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -160,12 +178,17 @@ const SESSION_SUFFIX: &str = ".session";
 pub struct BrowserShelf(BrowserRecords);
 
 impl BrowserShelf {
+    #[cfg(target_arch = "wasm32")]
     pub fn beside(backend: &BackendType) -> Result<Self, String> {
-        let agent = BrowserRecords::beside(backend)?;
-        Ok(Self(BrowserRecords {
+        Ok(Self::within(BrowserRecords::beside(backend)?))
+    }
+
+    /// `sessions/` in the agent's directory `agent`.
+    pub(crate) fn within(agent: BrowserRecords) -> Self {
+        Self(BrowserRecords {
             io: agent.io,
             dir: format!("{}/sessions", agent.dir),
-        }))
+        })
     }
 }
 

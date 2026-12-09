@@ -144,3 +144,7 @@ impl HandoverSide {
 #[cfg(test)]
 #[path = "side_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "first_write_cut_short_tests.rs"]
+mod first_write_cut_short_tests;

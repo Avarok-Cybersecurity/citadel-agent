@@ -76,7 +76,7 @@ pub mod supervisor;
 use reconnect::policy::ReconnectPolicy;
 pub(crate) mod account_server;
 pub(crate) mod attach_tokens;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub mod browser_records;
 mod hosted_records;
 pub mod mailbox_keys;

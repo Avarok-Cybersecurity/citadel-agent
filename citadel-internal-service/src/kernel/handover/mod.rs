@@ -18,7 +18,7 @@ mod standby;
 
 use citadel_internal_service_types::HandoverRefusal;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use manifest_store::ManifestStore;
 pub(crate) use respond::respond;
 pub use standby::{ClaimRefused, Standby};

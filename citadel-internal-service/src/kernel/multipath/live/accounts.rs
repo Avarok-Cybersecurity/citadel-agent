@@ -61,15 +61,23 @@ impl<T: IOInterface + Sync, R: Ratchet> CitadelWorkspaceService<T, R> {
         }
     }
 
-    /// Deposits `body` for every other device of account `cid`.
-    pub(crate) async fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> Result<(), String> {
+    /// As account `cid`, deposits `body` for every verified device of account `to` but this one.
+    /// With no `ttl_ms` it is sent until acknowledged, the server holding each deposit as long
+    /// as it holds anything (`[mailbox] max_ttl_ms`); with one, it expires unread after that.
+    pub(crate) async fn mailbox_deposit(
+        &self,
+        cid: u64,
+        to: u64,
+        body: Vec<u8>,
+        ttl_ms: Option<u64>,
+    ) -> Result<(), String> {
         let request_id = Uuid::new_v4();
         let request = InternalServiceRequest::MailboxSend {
             request_id,
             cid,
-            to: vec![cid],
+            to: vec![to],
             body,
-            ttl_ms: None,
+            ttl_ms,
         };
         match self.ask_mailbox(request).await? {
             InternalServiceResponse::MailboxSent(_) => Ok(()),

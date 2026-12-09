@@ -71,3 +71,40 @@ async fn a_send_past_the_cap_is_refused_with_a_reason_a_person_can_read() {
         .await;
     assert_eq!(refused, Err(PEER_BACKLOG.to_string()));
 }
+
+/// The agent's wake port over a real ILM: a chat message Bob never acknowledges is what it
+/// reports waiting, nothing else is, and a wake is deposited for Bob's account, not Alice's.
+/// Control: drop the chat filter in `wake_io::unacked_messages` → the raw frame is reported too.
+#[tokio::test]
+async fn what_waits_unacknowledged_is_the_chat_message_and_its_wake_goes_to_the_member() {
+    use super::wake::{WakePort, WAKE_BODY, WAKE_TTL_MS};
+    let (alice, mut bob) = pair();
+    let (a, _b) = (host(&alice).await, host(&bob).await);
+    let reachable_bob = std::mem::take(&mut *alice.io.peer_registry.lock());
+    send(&a, BOB, b"raw").await;
+    send(&a, BOB, &chat("asleep")).await;
+    let port = wake_io::AgentWakePort::new(ALICE, alice.io.clone());
+    let waiting = port.unacked().await.expect("the queue is readable");
+    assert_eq!(waiting.iter().map(|w| w.member).collect::<Vec<_>>(), [BOB]);
+    assert!(
+        waiting[0].queued_at_ms <= port.now_ms(),
+        "stamped on another clock"
+    );
+
+    port.wake(BOB).await.expect("deposited");
+    let deposits = alice.io.mailbox.for_others.lock().clone();
+    // Control: deposit the wake with no TTL (wake_io.rs) -> it is sent until acknowledged, and a
+    // server that drops it unread is handed it again: a reminder push a day.
+    assert_eq!(deposits, [(BOB, WAKE_BODY.to_vec(), Some(WAKE_TTL_MS))]);
+
+    *alice.io.peer_registry.lock() = reachable_bob;
+    let _ = next(&mut bob.delivered).await;
+    let acked = async {
+        while !port.unacked().await.expect("readable").is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    citadel_io::time::timeout(PATIENCE, acked)
+        .await
+        .expect("still waiting after Bob acknowledged");
+}

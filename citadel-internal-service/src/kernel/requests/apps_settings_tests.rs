@@ -108,7 +108,13 @@ impl HostIo for Buckets {
     fn own_device(&self, _: u64) -> DeviceId {
         panic!("the grant's store has no device")
     }
-    fn mailbox_deposit(&self, _: u64, _: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+    fn mailbox_deposit(
+        &self,
+        _: u64,
+        _: u64,
+        _: Vec<u8>,
+        _: Option<u64>,
+    ) -> BoxFuture<'static, Result<(), String>> {
         panic!("the grant's store deposits nothing")
     }
     fn mailbox_take(&self, _: u64) -> BoxFuture<'static, Result<Vec<MailboxCopy>, String>> {

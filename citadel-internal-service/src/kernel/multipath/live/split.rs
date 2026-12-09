@@ -2,7 +2,8 @@
 //! the account's ILM, whose frames to the account's other devices ride the same mailbox
 //! (kernel/ilm/own_mailbox.rs). Each reader is handed only its own items, and the mailbox is
 //! committed past an item only once its reader kept it: a sender's items commit cumulatively,
-//! so one reader's commit never lets go of the other's unread item. Pure.
+//! so one reader's commit never lets go of the other's unread item. A wake (kernel/ilm/wake.rs)
+//! has no reader: it is kept the moment it arrives. Pure.
 
 use citadel_multipath::inbox::Received;
 use citadel_multipath::messenger::Inbound;
@@ -13,12 +14,15 @@ use std::collections::BTreeMap;
 pub(crate) enum Reader {
     Windows,
     Ilm,
+    Wake,
 }
 
 impl Reader {
     fn of(body: &[u8]) -> Self {
         if crate::kernel::ilm::is_ilm_frame(body) {
             Reader::Ilm
+        } else if crate::kernel::ilm::is_wake_body(body) {
+            Reader::Wake
         } else {
             Reader::Windows
         }
@@ -29,6 +33,8 @@ impl Reader {
 pub(crate) struct Split {
     windows: Inbound,
     ilm: Vec<Received>,
+    /// Wakes absorbed and not yet let go.
+    wakes: Vec<(DeviceId, Seq)>,
     /// Every item handed in and not yet committed, by sender: whose it is, and whether kept.
     open: BTreeMap<DeviceId, BTreeMap<Seq, (Reader, bool)>>,
 }
@@ -45,6 +51,7 @@ impl Split {
             match reader {
                 Reader::Windows => self.windows.received.push(item),
                 Reader::Ilm => self.ilm.push(item),
+                Reader::Wake => self.wakes.push((item.from, item.seq)),
             }
         }
         self.windows.delivered.extend(more.delivered);
@@ -57,6 +64,12 @@ impl Split {
 
     pub(crate) fn take_ilm(&mut self) -> Vec<Received> {
         std::mem::take(&mut self.ilm)
+    }
+
+    /// The wakes absorbed since the last call, kept: what may now be committed (`kept`).
+    pub(crate) fn keep_wakes(&mut self) -> Vec<Received> {
+        let wakes = std::mem::take(&mut self.wakes);
+        self.kept(Reader::Wake, &wakes)
     }
 
     /// `reader` kept its items through each seq given. Returns how far each sender may now be

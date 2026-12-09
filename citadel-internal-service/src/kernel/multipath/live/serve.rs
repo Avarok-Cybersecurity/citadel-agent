@@ -2,6 +2,7 @@
 //! reach it in order, taking what the server forwards while it waits, and ticking (retries,
 //! expiry, owed acks) on the binary's interval. Nothing here is Send: it runs where it started.
 
+use super::absorb::{absorb, commit_kept};
 use super::session::SessionMessenger;
 use super::split::{Reader, Split};
 use super::wire::{committed, failure, kept_through, sent, state, taken};
@@ -65,6 +66,13 @@ pub(crate) async fn serve<R: Ratchet>(
 ) {
     // What arrived and is not yet handed up or committed, by reader.
     let mut arrived = Split::default();
+    // What waited while this device was away, a wake above all: it is why the device is back.
+    match messenger.fetch_mailbox().await {
+        Ok(waiting) => absorb(cid, &mut messenger, &mut arrived, waiting).await,
+        Err(err) => {
+            citadel_sdk::logging::info!(target: "citadel", "[Mailbox] {cid}: the mailbox was not read at open: {err:?}")
+        }
+    }
     let mut ticks = crate::rt::time::interval(tick);
     loop {
         let event = tokio::select! {
@@ -94,7 +102,7 @@ pub(crate) async fn serve<R: Ratchet>(
             Event::Command(Some(Command::IlmTake { reply })) => {
                 let taken = match messenger.fetch_mailbox().await {
                     Ok(more) => {
-                        arrived.absorb(more);
+                        absorb(cid, &mut messenger, &mut arrived, more).await;
                         Ok(arrived.take_ilm())
                     }
                     Err(err) => Err(format!("{err:?}")),
@@ -106,7 +114,7 @@ pub(crate) async fn serve<R: Ratchet>(
                 let _gone = reply.send(commit_kept(&mut messenger, &commit).await);
             }
             Event::Frame(Ok(frame)) => match messenger.on_frame(PathId::Server, frame).await {
-                Ok(inbound) => arrived.absorb(inbound),
+                Ok(inbound) => absorb(cid, &mut messenger, &mut arrived, inbound).await,
                 Err(err) => {
                     citadel_sdk::logging::warn!(target: "citadel", "[Mailbox] {cid}: a forwarded frame was refused: {err:?}")
                 }
@@ -147,7 +155,7 @@ async fn answer<R: Ratchet>(
         }
         Op::Take => match messenger.fetch_mailbox().await {
             Ok(more) => {
-                arrived.absorb(more);
+                absorb(cid, messenger, arrived, more).await;
                 taken(cid, request_id, arrived.take_windows())
             }
             Err(err) => failure(cid, request_id, MailboxRefusal::Io, format!("{err:?}")),
@@ -165,20 +173,6 @@ async fn answer<R: Ratchet>(
         },
         Op::State => state(cid, request_id, messenger.device(), messenger.pending()),
     }
-}
-
-/// Commits what both readers kept (split.rs); nothing to commit is no request.
-async fn commit_kept<R: Ratchet>(
-    messenger: &mut SessionMessenger<R>,
-    commit: &[Received],
-) -> Result<(), String> {
-    if commit.is_empty() {
-        return Ok(());
-    }
-    messenger
-        .commit(commit)
-        .await
-        .map_err(|err| format!("{err:?}"))
 }
 
 /// A session whose messenger could not open answers what it was asked with why.

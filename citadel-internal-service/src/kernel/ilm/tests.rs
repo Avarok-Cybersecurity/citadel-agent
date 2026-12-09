@@ -117,8 +117,14 @@ impl HostIo for FakeAgent {
         self.device
     }
 
-    fn mailbox_deposit(&self, cid: u64, body: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
-        self.mailbox.deposit(cid, self.device, body);
+    fn mailbox_deposit(
+        &self,
+        cid: u64,
+        to: u64,
+        body: Vec<u8>,
+        ttl_ms: Option<u64>,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        self.mailbox.deposit_for(cid, to, self.device, body, ttl_ms);
         Box::pin(async { Ok(()) })
     }
 
@@ -215,24 +221,9 @@ async fn host(account: &Account) -> Arc<registry::IlmHost> {
         .expect("no other start in progress")
 }
 
-async fn next(rx: &mut UnboundedReceiver<MessageNotification>) -> MessageNotification {
-    citadel_io::time::timeout(PATIENCE, rx.recv())
-        .await
-        .expect("nothing was delivered in time")
-        .expect("delivery channel open")
-}
-
-async fn send(host: &registry::IlmHost, to: u64, body: &[u8]) {
-    host.send(
-        to,
-        Uuid::new_v4(),
-        body.to_vec(),
-        SecurityLevel::Standard,
-        None,
-    )
-    .await
-    .expect("ILM accepts the message");
-}
+#[path = "tests_waits.rs"]
+mod waits;
+use waits::{next, send};
 
 #[path = "tests_mailbox.rs"]
 mod mailbox;

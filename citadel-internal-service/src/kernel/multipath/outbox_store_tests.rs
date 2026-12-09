@@ -84,7 +84,7 @@ async fn a_row_that_does_not_decode_or_is_filed_wrongly_fails_the_listing() {
 }
 
 /// Test values: retries an hour apart, so only a restart or a reconnect sends again.
-const LIMITS: Limits = Limits {
+pub(super) const LIMITS: Limits = Limits {
     retry: RetryPolicy {
         first_ms: 3_600_000,
         max_ms: 3_600_000,
@@ -97,7 +97,7 @@ const LIMITS: Limits = Limits {
     commit_attempts: 8,
 };
 
-type Node = Messenger<
+pub(super) type Node = Messenger<
     super::C2sServerPath<super::tests::Link, super::IoSleeper>,
     citadel_multipath::memory::MemLink,
     MemAccountState,

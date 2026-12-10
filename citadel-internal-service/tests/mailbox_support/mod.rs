@@ -15,7 +15,7 @@ use citadel_multipath::{Cid, DeviceId, LinkHealth};
 use citadel_sdk::prefabs::client::single_connection::SingleClientServerConnectionKernel;
 use citadel_sdk::prefabs::client::DefaultServerConnectionSettingsBuilder;
 use citadel_sdk::prelude::*;
-pub use client::{client_backend, run_client, PASSWORD};
+pub use client::{run_client, ClientNode, Run, PASSWORD};
 pub use clock::TestClock;
 use futures::StreamExt;
 pub use published::PublishedLists;
@@ -143,13 +143,13 @@ const BACKOFF: RateLimitBackoff = RateLimitBackoff {
     attempts: 3,
 };
 
-/// A signed-in session, held open until `close` is sent, which signs it out. Aborting `node`
+/// A signed-in session, held open until `close` is sent, which signs it out. Killing `node`
 /// instead is a crash: the client stops without a word, as a killed process does.
 pub struct Session {
     pub path: Path,
     pub device: DeviceId,
     pub close: oneshot::Sender<()>,
-    pub node: tokio::task::JoinHandle<()>,
+    pub node: ClientNode,
 }
 
 /// Waits until the server no longer routes to `device`: its session ended.
@@ -175,7 +175,7 @@ pub fn path_of(channel: PeerChannel<StackedRatchet>) -> Path {
     C2sServerPath::new(link_of(channel), BACKOFF, IoSleeper)
 }
 
-pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register: bool) -> Session {
+pub async fn sign_in(addr: std::net::SocketAddr, run: &Run, user: &str, register: bool) -> Session {
     let settings = if register {
         DefaultServerConnectionSettingsBuilder::credentialed_registration(
             addr,
@@ -204,7 +204,7 @@ pub async fn sign_in(addr: std::net::SocketAddr, run: &str, user: &str, register
         conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
-    let node = run_client(kernel, client_backend(user, run), None);
+    let node = run.client(kernel, user, None);
     let (cid, device, channel) = hand_rx.await.expect("connected");
     Session {
         path: path_of(channel),

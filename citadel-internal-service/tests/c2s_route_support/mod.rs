@@ -7,7 +7,7 @@ mod kernels;
 pub use kernels::PairKernel;
 use kernels::RemoteKernel;
 
-use crate::mailbox_support::{client_backend, path_of, run_client, Session, PASSWORD};
+use crate::mailbox_support::{path_of, ClientNode, Run, Session, PASSWORD};
 use citadel_internal_service_test_common as common;
 use citadel_multipath::{Cid, DeviceId};
 use citadel_sdk::prelude::*;
@@ -129,7 +129,7 @@ pub struct Signed {
     pub device: DeviceId,
     pub channel: PeerChannel<StackedRatchet>,
     pub close: oneshot::Sender<()>,
-    pub node: tokio::task::JoinHandle<()>,
+    pub node: ClientNode,
 }
 
 impl Signed {
@@ -145,7 +145,7 @@ impl Signed {
 
 /// Registers `user` (when `register`) and signs in over `dial`, as the agent does: by the
 /// server's WebSocket URL, which the client's routes may answer over WebTransport.
-pub async fn sign_in_over(dial: &Dial, run: &str, user: &str, register: bool) -> Signed {
+pub async fn sign_in_over(dial: &Dial, run: &Run, user: &str, register: bool) -> Signed {
     let (hand_tx, hand_rx) = oneshot::channel();
     let (close, closed) = oneshot::channel::<()>();
     let (endpoint, name) = (dial.endpoint.clone(), user.to_string());
@@ -182,7 +182,7 @@ pub async fn sign_in_over(dial: &Dial, run: &str, user: &str, register: bool) ->
         conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
-    let node = run_client(kernel, client_backend(user, run), dial.routes.clone());
+    let node = run.client(kernel, user, dial.routes.clone());
     let (cid, device, channel) = match hand_rx.await.expect("the client node ran") {
         Ok(signed) => signed,
         Err(err) => panic!("{user} could not sign in: {err}"),

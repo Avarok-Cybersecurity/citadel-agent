@@ -18,9 +18,8 @@ use citadel_multipath::conformance::full_suite as link_suite;
 use citadel_multipath::conformance::mailbox::{full_suite as mailbox_suite, Fresh};
 use citadel_multipath::memory::key_of;
 use citadel_multipath::server::Quota;
-use citadel_sdk::prelude::BackendType;
 use mailbox_support::{
-    client_backend, link_of, service_on, until_offline, MailboxKernel, Session, TestClock, ROOMY,
+    link_of, service_on, until_offline, MailboxKernel, Run, Session, TestClock, ROOMY,
 };
 use std::collections::VecDeque;
 
@@ -29,17 +28,12 @@ const MAILBOX_CHECKS: usize = 5;
 
 async fn every_suite_over(route: Route) {
     citadel_sdk::logging::setup_log();
-    let run = uuid::Uuid::new_v4().to_string();
-    let mut users = Vec::new();
-    let mut user = |name: String| {
-        users.push(name.clone());
-        name
-    };
+    let run = Run::new();
 
     // FrameLink: two sessions the server joins end to end.
     let pairs = serve(PairKernel::default()).dial(route);
-    let a = sign_in_over(&pairs, &run, &user("link-a".into()), true).await;
-    let b = sign_in_over(&pairs, &run, &user("link-b".into()), true).await;
+    let a = sign_in_over(&pairs, &run, "link-a", true).await;
+    let b = sign_in_over(&pairs, &run, "link-b", true).await;
     let (mut link_a, mut link_b) = (link_of(a.channel), link_of(b.channel));
     link_suite(&mut link_a, &mut link_b).await;
 
@@ -54,7 +48,7 @@ async fn every_suite_over(route: Route) {
     let mut held = Vec::new();
     let mut fresh = VecDeque::new();
     for n in 0..MAILBOX_CHECKS {
-        let owner = sign_in_over(&mailboxes, &run, &user(format!("owner-{n}")), true).await;
+        let owner = sign_in_over(&mailboxes, &run, &format!("owner-{n}"), true).await;
         let Session {
             path: mut owner_path,
             device: to,
@@ -63,7 +57,7 @@ async fn every_suite_over(route: Route) {
         } = owner.into_session();
         owner_path.publish(key_of(to)).await.expect("publish");
         held.push((close, node));
-        let sender = sign_in_over(&mailboxes, &run, &user(format!("sender-{n}")), true).await;
+        let sender = sign_in_over(&mailboxes, &run, &format!("sender-{n}"), true).await;
         let sender = sender.into_session();
         held.push((sender.close, sender.node));
         fresh.push_back((sender.path, sender.device, owner_path, to));
@@ -85,10 +79,10 @@ async fn every_suite_over(route: Route) {
     .await;
 
     // Forwarder: live to a signed-in device, stored for one that signed out.
-    let mut alice = sign_in_over(&mailboxes, &run, &user("fwd-alice".into()), true)
+    let mut alice = sign_in_over(&mailboxes, &run, "fwd-alice", true)
         .await
         .into_session();
-    let mut bob = sign_in_over(&mailboxes, &run, &user("fwd-bob".into()), true)
+    let mut bob = sign_in_over(&mailboxes, &run, "fwd-bob", true)
         .await
         .into_session();
     bob.path.publish(key_of(bob.device)).await.expect("publish");
@@ -107,11 +101,14 @@ async fn every_suite_over(route: Route) {
     };
     stores_for_offline(&mut alice.path, alice.device, bob_device, back).await;
 
-    for user in users {
-        if let BackendType::Filesystem(dir) = client_backend(&user, &run) {
-            std::fs::remove_dir_all(dir).expect("remove the client's account directory");
-        }
+    let held = held.into_iter().map(|(_, node)| node);
+    for node in [a.node, b.node, alice.node, bob.node]
+        .into_iter()
+        .chain(held)
+    {
+        node.kill().await;
     }
+    run.end().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -14,9 +14,8 @@ use citadel_multipath::memory::MemOutboxStore;
 use citadel_multipath::memory::{key_of, MemAccountState, MemClock, MemCrypto, MemEnv, MemLink};
 use citadel_multipath::messenger::{Limits, Messenger, SendOpts};
 use citadel_multipath::outbox::RetryPolicy;
-use citadel_sdk::prelude::BackendType;
 use mailbox_support::{
-    client_backend, service, sign_in, until_offline, MailboxKernel, Path, Session,
+    service, sign_in, until_offline, ClientNode, MailboxKernel, Path, Run, Session,
 };
 use tokio::sync::oneshot;
 
@@ -62,17 +61,17 @@ async fn open(
     )
 }
 
-/// An open session: dropping `_held` signs it out, aborting `node` is a crash.
+/// An open session: dropping `_held` signs it out, killing `node` is a crash.
 struct Open {
     _held: oneshot::Sender<()>,
-    node: tokio::task::JoinHandle<()>,
+    node: ClientNode,
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_offline_receives_its_mailbox_once_in_order_and_a_crash_redelivers() {
     citadel_sdk::logging::setup_log();
     let svc = service();
-    let run = uuid::Uuid::new_v4().to_string();
+    let run = Run::new();
     let (server, addr) =
         common::server_test_node_skip_cert_verification(MailboxKernel(svc.clone()), |_| {});
     tokio::spawn(server);
@@ -85,9 +84,10 @@ async fn a_device_offline_receives_its_mailbox_once_in_order_and_a_crash_redeliv
         .expect("bob publishes his key");
     let _ = bob.close.send(());
     until_offline(&svc, bob_device).await;
+    let signed_out = bob.node;
 
     let alice = sign_in(addr, &run, "alice-r3", true).await;
-    let (mut alice, _alice_open) = open(
+    let (mut alice, alice_open) = open(
         alice,
         &MemAccountState::default(),
         &MemOutboxStore::default(),
@@ -118,15 +118,14 @@ async fn a_device_offline_receives_its_mailbox_once_in_order_and_a_crash_redeliv
     );
     // Crash between take and commit: the client is killed, and never signs out.
     drop(bob);
-    bob_open.node.abort();
-    let _killed = bob_open.node.await;
+    bob_open.node.kill().await;
     assert_eq!(
         svc.store.len(bob_device).unwrap(),
         5,
         "nothing acked before commit"
     );
 
-    let (mut bob, _bob_open) = open(
+    let (mut bob, bob_open) = open(
         sign_in(addr, &run, "bob-r3", false).await,
         &bob_account,
         &bob_store,
@@ -146,9 +145,8 @@ async fn a_device_offline_receives_its_mailbox_once_in_order_and_a_crash_redeliv
         bob.fetch_mailbox().await.expect("take").received.is_empty(),
         "never twice"
     );
-    for user in ["alice-r3", "bob-r3"] {
-        if let BackendType::Filesystem(dir) = client_backend(user, &run) {
-            std::fs::remove_dir_all(dir).expect("remove the client's account directory");
-        }
+    for node in [signed_out, alice_open.node, bob_open.node] {
+        node.kill().await;
     }
+    run.end().await;
 }

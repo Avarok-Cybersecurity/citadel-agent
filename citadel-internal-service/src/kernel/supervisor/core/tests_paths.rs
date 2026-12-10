@@ -25,7 +25,8 @@ fn a_relayed_peer_in_use_is_upgraded_again_and_again_with_growing_backoff() {
         assert_eq!(upgrades(&told), 1, "due at {due}");
         assert!(told.contains(&Command::UpgradePath {
             peer: PEER,
-            restore_udp: true
+            restore_udp: true,
+            epoch: 1
         }));
         let next = core.next_wake().expect("another upgrade is scheduled");
         gaps.push(next.0 / 1000 - due);
@@ -80,7 +81,8 @@ fn a_network_change_rearms_every_relayed_peer_once_the_server_answers() {
         told,
         vec![Command::UpgradePath {
             peer: PEER,
-            restore_udp: true
+            restore_udp: true,
+            epoch: 1
         }]
     );
 }

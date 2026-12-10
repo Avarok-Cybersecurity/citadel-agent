@@ -24,7 +24,7 @@ impl<T: IOInterface + Sync, R: Ratchet> Paths for SdkPaths<T, R> {
     fn upgrade(&self, peer: Cid, restore_udp: bool) -> BoxFuture<'static, Result<(), PathError>> {
         let control = self.supervisors.path_control(self.cid, peer);
         async move {
-            let control = control.ok_or_else(|| PathError::Refused("no live connection".into()))?;
+            let control = control.ok_or(PathError::NoLink)?;
             control
                 .upgrade(restore_udp)
                 .map_err(|err| PathError::Refused(format!("{err:?}")))
@@ -58,7 +58,7 @@ mod tests {
     type Svc = CitadelWorkspaceService<InMemoryInterface, StackedRatchet>;
 
     #[tokio::test]
-    async fn re_arming_a_peer_with_no_live_connection_is_refused_not_ignored() {
+    async fn re_arming_a_peer_with_no_live_connection_says_it_has_none() {
         let transfers = tempfile::tempdir().unwrap();
         let (_connector, this): (_, Svc) = CitadelWorkspaceService::new_in_memory(
             crate::SERVER_RECONNECT,
@@ -72,6 +72,6 @@ mod tests {
             cid: 1,
         };
         let refused = paths.upgrade(2, true).await;
-        assert!(matches!(refused, Err(PathError::Refused(_))), "{refused:?}");
+        assert_eq!(refused, Err(PathError::NoLink));
     }
 }

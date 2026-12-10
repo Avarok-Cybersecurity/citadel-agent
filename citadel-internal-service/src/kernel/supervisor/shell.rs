@@ -6,6 +6,7 @@ use super::policy::SupervisorPolicy;
 use super::ports::{Backlog, Clock, NetworkWatchSource, Paths, PeerDialer, Reporter, ServerLink};
 use super::shell_watch::Watch;
 use super::types::{Cid, DialOutcome, Input, LinkStatus, Millis, ProbeOutcome};
+use crate::kernel::reconnect::instance::Instance;
 use citadel_internal_service_types::P2pPathReport;
 use futures::FutureExt;
 use std::collections::HashMap;
@@ -20,9 +21,11 @@ pub(super) const LOG: &str = "citadel::supervisor";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Signal {
     Link(LinkStatus),
-    PeerUp(Cid, P2pPathReport),
+    /// The connection the SDK names (if it does) came up.
+    PeerUp(Cid, P2pPathReport, Option<Instance>),
     PeerPath(Cid, P2pPathReport),
-    PeerLost(Cid),
+    /// The connection the SDK names (if it does) ended.
+    PeerLost(Cid, Option<Instance>),
     /// The peer asked to connect or to register: it is there to be reached.
     PeerReachable(Cid),
     /// The user ended it on purpose; it is not redialled.
@@ -52,6 +55,8 @@ pub(super) enum Done {
     Probe(Millis, ProbeOutcome),
     Dial(Millis, Cid, DialOutcome),
     ForceFailed(Millis),
+    /// An upgrade for the `epoch`th connection to the peer found it gone.
+    NoLink(Millis, Cid, u64),
     Backlog(HashMap<Cid, u32>),
 }
 
@@ -169,9 +174,14 @@ impl Shell {
                 }
                 Input::ServerLink { now, state }
             }
-            Signal::PeerUp(peer, path) => Input::PeerUp { now, peer, path },
+            Signal::PeerUp(peer, path, link) => Input::PeerUp {
+                now,
+                peer,
+                path,
+                link,
+            },
             Signal::PeerPath(peer, path) => Input::PeerPath { now, peer, path },
-            Signal::PeerLost(peer) => Input::PeerLost { now, peer },
+            Signal::PeerLost(peer, link) => Input::PeerLost { now, peer, link },
             Signal::PeerReachable(peer) => Input::PeerReachable { now, peer },
             Signal::PeerReleased(peer) => Input::PeerReleased { now, peer },
             Signal::Interest { peer, ttl } => Input::Interest {
@@ -187,6 +197,7 @@ impl Shell {
             Done::Probe(now, outcome) => vec![Input::ServerProbe { now, outcome }],
             Done::Dial(now, peer, outcome) => vec![Input::DialResult { now, peer, outcome }],
             Done::ForceFailed(now) => vec![Input::ForceFailed { now }],
+            Done::NoLink(now, peer, epoch) => vec![Input::PeerNoLink { now, peer, epoch }],
             Done::Backlog(pending) => {
                 let mut inputs: Vec<Input> = pending
                     .iter()

@@ -1,9 +1,14 @@
 //! What the core remembers about one peer, and the backoff arithmetic.
 
-use super::super::policy::Backoff;
+use super::super::policy::{Backoff, SupervisorPolicy};
 use super::super::types::{Cid, Millis};
+use crate::kernel::reconnect::instance::Instance;
 use citadel_internal_service_types::P2pPathReport;
 use std::time::Duration;
+
+/// Connections whose end is remembered per peer. Late reports trail their end by seconds, in
+/// which a peer opens a handful of connections at most.
+const ENDED_KEPT: usize = 8;
 
 /// One retried action: when it may next run, and how many times it has run since the last
 /// stable route.
@@ -27,6 +32,17 @@ impl Retry {
 #[derive(Debug, Clone)]
 pub(super) struct Peer {
     pub connected: bool,
+    /// The SDK's name for the live connection, once a report carried it.
+    pub link: Option<Instance>,
+    /// Counts the connections the core has held; a path command names the one it was for.
+    pub epoch: u64,
+    /// The last connections that ended: a report of one coming up is about the past.
+    ended: Vec<Instance>,
+    /// A dial was issued and has not answered. Unlike `dial.in_flight`, a connection coming
+    /// up does not clear it: only the answer does.
+    pub answer_owed: bool,
+    /// A connection ended while the dial's answer was owed: it may describe that one.
+    pub lost_while_dialling: bool,
     pub path: Option<P2pPathReport>,
     /// When the current connection came up.
     pub since: Option<Millis>,
@@ -52,6 +68,11 @@ impl Peer {
     pub fn new(now: Millis) -> Self {
         Self {
             connected: false,
+            link: None,
+            epoch: 0,
+            ended: Vec::new(),
+            answer_owed: false,
+            lost_while_dialling: false,
             path: None,
             since: None,
             lost_at: None,
@@ -66,6 +87,27 @@ impl Peer {
             dialing_reported: false,
             degraded_reported: false,
         }
+    }
+
+    pub fn remember_ended(&mut self, link: Instance) {
+        if self.ended.len() == ENDED_KEPT {
+            self.ended.remove(0);
+        }
+        self.ended.push(link);
+    }
+
+    pub fn has_ended(&self, link: Instance) -> bool {
+        self.ended.contains(&link)
+    }
+
+    /// Lost soon after it came up means flapping: wait the backoff before redialling.
+    pub fn back_off_dial(&mut self, now: Millis, policy: SupervisorPolicy, rng: &mut Rng) {
+        self.dial.next_at = now.after(rng.delay(
+            policy.dial_backoff,
+            self.dial.attempts,
+            policy.jitter_permille,
+        ));
+        self.dial.attempts = self.dial.attempts.saturating_add(1);
     }
 
     pub fn has_interest(&self, now: Millis) -> bool {

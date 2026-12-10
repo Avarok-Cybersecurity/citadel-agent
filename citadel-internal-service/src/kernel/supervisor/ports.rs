@@ -40,6 +40,8 @@ pub(crate) enum PathError {
     /// The call is refused for a reason that will not change by asking again at once: the
     /// peer is on an older protocol, or the connection is gone.
     Refused(String),
+    /// The peer has no live connection to act on: the one the call was for is gone.
+    NoLink,
     Failed(String),
 }
 

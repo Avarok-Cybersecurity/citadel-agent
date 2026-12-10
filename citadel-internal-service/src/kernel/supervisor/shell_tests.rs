@@ -137,7 +137,7 @@ async fn a_window_cannot_hold_a_peer_open_past_the_ceiling() {
 async fn a_relayed_peer_a_window_has_open_is_upgraded() {
     let mut rig = rig(POLICY);
     rig.signals
-        .send(Signal::PeerUp(PEER, P2pPathReport::ServerRelay))
+        .send(Signal::PeerUp(PEER, P2pPathReport::ServerRelay, None))
         .unwrap();
     rig.signals
         .send(Signal::Interest {

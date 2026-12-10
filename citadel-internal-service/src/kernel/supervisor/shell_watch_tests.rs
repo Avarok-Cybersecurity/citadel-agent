@@ -77,7 +77,7 @@ async fn die_and_reopen(rig: &mut Rig, wait_millis: u64) {
 async fn a_watch_that_ends_is_reopened_and_the_reopen_re_arms_relayed_peers() {
     let mut rig = rig(POLICY);
     rig.signals
-        .send(Signal::PeerUp(PEER, P2pPathReport::ServerRelay))
+        .send(Signal::PeerUp(PEER, P2pPathReport::ServerRelay, None))
         .unwrap();
     rig.sync().await;
     die_and_reopen(&mut rig, 1000).await;

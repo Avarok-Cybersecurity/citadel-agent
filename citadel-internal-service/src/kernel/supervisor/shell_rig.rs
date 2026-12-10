@@ -77,6 +77,8 @@ pub(super) struct Doubles {
     dials: Mutex<VecDeque<DialOutcome>>,
     pub(super) backlog: Mutex<HashMap<Cid, u32>>,
     pub(super) force_ends_link: AtomicBool,
+    /// Upgrades find no live connection under the peer.
+    pub(super) no_link: AtomicBool,
     /// When set, the next probe answers only when this resolves.
     pub(super) probe_gate: Mutex<Option<tokio::sync::oneshot::Receiver<ProbeOutcome>>>,
 }
@@ -111,7 +113,8 @@ impl PeerDialer for Doubles {
 impl Paths for Doubles {
     fn upgrade(&self, peer: Cid, restore_udp: bool) -> BoxFuture<'static, Result<(), PathError>> {
         let _ = self.log.send(Call::Upgrade(peer, restore_udp));
-        async { Ok(()) }.boxed()
+        let gone = self.no_link.load(Ordering::SeqCst);
+        async move { (!gone).then_some(()).ok_or(PathError::NoLink) }.boxed()
     }
 
     fn rebind(&self) -> BoxFuture<'static, Result<(), PathError>> {
@@ -160,6 +163,7 @@ pub(super) fn rig_watching(
         dials: Mutex::default(),
         backlog: Mutex::default(),
         force_ends_link: AtomicBool::new(true),
+        no_link: AtomicBool::new(false),
         probe_gate: Mutex::default(),
     });
     let clock = Arc::new(ManualClock(watch::channel(0).0));

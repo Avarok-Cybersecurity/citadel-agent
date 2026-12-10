@@ -121,7 +121,8 @@ pub async fn handle<T: IOInterface + Sync, R: Ratchet>(
         crate::kernel::revfs_seed::resume(this, session_cid);
         // After the success above, on the same route: the application hears of the connection
         // before any change to its path.
-        path_watch.forward(session_cid, peer_cid, route, this.supervisors.clone());
+        let supervisors = this.supervisors.clone();
+        path_watch.forward(pair, instance, route, supervisors);
 
         Ok(())
     } else {

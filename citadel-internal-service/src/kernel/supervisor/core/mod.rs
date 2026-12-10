@@ -5,6 +5,7 @@
 mod drive;
 mod handlers;
 mod link;
+mod links;
 mod peer;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,10 @@ mod tests_dialing_is_answered;
 mod tests_force_target;
 #[cfg(test)]
 mod tests_link;
+#[cfg(test)]
+mod tests_loss_order;
+#[cfg(test)]
+mod tests_no_link;
 #[cfg(test)]
 mod tests_paths;
 #[cfg(test)]
@@ -92,6 +97,7 @@ impl Core {
             | Input::PeerLost { now, .. }
             | Input::PeerReleased { now, .. }
             | Input::PeerUp { now, .. }
+            | Input::PeerNoLink { now, .. }
             | Input::PeerReachable { now, .. }
             | Input::PeerPath { now, .. }
             | Input::DialResult { now, .. } => now,

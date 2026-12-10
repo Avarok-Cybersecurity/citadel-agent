@@ -27,6 +27,8 @@ impl Core {
                 && peer.dial.next_at <= now
             {
                 peer.dial.in_flight = true;
+                peer.answer_owed = true;
+                peer.lost_while_dialling = false;
                 if !std::mem::replace(&mut peer.dialing_reported, true) {
                     commands.push(Command::Report(SupervisorEvent::PeerDialing {
                         peer_cid: cid,
@@ -47,6 +49,7 @@ impl Core {
                 commands.push(Command::UpgradePath {
                     peer: cid,
                     restore_udp: true,
+                    epoch: peer.epoch,
                 });
                 peer.rearms = peer.rearms.saturating_add(1);
                 peer.rearm_reported = true;

@@ -86,6 +86,7 @@ impl Core {
             commands.push(Command::UpgradePath {
                 peer: *cid,
                 restore_udp: true,
+                epoch: peer.epoch,
             });
         }
         commands

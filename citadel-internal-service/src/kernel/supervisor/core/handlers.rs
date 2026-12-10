@@ -3,6 +3,7 @@
 
 use super::super::types::{Cid, Command, DialOutcome, Input, Millis, SupervisorEvent};
 use super::Core;
+use crate::kernel::reconnect::instance::Instance;
 use citadel_internal_service_types::P2pPathReport;
 
 impl Core {
@@ -13,9 +14,12 @@ impl Core {
             Input::ServerProbe { outcome, .. } => return self.probed(outcome),
             Input::ServerLink { state, .. } => return self.link_changed(state, now),
             Input::ForceFailed { .. } => return self.force_failed(now),
-            Input::PeerLost { peer, .. } => self.lost(peer, now),
+            Input::PeerLost { peer, link, .. } => self.lost_link(peer, link, now),
             Input::PeerReleased { peer, .. } => self.released(peer, now),
-            Input::PeerUp { peer, path, .. } => return self.up(peer, path, now),
+            Input::PeerUp {
+                peer, path, link, ..
+            } => return self.up_link(peer, link, path, now),
+            Input::PeerNoLink { peer, epoch, .. } => self.no_link(peer, epoch, now),
             Input::PeerReachable { peer, .. } => self.reachable(peer, now),
             Input::PeerPath { peer, path, .. } => return self.path_changed(peer, path, now),
             Input::DialResult { peer, outcome, .. } => return self.dialed(peer, outcome, now),
@@ -45,7 +49,6 @@ impl Core {
         let (policy, mut rng) = (self.policy, self.rng);
         let entry = self.peer(peer);
         if entry.connected {
-            // Lost soon after it came up means flapping: wait the backoff before redialling.
             let stable = entry
                 .since
                 .is_some_and(|since| now.since(since) >= policy.stable_after);
@@ -53,16 +56,12 @@ impl Core {
                 entry.dial.attempts = 0;
                 entry.dial.next_at = now;
             } else {
-                entry.dial.next_at = now.after(rng.delay(
-                    policy.dial_backoff,
-                    entry.dial.attempts,
-                    policy.jitter_permille,
-                ));
-                entry.dial.attempts = entry.dial.attempts.saturating_add(1);
+                entry.back_off_dial(now, policy, &mut rng);
             }
             entry.lost_at = Some(now);
         }
         entry.connected = false;
+        entry.link = None;
         entry.path = None;
         entry.since = None;
         entry.dial.in_flight = false;
@@ -86,9 +85,17 @@ impl Core {
         }
     }
 
-    fn up(&mut self, peer: Cid, path: P2pPathReport, now: Millis) -> Vec<Command> {
+    pub(super) fn up(
+        &mut self,
+        peer: Cid,
+        link: Option<Instance>,
+        path: P2pPathReport,
+        now: Millis,
+    ) -> Vec<Command> {
         let entry = self.peer(peer);
         entry.connected = true;
+        entry.link = link;
+        entry.epoch = entry.epoch.wrapping_add(1);
         entry.since = Some(now);
         entry.dial.in_flight = false;
         entry.failed_dials = 0;
@@ -112,7 +119,12 @@ impl Core {
     }
 
     /// A peer off the relay whose re-arms were reported is reported restored.
-    fn path_changed(&mut self, peer: Cid, path: P2pPathReport, now: Millis) -> Vec<Command> {
+    pub(super) fn path_changed(
+        &mut self,
+        peer: Cid,
+        path: P2pPathReport,
+        now: Millis,
+    ) -> Vec<Command> {
         let (policy, mut rng) = (self.policy, self.rng);
         let entry = self.peer(peer);
         let was_relay = entry.on_relay();
@@ -143,13 +155,10 @@ impl Core {
         let (policy, mut rng) = (self.policy, self.rng);
         let entry = self.peer(peer);
         entry.dial.in_flight = false;
+        entry.answer_owed = false;
+        let lost_meanwhile = std::mem::take(&mut entry.lost_while_dialling);
         if outcome == DialOutcome::Connected {
-            // The path report that refines this may arrive after the dial's own answer; until
-            // it does, a connection the SDK delivers is on the server relay.
-            if entry.connected {
-                return Vec::new();
-            }
-            return self.up(peer, P2pPathReport::ServerRelay, now);
+            return self.dial_connected(peer, lost_meanwhile, now);
         }
         if outcome == DialOutcome::InProgress {
             // Wait for the running exchange's PeerUp; look again after the current backoff,

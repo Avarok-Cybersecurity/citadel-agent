@@ -212,12 +212,12 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
 
                     // Objects the account stored with this peer may wait for a re-key.
                     crate::kernel::revfs_seed::resume(this, cid);
+                    let pair = (cid, peer_cid);
                     if let Some(route) = path_route.clone() {
-                        let pair = (cid, peer_cid);
                         spawn_read_stream(this, route, stream, pair, instance, request_id);
                     }
                     if let Some(route) = path_route {
-                        path_watch.forward(cid, peer_cid, route, this.supervisors.clone());
+                        path_watch.forward(pair, instance, route, this.supervisors.clone());
                     }
 
                     InternalServiceResponse::PeerConnectSuccess(PeerConnectSuccess {

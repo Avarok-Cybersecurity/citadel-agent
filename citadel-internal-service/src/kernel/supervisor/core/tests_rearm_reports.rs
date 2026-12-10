@@ -32,6 +32,7 @@ fn relayed() -> Core {
         now: secs(0),
         peer: PEER,
         path: P2pPathReport::ServerRelay,
+        link: None,
     });
     assert!(reports(up).is_empty(), "a first connection is not news");
     core

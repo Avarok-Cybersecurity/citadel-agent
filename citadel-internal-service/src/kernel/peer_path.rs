@@ -6,6 +6,7 @@
 //! `PeerPathChangedNotification`, routed to whichever localhost connection owns the session at
 //! that moment.
 
+use crate::kernel::reconnect::instance::Instance;
 use crate::kernel::requests::peer::turn::path_report;
 use crate::kernel::session_route::SessionRoute;
 use crate::kernel::supervisor::{Signal, Supervisors};
@@ -48,15 +49,13 @@ impl PathWatch {
     /// the user ended it.
     pub(crate) fn forward(
         mut self,
-        cid: u64,
-        peer_cid: u64,
+        (cid, peer_cid): (u64, u64),
+        connection: Option<Instance>,
         route: SessionRoute,
         supervisors: Arc<Supervisors>,
     ) {
-        supervisors.signal(
-            cid,
-            Signal::PeerUp(peer_cid, path_report(self.rx.borrow().path)),
-        );
+        let path = path_report(self.rx.borrow().path);
+        supervisors.signal(cid, Signal::PeerUp(peer_cid, path, connection));
         crate::telemetry::span::spawn_in_current_span(async move {
             let mut previous = *self.rx.borrow();
             while self.rx.changed().await.is_ok() {

@@ -16,6 +16,8 @@ mod shell_effects;
 #[cfg(test)]
 mod shell_hint_tests;
 #[cfg(test)]
+mod shell_no_link_tests;
+#[cfg(test)]
 mod shell_rig;
 #[cfg(test)]
 mod shell_rig_clock;
@@ -30,6 +32,7 @@ mod types;
 mod watch_restarts;
 #[cfg(test)]
 mod watch_restarts_tests;
+mod wire;
 
 pub use adapters::NetworkHints;
 pub use policy::{Backoff, SupervisorPolicy, AGENT_SUPERVISOR};

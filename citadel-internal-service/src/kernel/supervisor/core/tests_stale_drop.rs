@@ -81,6 +81,7 @@ fn the_abandoned_sessions_late_teardown_does_not_end_its_replacement() {
     core.step(Input::PeerLost {
         now: secs(26),
         peer: PEER,
+        link: None,
     });
 
     // 2. The link is back under the same CID, as a new SDK session, and the peer is dialled.

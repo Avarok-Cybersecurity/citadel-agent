@@ -150,31 +150,43 @@ pub async fn sign_in_over(dial: &Dial, run: &str, user: &str, register: bool) ->
     let (close, closed) = oneshot::channel::<()>();
     let (endpoint, name) = (dial.endpoint.clone(), user.to_string());
     let kernel = RemoteKernel::new(move |remote: NodeRemote<StackedRatchet>| async move {
-        if register {
+        let signed = async {
+            if register {
+                remote
+                    .register_to_endpoint(
+                        endpoint,
+                        name.as_str(),
+                        name.as_str(),
+                        PASSWORD,
+                        default_session_security_settings(),
+                        None,
+                        common::TEST_SERVER_CERTIFICATE,
+                    )
+                    .await?;
+            }
+            let auth = AuthenticationRequest::credentialed(name, PASSWORD);
             remote
-                .register_to_endpoint(
-                    endpoint,
-                    name.as_str(),
-                    name.as_str(),
-                    PASSWORD,
-                    default_session_security_settings(),
-                    None,
-                    common::TEST_SERVER_CERTIFICATE,
-                )
-                .await?;
-        }
-        let auth = AuthenticationRequest::credentialed(name, PASSWORD);
-        let mut conn = remote
-            .connect_with_defaults(auth, common::TEST_SERVER_CERTIFICATE)
-            .await?;
+                .connect_with_defaults(auth, common::TEST_SERVER_CERTIFICATE)
+                .await
+        };
+        let mut conn = match signed.await {
+            Ok(conn) => conn,
+            Err(err) => {
+                let _ = hand_tx.send(Err(format!("{err:?}")));
+                return Err(err);
+            }
+        };
         let channel = conn.take_channel().expect("channel");
-        let _ = hand_tx.send((conn.cid, conn.device, channel));
+        let _ = hand_tx.send(Ok((conn.cid, conn.device, channel)));
         let _ = closed.await;
         conn.disconnect().await?;
         conn.remote.shutdown_kernel().await
     });
     let node = run_client(kernel, client_backend(user, run), dial.routes.clone());
-    let (cid, device, channel) = hand_rx.await.expect("signed in");
+    let (cid, device, channel) = match hand_rx.await.expect("the client node ran") {
+        Ok(signed) => signed,
+        Err(err) => panic!("{user} could not sign in: {err}"),
+    };
     Signed {
         device: DeviceId {
             cid: Cid(cid),

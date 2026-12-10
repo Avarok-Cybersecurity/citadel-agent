@@ -26,6 +26,7 @@ fn reported(peers: &mut Peers, core: &mut Core, at: u64, connection: Option<Inst
             core.step(Input::PeerLost {
                 now: secs(at),
                 peer: PEER,
+                link: None,
             });
             true
         }

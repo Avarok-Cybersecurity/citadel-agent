@@ -3,7 +3,7 @@
 
 use super::ports::PathError;
 use super::shell::{Done, Shell, LOG};
-use super::types::{Command, Input, SupervisorEvent};
+use super::types::{Cid, Command, Input, SupervisorEvent};
 use citadel_sdk::logging::{info, warn};
 
 impl Shell {
@@ -51,7 +51,7 @@ impl Shell {
             }
             Command::RebindTransports => {
                 let rebind = self.ports.paths.rebind();
-                self.path_effect("rebind_local", rebind);
+                self.path_effect("rebind_local", rebind, None);
             }
             Command::DialPeer { peer } => {
                 let dial = self.ports.dialer.dial(peer);
@@ -61,9 +61,13 @@ impl Shell {
                     let _ = done.send(Done::Dial(clock.now(), peer, outcome));
                 });
             }
-            Command::UpgradePath { peer, restore_udp } => {
+            Command::UpgradePath {
+                peer,
+                restore_udp,
+                epoch,
+            } => {
                 let upgrade = self.ports.paths.upgrade(peer, restore_udp);
-                self.path_effect("upgrade", upgrade);
+                self.path_effect("upgrade", upgrade, Some((peer, epoch)));
             }
             Command::Report(event) => {
                 if let SupervisorEvent::Degraded { peer_cid } = event {
@@ -78,14 +82,24 @@ impl Shell {
         &mut self,
         what: &'static str,
         call: futures::future::BoxFuture<'static, Result<(), PathError>>,
+        connection: Option<(Cid, u64)>,
     ) {
         let say = !self.said_refused.contains(&what);
         if say {
             self.said_refused.push(what);
         }
+        let (done, clock) = (self.done.clone(), self.ports.clock.clone());
         crate::rt::spawn_into(&mut self.effects, async move {
             match call.await {
                 Ok(()) => {}
+                Err(PathError::NoLink) => {
+                    if say {
+                        warn!(target: LOG, "{what} refused: no live connection");
+                    }
+                    if let Some((peer, epoch)) = connection {
+                        let _ = done.send(Done::NoLink(clock.now(), peer, epoch));
+                    }
+                }
                 Err(PathError::Refused(why)) if say => warn!(target: LOG, "{what} refused: {why}"),
                 Err(PathError::Refused(_)) => {}
                 Err(PathError::Failed(reason)) => warn!(target: LOG, "{what} failed: {reason}"),

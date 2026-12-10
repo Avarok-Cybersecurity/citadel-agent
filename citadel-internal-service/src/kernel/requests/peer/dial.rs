@@ -132,6 +132,8 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
     match client_to_server_remote.find_target(cid, peer_cid).await {
         Ok(symmetric_identifier_handle_ref) => {
             info!(target: "citadel", "[PeerConnect] find_target succeeded, calling connect_to_peer_custom...");
+            #[cfg(feature = "test-seams")]
+            this.seams.before_dial_post(this, cid, peer_cid).await;
 
             // Before connecting: the peer's own PeerConnect / PeerConnectAccept supplies the
             // other half.
@@ -212,12 +214,12 @@ pub(crate) async fn dial<T: IOInterface + Sync, R: Ratchet>(
 
                     // Objects the account stored with this peer may wait for a re-key.
                     crate::kernel::revfs_seed::resume(this, cid);
+                    let pair = (cid, peer_cid);
                     if let Some(route) = path_route.clone() {
-                        let pair = (cid, peer_cid);
                         spawn_read_stream(this, route, stream, pair, instance, request_id);
                     }
                     if let Some(route) = path_route {
-                        path_watch.forward(cid, peer_cid, route, this.supervisors.clone());
+                        path_watch.forward(pair, instance, route, this.supervisors.clone());
                     }
 
                     InternalServiceResponse::PeerConnectSuccess(PeerConnectSuccess {

@@ -11,6 +11,7 @@ pub mod pq_accounts;
 pub mod pq_files;
 pub mod pq_window;
 mod pq_window_bridge;
+pub mod slow_downlink;
 /// The session settings a test names when the test is not about them: the SDK's named choice
 /// for a session whose application chooses none.
 pub use citadel_sdk::prelude::default_session_security_settings;
@@ -136,6 +137,9 @@ pub struct RegisterAndConnectItems<
     pub password: S,
     pub pre_shared_key: Option<Q>,
 }
+
+/// The agent a test runs in-process, over TCP.
+pub type TestService = CitadelWorkspaceService<TcpIOInterface, StackedRatchet>;
 
 pub type InternalServicesFutures =
     Pin<Box<dyn Future<Output = Result<(), Box<dyn Error>>> + Send + 'static>>;
@@ -1308,18 +1312,30 @@ pub async fn sessions_on_one_supervised_service(
     server_addrs: &[SocketAddr],
     policy: Option<citadel_internal_service::SupervisorPolicy>,
 ) -> Result<(SocketAddr, Vec<PeerHandle>), Box<dyn Error>> {
+    sessions_on_one_configured_service(tag, server_addrs, |service| match policy {
+        Some(policy) => service.with_supervisor(policy),
+        None => service,
+    })
+    .await
+}
+
+/// `sessions_on_one_service_reaching`, the service built by `configure` first.
+pub async fn sessions_on_one_configured_service(
+    tag: &str,
+    server_addrs: &[SocketAddr],
+    configure: impl FnOnce(TestService) -> TestService,
+) -> Result<(SocketAddr, Vec<PeerHandle>), Box<dyn Error>> {
     let service_addr: SocketAddr = format!("127.0.0.1:{}", get_free_port()).parse().unwrap();
-    let mut service = CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
-        service_addr,
-        citadel_internal_service::SERVER_RECONNECT,
-        crate::test_transfers(),
-        crate::test_launcher(),
-        crate::TEST_SERVER_CERTIFICATE,
-    )
-    .await?;
-    if let Some(policy) = policy {
-        service = service.with_supervisor(policy);
-    }
+    let service = configure(
+        CitadelWorkspaceService::<_, StackedRatchet>::new_tcp(
+            service_addr,
+            citadel_internal_service::SERVER_RECONNECT,
+            crate::test_transfers(),
+            crate::test_launcher(),
+            crate::TEST_SERVER_CERTIFICATE,
+        )
+        .await?,
+    );
     let internal_service = test_stun_servers()
         .apply(&mut NodeBuilder::default())
         .with_direct_path(citadel_sdk::prelude::DirectPathPolicy::CONSERVATIVE)

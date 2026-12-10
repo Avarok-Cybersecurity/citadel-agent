@@ -17,6 +17,7 @@ pub(super) fn up(core: &mut super::Core, at: u64, path: P2pPathReport) {
         now: secs(at),
         peer: PEER,
         path,
+        link: None,
     });
 }
 
@@ -24,6 +25,7 @@ pub(super) fn lost(core: &mut super::Core, at: u64) -> Vec<Command> {
     core.step(Input::PeerLost {
         now: secs(at),
         peer: PEER,
+        link: None,
     })
 }
 
@@ -215,6 +217,7 @@ fn a_restored_peer_is_reported_with_its_path() {
         now: secs(12),
         peer: PEER,
         path: P2pPathReport::ServerRelay,
+        link: None,
     });
     assert!(
         told.contains(&Command::Report(SupervisorEvent::PeerRestored {

@@ -9,6 +9,10 @@ use citadel_sdk::logging::info;
 use citadel_sdk::prelude::{PreSharedKey, Ratchet};
 use citadel_sdk::responses;
 
+#[cfg(test)]
+#[path = "answer_tests.rs"]
+mod tests;
+
 /// Accept or decline the offer `peer_cid` made to session `cid`.
 ///
 /// An accept when the peer is already connected is a success that sends
@@ -38,7 +42,7 @@ pub(crate) async fn answer_offer<T: IOInterface, R: Ratchet>(
         .pending_peer_connect_signals
         .read()
         .contains_key(&(cid, peer_cid));
-    if accept && already_connected && !offer_waiting {
+    if answered_by_listed_link(accept, already_connected, offer_waiting) {
         info!(target: "citadel", "[PeerConnectAccept] Peer {peer_cid} already connected to {cid} - idempotent success");
         return Ok(());
     }
@@ -63,6 +67,14 @@ pub(crate) async fn answer_offer<T: IOInterface, R: Ratchet>(
     info!(target: "citadel", "[PeerConnectAccept] Sent {} to {peer_cid} for {cid}, ticket={ticket:?}",
         if accept { "accept" } else { "decline" });
     Ok(())
+}
+
+/// Whether an answer is already given by the connection this side lists, so nothing is sent:
+/// an accept for a listed peer with no offer of its waiting (a duplicate accept). An offer that
+/// is waiting is answered even for a listed peer -- the peer has lost the connection this side
+/// still lists (see `answer_offer`) -- and a refusal always is.
+pub(crate) fn answered_by_listed_link(accept: bool, listed: bool, offer_waiting: bool) -> bool {
+    accept && listed && !offer_waiting
 }
 
 /// The relay config a window last gave for `cid`'s connects (on its PeerConnect

@@ -14,6 +14,7 @@
 use super::peer_event::send_response_for_session;
 use crate::kernel::reconnect::instance::PeerEnd;
 use crate::kernel::requests::peer::cleanup_reported_peer;
+use crate::kernel::requests::peer::disconnect::DisconnectedConnection;
 use crate::kernel::supervisor::Signal;
 use crate::kernel::CitadelWorkspaceService;
 use citadel_internal_service_connector::io_interface::IOInterface;
@@ -34,8 +35,14 @@ pub(crate) async fn peer_connection_ended<T: IOInterface + Sync, R: Ratchet>(
         return Ok(());
     };
     this.prune_cid_scoped_state(session_cid, Some(peer_cid));
+    let link = match &disconnected {
+        DisconnectedConnection::P2P {
+            peer_connection, ..
+        } => peer_connection.instance,
+        DisconnectedConnection::C2S { .. } => None,
+    };
     this.supervisors
-        .signal(session_cid, Signal::PeerLost(peer_cid));
+        .signal(session_cid, Signal::PeerLost(peer_cid, link));
     let subscribers = disconnected.subscribers().clone();
     // The SDK already let go of the connection, so dropping it disconnects nothing more.
     drop(disconnected);

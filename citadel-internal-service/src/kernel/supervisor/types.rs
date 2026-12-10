@@ -1,9 +1,7 @@
 //! The vocabulary of the pure core: what goes in, what comes out. Plain data, no I/O.
 
-use crate::kernel::retry_notice::{notice, Retry};
-use citadel_internal_service_types::{
-    P2pPathReport, RetryReason, RetryTarget, SupervisorNotification, SupervisorState,
-};
+use crate::kernel::reconnect::instance::Instance;
+use citadel_internal_service_types::P2pPathReport;
 use std::time::Duration;
 
 pub type Cid = u64;
@@ -74,9 +72,11 @@ pub enum Input {
     ForceFailed {
         now: Millis,
     },
+    /// The connection `link` names ended (`None`: one the SDK did not name).
     PeerLost {
         now: Millis,
         peer: Cid,
+        link: Option<Instance>,
     },
     /// The user ended the connection on purpose: it is not to be redialled, and a window
     /// that had it open no longer asks for it.
@@ -88,6 +88,13 @@ pub enum Input {
         now: Millis,
         peer: Cid,
         path: P2pPathReport,
+        link: Option<Instance>,
+    },
+    /// A path command for the connection the core knew as `epoch` found no live connection.
+    PeerNoLink {
+        now: Millis,
+        peer: Cid,
+        epoch: u64,
     },
     /// Word that `peer` is there to be reached (it asked to connect or to register): a
     /// dial that was backing off is due now.
@@ -132,6 +139,8 @@ pub enum Command {
     UpgradePath {
         peer: Cid,
         restore_udp: bool,
+        /// The connection it is for, as the core numbers them (`PeerNoLink`).
+        epoch: u64,
     },
     Report(SupervisorEvent),
 }
@@ -178,61 +187,4 @@ pub enum SupervisorEvent {
     WatchRestored {
         attempt: u32,
     },
-}
-
-impl SupervisorEvent {
-    /// What the windows of session `cid` are told.
-    pub fn wire(self, cid: Cid) -> SupervisorNotification {
-        let (peer_cid, state, retry) = match self {
-            Self::Healing { .. } => (None, SupervisorState::Healing, None),
-            Self::Healed => (None, SupervisorState::Healed, None),
-            Self::PeerDialing { peer_cid } => (Some(peer_cid), SupervisorState::Healing, None),
-            Self::PeerRestored { peer_cid, .. } => (Some(peer_cid), SupervisorState::Healed, None),
-            Self::Degraded { peer_cid } => (Some(peer_cid), SupervisorState::Degraded, None),
-            Self::PathRetry {
-                peer_cid,
-                attempt,
-                next_in,
-            } => (
-                Some(peer_cid),
-                SupervisorState::Degraded,
-                Some(retry(
-                    RetryTarget::DirectRoute,
-                    attempt,
-                    RetryReason::Relayed,
-                    next_in,
-                )),
-            ),
-            Self::WatchRetry { attempt, next_in } => (
-                None,
-                SupervisorState::Degraded,
-                Some(retry(
-                    RetryTarget::NetworkWatch,
-                    attempt,
-                    RetryReason::WatchStopped,
-                    next_in,
-                )),
-            ),
-            Self::WatchRestored { attempt } => (
-                None,
-                SupervisorState::Healed,
-                Some(Retry {
-                    target: RetryTarget::NetworkWatch,
-                    attempt,
-                    reason: None,
-                    next: None,
-                }),
-            ),
-        };
-        notice(cid, peer_cid, state, retry)
-    }
-}
-
-fn retry(target: RetryTarget, attempt: u32, reason: RetryReason, next_in: Duration) -> Retry {
-    Retry {
-        target,
-        attempt,
-        reason: Some(reason),
-        next: Some(next_in),
-    }
 }

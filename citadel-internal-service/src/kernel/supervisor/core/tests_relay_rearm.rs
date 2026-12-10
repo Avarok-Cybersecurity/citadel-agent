@@ -43,8 +43,17 @@ fn input(seq: &mut Seq, now: Millis) -> Input {
         P2pPathReport::Direct
     };
     match seq.below(15) {
-        0 | 1 => Input::PeerUp { now, peer, path },
-        2 => Input::PeerLost { now, peer },
+        0 | 1 => Input::PeerUp {
+            now,
+            peer,
+            path,
+            link: None,
+        },
+        2 => Input::PeerLost {
+            now,
+            peer,
+            link: None,
+        },
         3 => Input::PeerPath { now, peer, path },
         4 => Input::NetworkChanged { now },
         5 => Input::ServerProbe {

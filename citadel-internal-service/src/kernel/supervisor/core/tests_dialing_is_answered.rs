@@ -69,6 +69,7 @@ fn a_released_peer_that_dials_us_first_is_reported_restored() {
         now: secs(102),
         peer: PEER,
         path: P2pPathReport::ServerRelay,
+        link: None,
     });
     assert!(restored(&came_up), "{came_up:?}");
 }
@@ -99,6 +100,7 @@ fn a_degraded_report_is_answered_when_the_peer_connects() {
         now: secs(31),
         peer: PEER,
         path: P2pPathReport::Direct,
+        link: None,
     });
     assert!(restored(&came_up), "{came_up:?}");
 }
@@ -110,6 +112,7 @@ fn a_connection_nobody_was_told_about_reports_nothing() {
         now: secs(1),
         peer: PEER,
         path: P2pPathReport::Direct,
+        link: None,
     });
     assert!(
         !came_up.iter().any(|c| matches!(c, Command::Report(_))),

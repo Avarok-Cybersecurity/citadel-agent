@@ -6,12 +6,14 @@ edition = "2021"
 [features]
 default = ["citadel_sdk/multi-threaded"]
 vendored = ["citadel_sdk/vendored"]
+# The agent's test hooks (kernel/test_seams.rs), for the agent's own tests.
+test-seams = ["citadel-internal-service/test-seams"]
 
 [dependencies]
 citadel_sdk = { workspace = true, features = ["std", "filesystem"] }
 # A server with post-quantum sign-in (src/pq.rs): its settings are not in the SDK prelude.
 citadel_user = { workspace = true }
-tokio = { workspace = true, features = ["net", "rt", "macros"] }
+tokio = { workspace = true, features = ["net", "rt", "macros", "io-util", "sync", "time"] }
 citadel-internal-service = { workspace = true }
 citadel-internal-service-types = { workspace = true }
 citadel-internal-service-connector = { workspace = true }

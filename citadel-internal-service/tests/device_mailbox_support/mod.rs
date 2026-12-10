@@ -4,7 +4,7 @@
 
 pub mod messengers;
 
-use crate::mailbox_support::{path_of, run_client, Path, PASSWORD};
+use crate::mailbox_support::{path_of, run_client, ClientNode, Path, PASSWORD};
 use citadel_internal_service::kernel::multipath::{peer_path, PeerChannelPath, SystemClock};
 use citadel_multipath::memory::key_of;
 use citadel_multipath::{Cid, DeviceId};
@@ -59,6 +59,8 @@ impl NetKernel<StackedRatchet> for Handover {
 pub struct Client {
     pub remote: NodeRemote<StackedRatchet>,
     pub events: Events,
+    /// The node runs while its client is held.
+    pub node: ClientNode,
 }
 
 pub async fn client(backend: BackendType) -> Client {
@@ -69,9 +71,13 @@ pub async fn client(backend: BackendType) -> Client {
         started: Mutex::new(Some(started)),
         events: events_tx,
     };
-    let _runs_until_the_test_ends = run_client(kernel, backend, None);
+    let node = run_client(kernel, backend, None);
     let remote = remote.await.expect("the client started");
-    Client { remote, events }
+    Client {
+        remote,
+        events,
+        node,
+    }
 }
 
 /// One signed-in device: its session, its server path, and the device it is to the mailbox.

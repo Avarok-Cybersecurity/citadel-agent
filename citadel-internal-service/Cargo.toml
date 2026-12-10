@@ -18,6 +18,8 @@ js = ["uuid/js"]
 native-dialogs = ["rfd", "dep:wayland-backend"]
 # Enable parking_lot deadlock detection for debugging lock contention
 deadlock-detection = []
+# The hooks a test holds the agent at (kernel/test_seams.rs). Only the test crate turns it on.
+test-seams = []
 
 [dependencies]
 # The supervisor's NetworkWatch (kernel/supervisor/adapters/network.rs): route sockets on
@@ -165,7 +167,7 @@ tokio = { workspace = true, features = ["test-util"] }
 # The scoping test installs the log bridge so `log::warn!` lines are exercised too.
 tracing-log = { version = "0.2", features = ["log-tracer", "std"] }
 citadel_sdk = { workspace = true, features=["std", "filesystem", "multi-threaded", "localhost-testing"] }
-citadel-internal-service-test-common = { workspace = true }
+citadel-internal-service-test-common = { workspace = true, features = ["test-seams"] }
 # The test server's per-run WebTransport certificate (tests/c2s_route_support).
 rcgen = "0.14"
 # A Flat group's application ciphertext, measured against the topic cap (requests/group/app_topic.rs).
